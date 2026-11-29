@@ -1417,23 +1417,38 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       }
     }
   }
+  // Read once: the display Game Mode turned on goes off again only while another display
+  // is known to be on. Turning off the last one leaves no picture and no way back to it.
+  QVector<GameModeOutput> outputs;
+  bool outputsKnown = false;
   if (state.enabledOutput && compositor) {
     QString outputError;
-    const auto outputs = m_compositor->outputs(&outputError);
+    outputs = m_compositor->outputs(&outputError);
+    outputsKnown = outputError.isEmpty() && !outputs.isEmpty();
     bool connected = false;
-    for (const auto& output : outputs)
-      if (output.name == state.output)
+    bool on = false;
+    bool anotherOn = false;
+    for (const auto& output : outputs) {
+      if (output.name == state.output) {
         connected = true;
-    if (!connected && outputError.isEmpty() && !outputs.isEmpty()) {
+        on = output.enabled;
+      } else if (output.enabled) {
+        anotherOn = true;
+      }
+    }
+    if (outputsKnown && (!connected || !anotherOn)) {
+      if (connected && on)
+        note(QStringLiteral("%1 was kept on because it is the only display that is on.")
+                 .arg(state.output));
       state.enabledOutput = false;
       record();
     }
   }
   if (state.enabledOutput) {
-    bool safe = compositor;
+    const bool unchecked = compositor && !outputsKnown;
+    bool safe = compositor && outputsKnown;
     if (safe && retained && !state.games.isEmpty()) {
       QString error;
-      const auto outputs = m_compositor->outputs(&error);
       QString destination;
       for (const auto& output : outputs) {
         if (!output.enabled || output.name == state.output)
@@ -1448,7 +1463,10 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
     }
     if (!safe || !m_compositor->setOutputEnabled(state.output, false)) {
       complete = false;
-      note(QStringLiteral("%1 was kept on to avoid stranding a game.").arg(state.output));
+      note((unchecked
+                ? QStringLiteral("%1 was kept on because the other displays could not be checked.")
+                : QStringLiteral("%1 was kept on to avoid stranding a game."))
+               .arg(state.output));
     } else {
       state.enabledOutput = false;
       record();
