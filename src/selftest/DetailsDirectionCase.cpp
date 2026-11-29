@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QEventLoop>
+#include <QFont>
 #include <QGuiApplication>
 #include <QQmlContext>
 #include <QtQml/qqml.h>
@@ -18,6 +19,7 @@
 #include <QVariant>
 #include <QVector>
 #include <QWindow>
+#include <QtMath>
 
 #include <cstdlib>
 #include <functional>
@@ -235,6 +237,28 @@ void startDetailsDirection(Harness&, AppContext& app) {
             }
           }
         }
+        // In Game Mode the Organize labels are sized for a television like the page around
+        // them, instead of staying at the desktop's 12 pixels.
+        auto* organizePage = item("gameDetails");
+        if (statusLayout && organizePage && rootWindow->property("couchMode").toBool()) {
+          const qreal pageScale = organizePage->property("uiScale").toReal();
+          int labels = 0;
+          for (auto* child : statusLayout->childItems()) {
+            if (!child->inherits("QQuickText")) continue;
+            ++labels;
+            const int size = child->property("font").value<QFont>().pixelSize();
+            if (size < qFloor(15 * pageScale)) {
+              qCritical() << "Organize labels are not scaled for Game Mode" << size << pageScale;
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+          }
+          if (labels == 0) {
+            qCritical("The Organize status label could not be found");
+            application.exit(EXIT_FAILURE);
+            return;
+          }
+        }
         auto* collectionsScroll = item("collectionsScroll");
         auto* newCollection = item("newCollectionButton");
         if (!collectionsScroll || !newCollection ||
@@ -345,7 +369,8 @@ void startDetailsDirection(Harness&, AppContext& app) {
         }
         details->setProperty("runningSessionsOverride", QVariantList{});
         installation.insert(QStringLiteral("source"), QStringLiteral("Steam"));
-        installation.insert(QStringLiteral("installPath"), QStringLiteral("/fixtures/steam-game"));
+        installation.insert(QStringLiteral("installPath"),
+                            QStringLiteral("/fixtures/steamapps/common/steam-game"));
         details->setProperty("selectedInstallation", installation);
         QCoreApplication::processEvents();
         if (stop->isVisible() || actionGrid->property("actionCount").toInt() != 4 ||
@@ -358,7 +383,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
         runningSteam.pid = 4242;
         runningSteam.procStart = 424200;
         runningSteam.comm = QStringLiteral("game");
-        runningSteam.exePath = QStringLiteral("/fixtures/steam-game/bin/game");
+        runningSteam.exePath = QStringLiteral("/fixtures/steamapps/common/steam-game/bin/game");
         runningSteam.arguments = {runningSteam.exePath};
         stopProcesses->append(runningSteam);
         QMetaObject::invokeMethod(details, "refreshStopTarget");

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 import "../../../qml/components"
 
 Row {
@@ -25,6 +26,21 @@ Row {
             AchievementCard {
                 width: 260
                 height: 82
+            }
+        }
+    }
+
+    // The same card at the desktop's size and at a Game Mode scale, sized by its own hints.
+    ColumnLayout {
+        width: 640
+        Repeater {
+            model: [1, 2]
+            AchievementCard {
+                required property real modelData
+                objectName: "scaledAchievementCard" + modelData
+                title: "Secret Ending"; description: "Beat the final boss"; iconPath: ""
+                unlocked: true; unlockTime: 1794139200; rarity: 3.25; hidden: false
+                displayScale: modelData
             }
         }
     }

@@ -127,6 +127,12 @@ Item {
                                                           Math.min(width / 1920,
                                                                    height / 1080) * 1.18))
                                     : 1
+    // Text in the Organize and Achievements sections. Game Mode holds the desktop text size
+    // setting at 1 and scales to the television here, like the rest of the page.
+    readonly property real sectionTitleSize: (couchMode ? 18 : UiMetrics.body) * uiScale
+    readonly property real sectionLabelSize: (couchMode ? 15 : UiMetrics.label) * uiScale
+    readonly property real sectionNoteSize: (couchMode ? 15 : UiMetrics.supporting) * uiScale
+    readonly property real sectionLabelWidth: couchMode ? 120 * uiScale : UiMetrics.scaled(90)
 
     // Closing the editor hides the focused field, so hand focus back to the button that
     // opened it and drop the draft instead of showing it again next time.
@@ -1161,7 +1167,7 @@ Item {
                         text: "ORGANIZE"
                         color: Theme.brightForeground
                         font.family: Theme.fontFamily
-                        font.pixelSize: UiMetrics.body
+                        font.pixelSize: root.sectionTitleSize
                         font.weight: Font.Bold
                         font.letterSpacing: 0.6
                     }
@@ -1182,8 +1188,8 @@ Item {
                             text: "STATUS"
                             color: Theme.mutedText
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
-                            Layout.preferredWidth: statusLayout.columns === 1 ? -1 : UiMetrics.scaled(90)
+                            font.pixelSize: root.sectionLabelSize
+                            Layout.preferredWidth: statusLayout.columns === 1 ? -1 : root.sectionLabelWidth
                             Layout.columnSpan: statusLayout.columns === 2 ? 2 : 1
                         }
                         Repeater {
@@ -1215,8 +1221,8 @@ Item {
                             text: "TAGS"
                             color: Theme.mutedText
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
-                            Layout.preferredWidth: statusLayout.columns === 1 ? -1 : UiMetrics.scaled(90)
+                            font.pixelSize: root.sectionLabelSize
+                            Layout.preferredWidth: statusLayout.columns === 1 ? -1 : root.sectionLabelWidth
                         }
                         TextField {
                             id: tagsField
@@ -1228,6 +1234,7 @@ Item {
                             Layout.fillWidth: true
                             placeholderText: "Co-op, cozy, difficult"
                             Accessible.name: "Tags"
+                            Binding { target: tagsField; property: "font.pixelSize"; when: root.couchMode; value: 16 * root.uiScale }
                             // Copy the saved tags in instead of binding so an achievement
                             // refresh or rescan mid-edit cannot overwrite what is being typed.
                             readonly property string savedText: root.game.tags ? root.game.tags.join(", ") : ""
@@ -1280,8 +1287,8 @@ Item {
                             text: "COLLECTIONS"
                             color: Theme.mutedText
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
-                            Layout.preferredWidth: statusLayout.columns === 1 ? -1 : UiMetrics.scaled(90)
+                            font.pixelSize: root.sectionLabelSize
+                            Layout.preferredWidth: statusLayout.columns === 1 ? -1 : root.sectionLabelWidth
                         }
                         ScrollView {
                             Layout.fillWidth: true
@@ -1348,8 +1355,8 @@ Item {
                             text: "NEW"
                             color: Theme.mutedText
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
-                            Layout.preferredWidth: UiMetrics.scaled(90)
+                            font.pixelSize: root.sectionLabelSize
+                            Layout.preferredWidth: root.sectionLabelWidth
                             Layout.columnSpan: collectionEditor.columns === 2 ? 2 : 1
                         }
                         TextField {
@@ -1359,9 +1366,10 @@ Item {
                             FieldClearButton { id: collectionFieldClear; field: collectionField }
                             property bool controllerNavigation: root.couchMode || (Controller !== null && Controller.driving)
                             Layout.fillWidth: true
-                            Layout.maximumWidth: 360
+                            Layout.maximumWidth: 360 * root.uiScale
                             Layout.columnSpan: collectionEditor.columns === 2 ? 2 : 1
                             placeholderText: "New collection"
+                            Binding { target: collectionField; property: "font.pixelSize"; when: root.couchMode; value: 16 * root.uiScale }
                             Accessible.name: placeholderText
                             color: Theme.foreground
                             placeholderTextColor: root.alpha(Theme.foreground, 0.42)
@@ -1555,7 +1563,7 @@ Item {
                     }
                 }
 
-                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: root.shownReviewReasons.length > 0; text: "Needs review: " + root.shownReviewReasons.map(reason => reason.label).join(", "); color: Theme.mutedText; font.family: Theme.fontFamily; font.pixelSize: UiMetrics.supporting }
+                Text { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: root.shownReviewReasons.length > 0; text: "Needs review: " + root.shownReviewReasons.map(reason => reason.label).join(", "); color: Theme.mutedText; font.family: Theme.fontFamily; font.pixelSize: root.sectionNoteSize }
                 LaunchSetupPanel {
                     id: launchSetup
                     Layout.fillWidth: true
@@ -1587,7 +1595,7 @@ Item {
                             text: "ACHIEVEMENT PROGRESS"
                             color: Theme.foreground
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
+                            font.pixelSize: root.sectionLabelSize
                             font.weight: Font.DemiBold
                         }
                         Item { Layout.fillWidth: true }
@@ -1598,15 +1606,15 @@ Item {
                                   : (root.game.progress || 0) + "%"
                             color: Theme.accent
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
+                            font.pixelSize: root.sectionLabelSize
                             font.weight: Font.DemiBold
                         }
                     }
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 5
-                        radius: 3
+                        Layout.preferredHeight: Math.round(5 * root.uiScale)
+                        radius: height / 2
                         color: root.alpha(Theme.foreground, 0.1)
 
                         Rectangle {
@@ -1635,7 +1643,7 @@ Item {
                             text: "ACHIEVEMENTS"
                             color: Theme.brightForeground
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.body
+                            font.pixelSize: root.sectionTitleSize
                             font.weight: Font.Bold
                             font.letterSpacing: 0.7
                         }
@@ -1697,7 +1705,7 @@ Item {
                                   + root.displayedAchievementTotal
                             color: Theme.accent
                             font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.label
+                            font.pixelSize: root.sectionLabelSize
                             font.weight: Font.DemiBold
                         }
                     }
@@ -1707,7 +1715,7 @@ Item {
                         text: Achievements.statusText
                         color: Theme.mutedText
                         font.family: Theme.fontFamily
-                        font.pixelSize: UiMetrics.supporting
+                        font.pixelSize: root.sectionNoteSize
                         wrapMode: Text.Wrap
                     }
 
@@ -1721,7 +1729,7 @@ Item {
                                                 || root.achievementAccount.state === "rate-limited")
                                ? Theme.yellow : Theme.mutedText
                         font.family: Theme.fontFamily
-                        font.pixelSize: UiMetrics.supporting
+                        font.pixelSize: root.sectionNoteSize
                         wrapMode: Text.Wrap
                     }
 
@@ -1729,15 +1737,16 @@ Item {
                         id: achievementGrid
                         Layout.fillWidth: true
                         visible: Achievements.total > 0
-                        columns: detailsContent.width < 620 ? 1 : 2
-                        columnSpacing: 10
-                        rowSpacing: 10
+                        columns: detailsContent.width < 620 * root.uiScale ? 1 : 2
+                        columnSpacing: 10 * root.uiScale
+                        rowSpacing: 10 * root.uiScale
 
                         Repeater {
                             model: Achievements
 
                             AchievementCard {
                                 Layout.fillWidth: true
+                                displayScale: root.uiScale
                                 sourceLabel: root.achievementSourceIsRetroArch ? "RETROACHIEVEMENTS"
                                              : root.achievementSourceIsXbox ? "XBOX" : "STEAM"
                             }

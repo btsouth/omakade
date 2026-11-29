@@ -1056,6 +1056,9 @@ private slots:
   void mockLibraryIsDeterministic();
   void installedSortOrdersTiesAndTracksChanges();
   void libraryFiltersByModeAndSearch();
+  void librarySearchFindsTitlesTheWayPeopleTypeThem();
+  void recentListsTheLastGamesPlayedNewestFirst();
+  void playedTimesRefilterOnlyRecentAndOnceABatch();
   void changingSourceLeavesConsoleDrillIn();
   void randomPickRespectsFiltersAndLinkedIdentity();
   void savedFiltersPersistAndPreserveQueries();
@@ -1392,6 +1395,165 @@ void CoreTests::libraryFiltersByModeAndSearch() {
   library.setSearchText(QStringLiteral("Aster Vale"));
   QCOMPARE(library.rowCount(), 4);
   QCOMPARE(library.get(0).value(QStringLiteral("title")).toString(), QStringLiteral("Aster Vale"));
+}
+
+// Launcher titles carry trademark signs, accents, curly quotes and punctuation nobody
+// types, and people rarely type the words in the title's own order.
+void CoreTests::librarySearchFindsTitlesTheWayPeopleTypeThem() {
+  const QStringList titles{
+      QStringLiteral("DARK SOULS\u2122 III"),
+      QStringLiteral("HITMAN\u2122 2"),
+      QStringLiteral("Sid Meier\u2019s Civilization\u00AE VI"),
+      QStringLiteral("Marvel\u2019s Spider-Man Remastered"),
+      QStringLiteral("Pok\u00E9mon Snap"),
+      QStringLiteral("The Legend of Zelda: Breath of the Wild"),
+      QStringLiteral("Half-Life 2"),
+      QStringLiteral("Portal"),
+  };
+  QVector<StatsGame> games;
+  for (const QString& title : titles)
+    games.append({.title = title, .source = QStringLiteral("Steam"), .system = {},
+                  .appId = QString::number(games.size() + 1), .path = {}, .genres = {}});
+  StatsSourceModel source(games);
+  LibraryFilterModel library;
+  library.setSourceModel(&source);
+  QCOMPARE(library.rowCount(), titles.size());
+
+  const auto found = [&library](const QString& query) {
+    library.setSearchText(query);
+    QStringList result;
+    for (int row = 0; row < library.rowCount(); ++row)
+      result.append(library.get(row).value(QStringLiteral("title")).toString());
+    return result;
+  };
+  const auto only = [&](const QString& query, const QString& title) {
+    const QStringList result = found(query);
+    if (result != QStringList{title})
+      qWarning().noquote() << "search" << query << "found" << result;
+    return result == QStringList{title};
+  };
+  QVERIFY(only(QStringLiteral("dark souls iii"), titles.at(0)));
+  QVERIFY(only(QStringLiteral("hitman 2"), titles.at(1)));
+  QVERIFY(only(QStringLiteral("civilization vi"), titles.at(2)));
+  QVERIFY(only(QStringLiteral("sid meier's"), titles.at(2)));
+  QVERIFY(only(QStringLiteral("spiderman"), titles.at(3)));
+  QVERIFY(only(QStringLiteral("spider man"), titles.at(3)));
+  QVERIFY(only(QStringLiteral("Spider-Man"), titles.at(3)));
+  QVERIFY(only(QStringLiteral("marvel's"), titles.at(3)));
+  QVERIFY(only(QStringLiteral("marvels"), titles.at(3)));
+  QVERIFY(only(QStringLiteral("pokemon"), titles.at(4)));
+  QVERIFY(only(QStringLiteral("POK\u00C9MON"), titles.at(4)));
+  // Words match in any order, and every one has to be there.
+  QVERIFY(only(QStringLiteral("zelda breath"), titles.at(5)));
+  QVERIFY(only(QStringLiteral("wild  zelda"), titles.at(5)));
+  QVERIFY(found(QStringLiteral("zelda portal")).isEmpty());
+  // Punctuation inside a typed word splits it, as it does in a title.
+  QVERIFY(only(QStringLiteral("zelda:breath"), titles.at(5)));
+  QVERIFY(only(QStringLiteral("zelda,wild"), titles.at(5)));
+  QVERIFY(found(QStringLiteral("zelda:portal")).isEmpty());
+  QVERIFY(only(QStringLiteral("half life"), titles.at(6)));
+  QVERIFY(only(QStringLiteral("halflife"), titles.at(6)));
+  // Stray punctuation between words is not a word of its own.
+  QVERIFY(only(QStringLiteral("half - life"), titles.at(6)));
+  // The trademark sign is dropped, not spelled out as the letters TM.
+  QVERIFY(found(QStringLiteral("soulstm")).isEmpty());
+  // A query of punctuation alone still looks for what was typed.
+  QCOMPARE(found(QStringLiteral(":")), QStringList{titles.at(5)});
+  QCOMPARE(found({}).size(), titles.size());
+}
+
+// Recent used to be every game ever played, in the library's sort order, which for a
+// Steam library is most of it listed by title.
+void CoreTests::recentListsTheLastGamesPlayedNewestFirst() {
+  // 66 of these have been played: the first eight and every seventeenth after them,
+  // each one a second earlier than the one before.
+  MockGameModel games(nullptr, 1000);
+  LibraryFilterModel library;
+  library.setSourceModel(&games);
+  QSignalSpy sortChanged(&library, &LibraryFilterModel::sortModeChanged);
+  const auto appId = [&library](int row) {
+    return library.get(row).value(QStringLiteral("appId")).toString();
+  };
+
+  library.setMode(LibraryFilterModel::Mode::Recent);
+  QCOMPARE(library.rowCount(), 50);
+  qint64 previous = std::numeric_limits<qint64>::max();
+  for (int row = 0; row < library.rowCount(); ++row) {
+    const qint64 lastPlayed = library.get(row).value(QStringLiteral("lastPlayed")).toLongLong();
+    QVERIFY2(lastPlayed > 0 && lastPlayed < previous, qPrintable(appId(row)));
+    previous = lastPlayed;
+  }
+  QCOMPARE(appId(0), QStringLiteral("demo-0"));
+  QCOMPARE(appId(8), QStringLiteral("demo-17"));
+  QCOMPARE(appId(49), QStringLiteral("demo-714"));
+
+  // A search or another filter narrows those games. It does not reach further back.
+  library.setSearchText(QStringLiteral("Aster Vale"));
+  QVERIFY(library.rowCount() > 0);
+  for (int row = 0; row < library.rowCount(); ++row)
+    QVERIFY(library.get(row).value(QStringLiteral("lastPlayed")).toLongLong() >= previous);
+  library.setSearchText({});
+
+  // The order belongs to Recent. The library keeps the sort it had, and nothing was saved.
+  QCOMPARE(library.sortMode(), LibraryFilterModel::SortMode::Title);
+  QCOMPARE(sortChanged.size(), 0);
+  library.setMode(LibraryFilterModel::Mode::All);
+  QCOMPARE(library.rowCount(), 1000);
+  for (int row = 1; row < 40; ++row)
+    QVERIFY(library.get(row - 1).value(QStringLiteral("title")).toString().localeAwareCompare(
+                library.get(row).value(QStringLiteral("title")).toString()) <= 0);
+
+  // A saved view that asks for Recent opens in the same order.
+  QVariantMap state = library.filterState();
+  state.insert(QStringLiteral("mode"), int(LibraryFilterModel::Mode::Recent));
+  QVERIFY(library.applyFilterState(state));
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("demo-0"));
+  QCOMPARE(appId(49), QStringLiteral("demo-714"));
+}
+
+// A playtime refresh reports the played time of every game of a source, one row at a time.
+// Only Recent filters on it, and it looks at the rows once for the whole refresh.
+void CoreTests::playedTimesRefilterOnlyRecentAndOnceABatch() {
+  QStandardItemModel games;
+  games.setItemRoleNames(GameRoles::names());
+  for (int row = 0; row < 60; ++row) {
+    auto* game = new QStandardItem;
+    game->setData(QStringLiteral("Game %1").arg(row, 2, 10, QLatin1Char('0')), GameRoles::Title);
+    game->setData(QStringLiteral("game-%1").arg(row), GameRoles::AppId);
+    game->setData(row < 55 ? qint64(1000 + row) : qint64(0), GameRoles::LastPlayed);
+    games.appendRow(game);
+  }
+  LibraryFilterModel library;
+  library.setSourceModel(&games);
+  QSignalSpy refiltered(&library, &LibraryFilterModel::metadataOptionsChanged);
+  const auto appId = [&library](int row) {
+    return library.get(row).value(QStringLiteral("appId")).toString();
+  };
+
+  // Outside Recent a played time changes nothing that is filtered.
+  for (int row = 0; row < 60; ++row)
+    games.item(row)->setData(qint64(2000 + row), GameRoles::LastPlayed);
+  QCoreApplication::processEvents();
+  QCOMPARE(refiltered.size(), 0);
+  QCOMPARE(library.rowCount(), 60);
+
+  library.setMode(LibraryFilterModel::Mode::Recent);
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("game-59"));
+  refiltered.clear();
+  // A game that had dropped out of Recent is played again and comes back first, after one
+  // look at the rows for the whole batch of 60 updates.
+  QSignalSpy updates(&games, &QAbstractItemModel::dataChanged);
+  for (int row = 0; row < 60; ++row)
+    games.item(row)->setData(qint64(row == 0 ? 9000 : 3000 + row), GameRoles::LastPlayed);
+  QCOMPARE(updates.size(), 60);
+  QCOMPARE(refiltered.size(), 0);
+  QCoreApplication::processEvents();
+  QCOMPARE(refiltered.size(), 1);
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("game-0"));
+  QCOMPARE(appId(49), QStringLiteral("game-11"));
 }
 
 void CoreTests::changingSourceLeavesConsoleDrillIn() {
@@ -3817,6 +3979,10 @@ void CoreTests::launchActivityPersistsAndSortsExactly() {
     library.setSearchText({});
     library.setMode(LibraryFilterModel::Mode::Recent);
     QCOMPARE(library.rowCount(), 10);
+    // The game just played leads Recent without the library's sort being changed.
+    QCOMPARE(library.sortMode(), LibraryFilterModel::SortMode::Title);
+    QCOMPARE(library.get(0).value(QStringLiteral("appId")).toString(),
+             QStringLiteral("demo-10"));
     library.setSortMode(LibraryFilterModel::SortMode::RecentlyPlayed);
     QCOMPARE(library.get(0).value(QStringLiteral("appId")).toString(),
              QStringLiteral("demo-10"));
@@ -13976,10 +14142,18 @@ void CoreTests::consoleLayoutsPinAndExpand() {
   QCOMPARE(cubes.rowCount(), 3);
   QCOMPARE(count("Dolphin"), 1); // pinned Zelda
   QCOMPARE(portalCount(), 2);
+  // A search is for games: it lists the match from inside its console, not the console's
+  // card, and the cards are back once the search is cleared.
   library.setSearchText(QStringLiteral("Mario Kart Wii"));
   QCOMPARE(library.rowCount(), 1);
-  QCOMPARE(portalCount(), 1);
+  QCOMPARE(portalCount(), 0);
+  QVERIFY(library.get(0).value("title").toString().contains(QStringLiteral("Mario Kart Wii")));
+  QCOMPARE(library.get(0).value("source").toString(), QStringLiteral("Dolphin"));
+  library.setSearchText(QStringLiteral("no such game"));
+  QCOMPARE(library.rowCount(), 0);
   library.setSearchText({});
+  QCOMPARE(count("Dolphin"), 1);
+  QCOMPARE(portalCount(), 2);
   QVERIFY(QFile::remove(discs + QStringLiteral("/nested/Mario Kart Wii (USA).wbfs")));
   cubes.refreshFromRoots({dolphinRoot});
   QCOMPARE(count("Dolphin"), 2);

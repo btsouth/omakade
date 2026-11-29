@@ -104,6 +104,7 @@ QVector<GameModeOutput> HyprlandGameModeCompositor::parseOutputs(const QByteArra
     output.id = monitor.value(QLatin1String("id")).toInt(-1);
     output.description = monitor.value(QLatin1String("description")).toString();
     output.enabled = !monitor.value(QLatin1String("disabled")).toBool();
+    output.poweredOn = monitor.value(QLatin1String("dpmsStatus")).toBool(true);
     output.focused = monitor.value(QLatin1String("focused")).toBool();
     output.width = monitor.value(QLatin1String("width")).toInt();
     output.height = monitor.value(QLatin1String("height")).toInt();

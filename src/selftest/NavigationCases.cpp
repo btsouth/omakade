@@ -466,6 +466,74 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
       regressionLibrary->setProperty("sourceFilter", QString{});
       auto* filters = quickWindow->findChild<QQuickItem*>(QStringLiteral("couchFiltersButton"));
       if (!filters) { fail(QStringLiteral("Missing couch Filters control")); return; }
+      // A filter only the panel shows has to be stated on the bar, and CLEAR FILTERS and
+      // Back both have to clear it. The review filter is set on the desktop, follows into
+      // Game Mode and has no category in the panel at all.
+      const char* const panelFilters[] = {"mode", "availability", "completionFilter",
+                                          "collectionFilter", "tagFilter", "genreFilter",
+                                          "decadeFilter", "platformFilter", "reviewFilter"};
+      QVariantList filtersBefore;
+      for (const char* filter : panelFilters) filtersBefore.append(regressionLibrary->property(filter));
+      const int countBefore = couch->property("panelFilterCount").toInt();
+      regressionLibrary->setProperty("genreFilter", QStringLiteral("Racing"));
+      regressionLibrary->setProperty("reviewFilter", QStringLiteral("artwork"));
+      QCoreApplication::processEvents();
+      if (couch->property("panelFilterCount").toInt() != countBefore + 2 ||
+          !filters->property("selected").toBool()) {
+        fail(QStringLiteral("Couch Filters did not show that two more filters are on: %1")
+                 .arg(couch->property("panelFilterCount").toInt()));
+        return;
+      }
+      auto* clearActiveFilters =
+          browsePanel->findChild<QQuickItem*>(QStringLiteral("couchClearFiltersButton"));
+      if (!clearActiveFilters) { fail(QStringLiteral("Missing couch Clear Filters control")); return; }
+      QMetaObject::invokeMethod(clearActiveFilters, "clicked");
+      QCoreApplication::processEvents();
+      if (!regressionLibrary->property("genreFilter").toString().isEmpty() ||
+          !regressionLibrary->property("reviewFilter").toString().isEmpty() ||
+          couch->property("panelFilterCount").toInt() != 0 ||
+          filters->property("selected").toBool()) {
+        fail(QStringLiteral("Couch Clear Filters left %1 filters on")
+                 .arg(couch->property("panelFilterCount").toInt()));
+        return;
+      }
+      for (const char* filter : {"genreFilter", "decadeFilter", "platformFilter", "reviewFilter"}) {
+        const bool review = QByteArray(filter) == "reviewFilter";
+        regressionLibrary->setProperty(filter, review ? QStringLiteral("artwork")
+                                                      : QStringLiteral("2010s"));
+        // Back leaves a search or a source first, then everything else together.
+        for (int press = 0; press < 4 && !regressionLibrary->property(filter).toString().isEmpty();
+             ++press) {
+          QVariant left;
+          QMetaObject::invokeMethod(quickWindow, "stepBackFilter", Q_RETURN_ARG(QVariant, left));
+          if (!left.toBool()) break;
+        }
+        if (!regressionLibrary->property(filter).toString().isEmpty()) {
+          fail(QStringLiteral("Back did not clear the %1").arg(QLatin1String(filter)));
+          return;
+        }
+      }
+      // Home's VIEW ALL opens Recent, which orders itself by last played. The library's own
+      // sort is saved to settings, so it has to stay what the player chose.
+      auto* homeForBrowse = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeScreen"));
+      if (!homeForBrowse) { fail(QStringLiteral("Missing the Home screen")); return; }
+      const QVariant sortBefore = regressionLibrary->property("sortMode");
+      regressionLibrary->setProperty("sortMode", 2);
+      QMetaObject::invokeMethod(homeForBrowse, "browseRequested", Q_ARG(QString, QStringLiteral("recent")),
+                                Q_ARG(QString, QString{}));
+      QCoreApplication::processEvents();
+      if (regressionLibrary->property("mode").toInt() != 2 ||
+          regressionLibrary->property("sortMode").toInt() != 2) {
+        fail(QStringLiteral("Home View All did not open Recent with the saved sort kept: mode %1, sort %2")
+                 .arg(regressionLibrary->property("mode").toInt())
+                 .arg(regressionLibrary->property("sortMode").toInt()));
+        return;
+      }
+      regressionLibrary->setProperty("sortMode", sortBefore);
+      // The rest of this run goes on with the filters it started with.
+      for (qsizetype index = 0; index < filtersBefore.size(); ++index)
+        regressionLibrary->setProperty(panelFilters[index], filtersBefore.at(index));
+      QCoreApplication::processEvents();
       filters->forceActiveFocus();
       sendKey(Qt::Key_Return);
       if (!couch->property("browseOpen").toBool() || !browsePanel->isVisible() ||

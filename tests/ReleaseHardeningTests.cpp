@@ -411,7 +411,8 @@ private slots:
       process.arguments = {"audit_emulator", "/games/test.nsp"};
       ProcessProfileSet profiles;
       profiles.romExtensions = {"nsp"};
-      profiles.emulators.append({"Audit", {"audit_emulator"}, {}});
+      profiles.emulators.append(
+          SessionProcessProfile{.name = "Audit", .binaries = {"audit_emulator"}});
       QVERIFY(SessionDatabase::beginSession(data.db, "/games/test.nsp", "Audit", 12345, process.pid,
                                             process.procStart) > 0);
       SessionRecorder recorder(data.db, [] { return 0; });

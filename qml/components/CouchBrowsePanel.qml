@@ -158,10 +158,14 @@ FocusScope {
         filtersChanged()
     }
 
+    // Everything the FILTERS button lights up for, so clearing puts it out again. The
+    // review filter has no category here: it is set on the desktop and follows into Game Mode.
     function clearContextFilters() {
+        if (libraryModel.mode === 3) libraryModel.mode = 0
         libraryModel.availability = 0
         libraryModel.completionFilter = ""; libraryModel.collectionFilter = ""; libraryModel.tagFilter = ""
         libraryModel.genreFilter = ""; libraryModel.decadeFilter = ""; libraryModel.platformFilter = ""
+        libraryModel.reviewFilter = ""
         filtersChanged(); rebuildOptions()
     }
     function toggleSourceOption(index) {
@@ -184,6 +188,7 @@ FocusScope {
         libraryModel.genreFilter = ""
         libraryModel.decadeFilter = ""
         libraryModel.platformFilter = ""
+        libraryModel.reviewFilter = ""
         libraryModel.searchText = ""
         filtersChanged()
         rebuildOptions()

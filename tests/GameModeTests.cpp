@@ -2683,7 +2683,7 @@ private slots:
       {"id":1,"name":"HDMI-A-2","description":"Samsung QBQ90","width":0,"height":0,
        "disabled":true,"focused":false,"activeWorkspace":{"id":0,"name":""}},
       {"id":2,"name":"DP-3","description":"","width":1920,"height":1080,
-       "disabled":false,"focused":false,"activeWorkspace":{"id":-1337,"name":"omakade"}},
+       "disabled":false,"dpmsStatus":false,"focused":false,"activeWorkspace":{"id":-1337,"name":"omakade"}},
       {"description":"nameless"}])";
     const auto outputs = HyprlandGameModeCompositor::parseOutputs(json);
     QCOMPARE(outputs.size(), 3);
@@ -2692,6 +2692,9 @@ private slots:
     QVERIFY(!outputs.at(1).enabled);
     QVERIFY(outputs.at(1).workspace.isEmpty());
     QCOMPARE(outputs.at(2).workspace, GameModeController::workspace());
+    // Hyprland reports power apart from enabled. Without the field a display counts as on.
+    QVERIFY(outputs.at(0).poweredOn);
+    QVERIFY(outputs.at(2).enabled && !outputs.at(2).poweredOn);
 
     QString error;
     QVERIFY(HyprlandGameModeCompositor::parseOutputs("{", &error).isEmpty());
@@ -4871,6 +4874,81 @@ private slots:
     QCOMPARE(m_compositor.window.workspace, QStringLiteral("3"));
     QCOMPARE(m_compositor.currentFocus.output, kDesk);
     QVERIFY(!QFile::exists(statePath()));
+  }
+
+  // The desk monitor went away during the session, so the television Game Mode turned on
+  // is the last picture left. Turning it off would leave no screen to recover from.
+  void lastDisplayStaysOnWhenGameModeEnds_data() {
+    QTest::addColumn<QString>("desk");
+    QTest::newRow("unplugged") << QStringLiteral("unplugged");
+    QTest::newRow("switched off") << QStringLiteral("disabled");
+    // Enabled, but its power is off: it shows nothing until something wakes it.
+    QTest::newRow("powered off") << QStringLiteral("dpms");
+  }
+  void lastDisplayStaysOnWhenGameModeEnds() {
+    QFETCH(QString, desk);
+    deskAndTv(false);
+    m_compositor.focusNeedsLiveOutput = true;
+    GameModeController game = controller();
+    const auto entered = game.enter(tvSettings(), 100);
+    QVERIFY2(entered.ok, qPrintable(entered.error));
+    QVERIFY(game.state().enabledOutput);
+    if (desk == QStringLiteral("unplugged")) m_compositor.list.removeFirst();
+    else if (desk == QStringLiteral("disabled")) m_compositor.list[0].enabled = false;
+    else m_compositor.list[0].poweredOn = false;
+    const auto left = game.exit(100);
+    QVERIFY2(left.ok, qPrintable(left.error + left.notes.join(' ')));
+    QVERIFY(!game.active());
+    QVERIFY(!m_compositor.log.contains(QStringLiteral("disable %1").arg(kTv)));
+    QCOMPARE(m_compositor.list.constLast().name, kTv);
+    QVERIFY(m_compositor.list.constLast().enabled);
+    QVERIFY2(left.notes.join(' ').contains(QStringLiteral("only display")),
+             qPrintable(left.notes.join(' ')));
+    // Nothing is left to undo, so a later start does not turn the television off either.
+    QVERIFY(!QFile::exists(statePath()));
+  }
+
+  // Crash recovery takes the same path on the next start.
+  void lastDisplayStaysOnWhenAnInterruptedSessionIsUndone() {
+    deskAndTv(true);
+    m_compositor.list[0].enabled = false;
+    GameModeState state;
+    state.ownerPid = 4242;
+    state.output = kTv;
+    state.enabledOutput = true;
+    state.focusedOutput = kDesk;
+    QFile file(statePath());
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QJsonDocument(state.toJson()).toJson());
+    file.close();
+
+    GameModeController game = controller(false);
+    const auto recovered = game.recover();
+    QVERIFY2(recovered.ok, qPrintable(recovered.error + recovered.notes.join(' ')));
+    QVERIFY(m_compositor.list.at(1).enabled);
+    QVERIFY(!m_compositor.log.contains(QStringLiteral("disable %1").arg(kTv)));
+    QVERIFY(!QFile::exists(statePath()));
+  }
+
+  // Without a display list there is no telling whether another display is on, so the
+  // television stays on and the session stays recorded for another try.
+  void televisionStaysOnWhenTheDisplaysCannotBeRead() {
+    deskAndTv(false);
+    GameModeController game = controller();
+    QVERIFY(game.enter(tvSettings(), 100).ok);
+    QVERIFY(game.state().enabledOutput);
+    const auto displays = m_compositor.list;
+    m_compositor.list.clear();
+    const auto left = game.exit(100);
+    QVERIFY(!left.ok);
+    QVERIFY(!m_compositor.log.contains(QStringLiteral("disable %1").arg(kTv)));
+    QVERIFY(QFile::exists(statePath()));
+    // Once the displays can be read again the television goes off as usual.
+    m_compositor.list = displays;
+    const auto retried = game.exit(100);
+    QVERIFY2(retried.ok, qPrintable(retried.error + retried.notes.join(' ')));
+    QVERIFY(m_compositor.log.contains(QStringLiteral("disable %1").arg(kTv)));
+    QVERIFY(!m_compositor.list.at(1).enabled);
   }
 
   void closingOmakadeLeavesGameMode() {

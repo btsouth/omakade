@@ -197,8 +197,13 @@ protected:
 private:
   void rebuildProxy();
   void recountSystems();
+  // Filters the rows again after a change to what they show, without rebuilding the mapping.
+  void refreshFilteredRows(bool hiddenChanged);
   bool matchesGameFilters(const QModelIndex& game) const;
   [[nodiscard]] bool systemExpanded(const QString& system) const;
+  [[nodiscard]] int activeSortRole() const;
+  // The oldest last-played time the Recent view still lists. 0 when everything played fits.
+  qint64 m_recentCutoff = 0;
 
   void reconcileSelection();
   QSet<QString> m_selectedIdentities;
@@ -210,7 +215,11 @@ private:
   QString m_savedFilterMessage;
   QString m_lastRandomIdentity;
   QString m_searchText;
+  // The words of m_searchText as a search compares them. Every one has to match.
+  QStringList m_searchWords;
   Mode m_mode = Mode::All;
+  // A Recent refresh for played times is waiting for the event loop.
+  bool m_lastPlayedRefreshQueued = false;
   SortMode m_sortMode = SortMode::Title;
   Availability m_availability = Availability::Installed;
   bool m_showHidden = false;

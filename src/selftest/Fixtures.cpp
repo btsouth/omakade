@@ -174,7 +174,7 @@ std::optional<int> prepareSourcesBuilt(Harness& harness, AppContext& app) {
       renderOverlay.startsWith(QStringLiteral("session-history")) ||
       renderOverlay == QStringLiteral("game-clips") ||
       statsFixture || heroicOwnedFixture ||
-      renderOverlay == QStringLiteral("now-playing") || renderOverlay == "library-repair-controls") {
+      renderOverlay.startsWith(QStringLiteral("now-playing")) || renderOverlay == "library-repair-controls") {
     if (!artworkFixture.isValid()) return EXIT_FAILURE;
     libraryDatabasePath = artworkFixture.filePath(QStringLiteral("library.sqlite"));
   }
@@ -560,7 +560,7 @@ std::optional<int> prepareSessions(Harness& harness, AppContext& app) {
       playSessionStore->setEnabled(preferences.trackPlaySessions());
     }
   }
-  if (renderOverlay == QStringLiteral("now-playing")) {
+  if (renderOverlay.startsWith(QStringLiteral("now-playing"))) {
     // A live session for the Now Playing render, backed by a real process so the
     // view exercises the same liveness check it uses in normal runs. The stand-in
     // ignores SIGTERM, exactly like an emulator that only closes when it is forced.

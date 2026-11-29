@@ -4,6 +4,19 @@
 
 - Achievement icons show for recent Steam games again. Steam stopped serving them from the
   address its achievement list still gives.
+- Leaving Game Mode no longer turns off the television when it is the only display still on.
+- Stop on a non-Steam shortcut closes what Steam started for that shortcut. It used to
+  close everything running from the shortcut's folder, which other programs can share.
+- STOP on Home's Now Playing asks before it ends a game.
+- Search ignores trademark signs, accents and punctuation and matches words in any order,
+  so "dark souls iii" finds DARK SOULS™ III and "zelda breath" finds Breath of the Wild.
+  With console cards on, a search lists the games it finds instead of their consoles.
+- Recent shows the 50 games played last, newest first. Home's VIEW ALL no longer changes
+  the library's saved sort.
+- Game Mode: achievements and the Organize section are sized for a television, RomM,
+  RPCS3, PPSSPP and melonDS can be picked as a source, FILTERS is highlighted while a
+  filter is on, and Back and CLEAR FILTERS also clear genre, decade, platform and review
+  filters.
 
 ## 1.19.0
 

@@ -10,6 +10,7 @@
 #include "library/UnifiedGameModel.h"
 
 #include <algorithm>
+#include <functional>
 #include <QRandomGenerator>
 #include <QUuid>
 #include <QRegularExpression>
@@ -28,6 +29,71 @@ int sortRoleFor(LibraryFilterModel::SortMode mode) {
   }
 }
 
+// Text as a search compares it: case folded, accents and trademark signs dropped. Other
+// punctuation is a word break in `spaced` and dropped in `joined`, so "Spider-Man" is found
+// by both "spider man" and "spiderman", and "Marvel's", curly apostrophe or straight, by
+// "marvels" and "marvel's".
+struct SearchForms {
+  QString spaced;
+  QString joined;
+};
+
+SearchForms searchForms(const QString& text) {
+  QString plain = text;
+  // Compatibility decomposition would spell the trademark sign out as the letters TM.
+  for (const char16_t sign : {u'\u2122', u'\u2120', u'\u00AE', u'\u00A9'})
+    plain.remove(QChar(sign));
+  plain = plain.normalized(QString::NormalizationForm_KD).toCaseFolded();
+  SearchForms forms;
+  forms.spaced.reserve(plain.size());
+  forms.joined.reserve(plain.size());
+  for (const QChar character : std::as_const(plain)) {
+    if (character.isMark())
+      continue;
+    if (character.isLetterOrNumber()) {
+      forms.spaced.append(character);
+      forms.joined.append(character);
+    } else {
+      forms.spaced.append(QLatin1Char(' '));
+      if (character.isSpace())
+        forms.joined.append(QLatin1Char(' '));
+    }
+  }
+  forms.spaced = forms.spaced.simplified();
+  forms.joined = forms.joined.simplified();
+  return forms;
+}
+
+// The words of a query, each in the spaced form: punctuation inside a word, as in
+// "spider-man" or "zelda:breath", is a space there. Every word has to be found.
+QStringList searchWords(const QString& query) {
+  static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+  QStringList words;
+  for (const QString& part : query.split(whitespace, Qt::SkipEmptyParts)) {
+    const QString word = searchForms(part).spaced;
+    if (!word.isEmpty() && !words.contains(word))
+      words.append(word);
+  }
+  return words;
+}
+
+// A word is found run together, as "spiderman" finds "Spider-Man", or, when punctuation
+// split it, as its pieces, as "zelda:breath" finds "Zelda: Breath of the Wild".
+bool searchWordFound(const SearchForms& forms, const QString& word) {
+  const auto found = [&forms](const QString& text) {
+    return forms.joined.contains(text) || forms.spaced.contains(text);
+  };
+  if (found(QString(word).remove(QLatin1Char(' '))))
+    return true;
+  if (!word.contains(QLatin1Char(' ')))
+    return false;
+  const QStringList pieces = word.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+  return std::all_of(pieces.cbegin(), pieces.cend(), found);
+}
+
+// How many games the Recent view holds: the ones played last, not every game ever played.
+constexpr int kRecentGames = 50;
+
 bool gameIsInstalled(const QModelIndex& index) {
   // Matches availability filtering: a source without an Installed role is installed.
   const QVariant value = index.data(GameRoles::Installed);
@@ -38,8 +104,20 @@ bool gameIsInstalled(const QModelIndex& index) {
 LibraryFilterModel::LibraryFilterModel(QObject* parent)
     : QSortFilterProxyModel(parent), m_cardSystems(ConsoleCatalog::defaultCardSystems()) {
   setDynamicSortFilter(true);
-  setSortRole(sortRoleFor(m_sortMode));
+  setSortRole(activeSortRole());
   sort(0);
+}
+
+void LibraryFilterModel::refreshFilteredRows(bool hiddenChanged) {
+  const bool hadConsoleCards = hasConsoleCards();
+  beginFilterChange();
+  recountSystems();
+  endFilterChange(Direction::Rows);
+  emit metadataOptionsChanged();
+  if (hiddenChanged)
+    refreshLibrarySources();
+  if (hadConsoleCards != hasConsoleCards())
+    emit consoleNavigationChanged();
 }
 
 void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
@@ -81,15 +159,18 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
                                      [&filters](int role) { return filters.contains(role); })) {
                 // Metadata arrives one game at a time. Invalidating the full mapping here
                 // recreates visible delegates and briefly replaces all covers with placeholders.
-                const bool hadConsoleCards = hasConsoleCards();
-                beginFilterChange();
-                recountSystems();
-                endFilterChange(Direction::Rows);
-                emit metadataOptionsChanged();
-                if (roles.contains(GameRoles::Hidden))
-                  refreshLibrarySources();
-                if (hadConsoleCards != hasConsoleCards())
-                  emit consoleNavigationChanged();
+                refreshFilteredRows(roles.contains(GameRoles::Hidden));
+              } else if (roles.contains(GameRoles::LastPlayed) && m_mode == Mode::Recent &&
+                         !m_lastPlayedRefreshQueued) {
+                // Only Recent filters by when a game was played: it holds the last ones played.
+                // A playtime refresh reports every game of a source one row at a time, so the
+                // rows are looked at once after the whole refresh, not once for each game.
+                m_lastPlayedRefreshQueued = true;
+                QMetaObject::invokeMethod(this, [this] {
+                  m_lastPlayedRefreshQueued = false;
+                  if (m_mode == Mode::Recent)
+                    refreshFilteredRows(false);
+                }, Qt::QueuedConnection);
               }
             });
     connect(source, &QAbstractItemModel::rowsInserted, this, &LibraryFilterModel::rebuildProxy);
@@ -319,6 +400,7 @@ bool LibraryFilterModel::applyFilterState(const QVariantMap& state) {
     return false;
   // Change the full query before invalidating so observers never see a partially applied view.
   m_searchText = state.value("search").toString();
+  m_searchWords = searchWords(m_searchText);
   m_mode = Mode(state.value("mode").toInt());
   m_sortMode = SortMode(state.value("sort").toInt());
   m_availability = Availability(state.value("availability").toInt());
@@ -332,7 +414,7 @@ bool LibraryFilterModel::applyFilterState(const QVariantMap& state) {
   m_platformFilter = state.value("platform").toString();
   m_reviewFilter = state.value("review").toString();
   m_consoleFilter = state.value("console").toString();
-  setSortRole(sortRoleFor(m_sortMode));
+  setSortRole(activeSortRole());
   recountSystems();
   invalidate();
   sort(0);
@@ -401,6 +483,12 @@ QVariant LibraryFilterModel::data(const QModelIndex& item, int role) const {
   return QSortFilterProxyModel::data(item, role);
 }
 
+// Recently played is listed newest first whatever the library is sorted by, so the role
+// that re-sorts a row on change is the last played time there.
+int LibraryFilterModel::activeSortRole() const {
+  return m_mode == Mode::Recent ? int(GameRoles::LastPlayed) : sortRoleFor(m_sortMode);
+}
+
 LibraryFilterModel::SortMode LibraryFilterModel::sortMode() const { return m_sortMode; }
 
 void LibraryFilterModel::setSortMode(SortMode value) {
@@ -408,7 +496,7 @@ void LibraryFilterModel::setSortMode(SortMode value) {
     return;
   }
   m_sortMode = value;
-  setSortRole(sortRoleFor(m_sortMode));
+  setSortRole(activeSortRole());
   const bool hadConsoleCards = hasConsoleCards();
   recountSystems();
   emit metadataOptionsChanged();
@@ -746,9 +834,28 @@ void LibraryFilterModel::recountSystems() {
   m_filteredSystemCounts.clear();
   m_singleSourceSystem.clear();
   QSet<QString> selectedSourceSystems;
+  m_recentCutoff = 0;
   const QAbstractItemModel* source = sourceModel();
   if (source == nullptr) {
     return;
+  }
+  if (m_mode == Mode::Recent) {
+    // Recent is the games played last, so it ends at the play time of the last one that
+    // fits. Games tied with it stay in.
+    QVector<qint64> played;
+    for (int row = 0; row < source->rowCount(); ++row) {
+      const QModelIndex game = source->index(row, 0);
+      const qint64 lastPlayed = game.data(GameRoles::LastPlayed).toLongLong();
+      if (lastPlayed <= 0 || game.data(GameRoles::IsPortal).toBool() ||
+          (!m_showHidden && game.data(GameRoles::Hidden).toBool()))
+        continue;
+      played.append(lastPlayed);
+    }
+    if (played.size() > kRecentGames) {
+      std::nth_element(played.begin(), played.begin() + (kRecentGames - 1), played.end(),
+                       std::greater<qint64>());
+      m_recentCutoff = played.at(kRecentGames - 1);
+    }
   }
   for (int row = 0; row < source->rowCount(); ++row) {
     const QModelIndex game = source->index(row, 0);
@@ -840,6 +947,7 @@ void LibraryFilterModel::setSearchText(const QString& value) {
   }
 
   m_searchText = normalized;
+  m_searchWords = searchWords(normalized);
   beginFilterChange();
   recountSystems();
   endFilterChange(Direction::Rows);
@@ -853,10 +961,19 @@ void LibraryFilterModel::setMode(Mode value) {
     return;
   }
 
+  const bool reorder = (m_mode == Mode::Recent) != (value == Mode::Recent);
   m_mode = value;
-  beginFilterChange();
-  recountSystems();
-  endFilterChange(Direction::Rows);
+  if (reorder) {
+    // Entering or leaving Recent changes the order as well as the rows.
+    setSortRole(activeSortRole());
+    recountSystems();
+    invalidate();
+    sort(0);
+  } else {
+    beginFilterChange();
+    recountSystems();
+    endFilterChange(Direction::Rows);
+  }
   refreshLibrarySources();
   emit modeChanged();
 }
@@ -1059,10 +1176,13 @@ bool LibraryFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
   const bool cardGame = !isPortal && !system.isEmpty() && m_cardSystems.contains(system) && m_portalSystems.contains(system);
   if (m_consolePortalsEnabled) {
     if (m_consoleFilter.isEmpty()) {
-      if (isPortal && systemExpanded(system)) {
+      // A search is for games, so it looks inside every console and lists the games it
+      // finds, instead of answering with the console cards they sit behind.
+      const bool expanded = !m_searchText.isEmpty() || systemExpanded(system);
+      if (isPortal && expanded) {
         return false;
       }
-      if (cardGame && !systemExpanded(system) && !sourceIndex.data(GameRoles::Pinned).toBool()) {
+      if (cardGame && !expanded && !sourceIndex.data(GameRoles::Pinned).toBool()) {
         return false;
       }
     } else if (isPortal || system != m_consoleFilter) {
@@ -1119,8 +1239,10 @@ bool LibraryFilterModel::matchesGameFilters(const QModelIndex& sourceIndex) cons
   if (m_mode == Mode::Favorites && !sourceIndex.data(GameRoles::Favorite).toBool()) {
     return false;
   }
-  if (m_mode == Mode::Recent && !sourceIndex.data(GameRoles::Recent).toBool()) {
-    return false;
+  if (m_mode == Mode::Recent) {
+    const qint64 lastPlayed = sourceIndex.data(GameRoles::LastPlayed).toLongLong();
+    if (lastPlayed <= 0 || lastPlayed < m_recentCutoff)
+      return false;
   }
 
   if (!m_completionFilter.isEmpty() &&
@@ -1159,12 +1281,24 @@ bool LibraryFilterModel::matchesGameFilters(const QModelIndex& sourceIndex) cons
   const QString title = sourceIndex.data(GameRoles::Title).toString();
   const QString subtitle = sourceIndex.data(GameRoles::Subtitle).toString();
   const QString tags = sourceIndex.data(GameRoles::Tags).toStringList().join(QLatin1Char(' '));
-  return title.contains(m_searchText, Qt::CaseInsensitive) ||
-         subtitle.contains(m_searchText, Qt::CaseInsensitive) ||
-         tags.contains(m_searchText, Qt::CaseInsensitive);
+  // A query of punctuation alone has no words, so it is looked for as typed.
+  if (m_searchWords.isEmpty()) {
+    return title.contains(m_searchText, Qt::CaseInsensitive) ||
+           subtitle.contains(m_searchText, Qt::CaseInsensitive) ||
+           tags.contains(m_searchText, Qt::CaseInsensitive);
+  }
+  const SearchForms forms =
+      searchForms(title + QLatin1Char(' ') + subtitle + QLatin1Char(' ') + tags);
+  return std::all_of(m_searchWords.cbegin(), m_searchWords.cend(),
+                     [&forms](const QString& word) { return searchWordFound(forms, word); });
 }
 
 bool LibraryFilterModel::lessThan(const QModelIndex& left, const QModelIndex& right) const {
+  if (m_mode == Mode::Recent) {
+    const qint64 leftPlayed = left.data(GameRoles::LastPlayed).toLongLong();
+    const qint64 rightPlayed = right.data(GameRoles::LastPlayed).toLongLong();
+    if (leftPlayed != rightPlayed) return leftPlayed > rightPlayed;
+  }
   if (m_sortMode == SortMode::Installed) {
     const bool leftInstalled = gameIsInstalled(left);
     const bool rightInstalled = gameIsInstalled(right);

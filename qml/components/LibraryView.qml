@@ -245,15 +245,18 @@ Item {
             height: grid.cellHeight
 
             function requestVisibleCover() {
-                if (!visible || coverPath.length > 0) {
+                if (!delegateRoot.visible || delegateRoot.coverPath.length > 0) {
                     return
                 }
-                const requestedSource = source
-                const requestedAppId = appId
+                // The callback runs later, when this card may have been pooled or destroyed,
+                // so it reads the card through a reference that goes null instead of by name.
+                const card = delegateRoot
+                const requestedSource = card.source
+                const requestedAppId = card.appId
                 Qt.callLater(function() {
-                    if (visible && coverPath.length === 0 && source === requestedSource
-                            && appId === requestedAppId) {
-                        root.coverRequested(source, appId)
+                    if (card && card.visible && card.coverPath.length === 0
+                            && card.source === requestedSource && card.appId === requestedAppId) {
+                        root.coverRequested(requestedSource, requestedAppId)
                     }
                 })
             }
