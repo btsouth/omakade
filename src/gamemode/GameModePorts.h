@@ -20,6 +20,8 @@ struct GameModeOutput {
   QString workspace;
   // Width and height are physical pixels; window sizes are these divided by the scale.
   double scale = 1.0;
+  // False while the display is enabled but its power is off (DPMS), so it shows nothing.
+  bool poweredOn = true;
 };
 
 struct GameModeSink {

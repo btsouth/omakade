@@ -1432,7 +1432,8 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       if (output.name == state.output) {
         connected = true;
         on = output.enabled;
-      } else if (output.enabled) {
+      } else if (output.enabled && output.poweredOn) {
+        // A display whose power is off shows nothing until something wakes it.
         anotherOn = true;
       }
     }

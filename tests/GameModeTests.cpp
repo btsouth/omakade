@@ -2683,7 +2683,7 @@ private slots:
       {"id":1,"name":"HDMI-A-2","description":"Samsung QBQ90","width":0,"height":0,
        "disabled":true,"focused":false,"activeWorkspace":{"id":0,"name":""}},
       {"id":2,"name":"DP-3","description":"","width":1920,"height":1080,
-       "disabled":false,"focused":false,"activeWorkspace":{"id":-1337,"name":"omakade"}},
+       "disabled":false,"dpmsStatus":false,"focused":false,"activeWorkspace":{"id":-1337,"name":"omakade"}},
       {"description":"nameless"}])";
     const auto outputs = HyprlandGameModeCompositor::parseOutputs(json);
     QCOMPARE(outputs.size(), 3);
@@ -2692,6 +2692,9 @@ private slots:
     QVERIFY(!outputs.at(1).enabled);
     QVERIFY(outputs.at(1).workspace.isEmpty());
     QCOMPARE(outputs.at(2).workspace, GameModeController::workspace());
+    // Hyprland reports power apart from enabled. Without the field a display counts as on.
+    QVERIFY(outputs.at(0).poweredOn);
+    QVERIFY(outputs.at(2).enabled && !outputs.at(2).poweredOn);
 
     QString error;
     QVERIFY(HyprlandGameModeCompositor::parseOutputs("{", &error).isEmpty());
@@ -4876,20 +4879,23 @@ private slots:
   // The desk monitor went away during the session, so the television Game Mode turned on
   // is the last picture left. Turning it off would leave no screen to recover from.
   void lastDisplayStaysOnWhenGameModeEnds_data() {
-    QTest::addColumn<bool>("unplugged");
-    QTest::newRow("unplugged") << true;
-    QTest::newRow("switched off") << false;
+    QTest::addColumn<QString>("desk");
+    QTest::newRow("unplugged") << QStringLiteral("unplugged");
+    QTest::newRow("switched off") << QStringLiteral("disabled");
+    // Enabled, but its power is off: it shows nothing until something wakes it.
+    QTest::newRow("powered off") << QStringLiteral("dpms");
   }
   void lastDisplayStaysOnWhenGameModeEnds() {
-    QFETCH(bool, unplugged);
+    QFETCH(QString, desk);
     deskAndTv(false);
     m_compositor.focusNeedsLiveOutput = true;
     GameModeController game = controller();
     const auto entered = game.enter(tvSettings(), 100);
     QVERIFY2(entered.ok, qPrintable(entered.error));
     QVERIFY(game.state().enabledOutput);
-    if (unplugged) m_compositor.list.removeFirst();
-    else m_compositor.list[0].enabled = false;
+    if (desk == QStringLiteral("unplugged")) m_compositor.list.removeFirst();
+    else if (desk == QStringLiteral("disabled")) m_compositor.list[0].enabled = false;
+    else m_compositor.list[0].poweredOn = false;
     const auto left = game.exit(100);
     QVERIFY2(left.ok, qPrintable(left.error + left.notes.join(' ')));
     QVERIFY(!game.active());
