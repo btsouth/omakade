@@ -74,6 +74,8 @@ FocusScope {
         // Focus moved on purpose (the player went back to the toolbar or into the
         // content), so this is not a refresh having stolen it.
         if (root.nowPlayingLeftPanel) return
+        // The question about stopping holds focus until it is answered.
+        if (stopConfirm.visible) return
         if (root.nowPlayingPosition(root.Window.window.activeFocusItem) >= 0) return
         // A refresh can pass through an empty list before the same rows return, so an
         // empty panel proves nothing about the session having ended. Wait for rows.
@@ -288,6 +290,43 @@ FocusScope {
         return (minutes % 60) ? hours + "h " + (minutes % 60) + "m" : hours + "h"
     }
     property string stopFailure: ""
+    // STOP ends a running game along with anything it has not saved, and in Game Mode it
+    // is the first thing Down from the toolbar lands on. It asks first, and the question
+    // opens on the answer that changes nothing, so a reflex press cannot end a game.
+    // FORCE STOP only appears after that question was answered with a stop.
+    function requestStop(game) {
+        if (game.forceReady) {
+            stopRunningGame(game)
+            return
+        }
+        stopConfirm.game = { pid: game.pid, procStart: game.procStart, name: game.name || "",
+                             key: String(game.pid) + ":" + String(game.path) }
+        stopConfirm.open()
+    }
+    // Puts focus back on a running game's stop control once the question has closed.
+    function focusNowPlayingKey(key) {
+        for (let position = 0; position < nowPlayingStops.length; ++position) {
+            const index = nowPlayingStops[position]
+            if (root.nowPlayingKeyAt(index) !== key) continue
+            // A control that is mid-stop cannot take focus. Its place is kept, and the
+            // next refresh focuses it when it can.
+            root.nowPlayingLeftPanel = false
+            root.focusedNowPlayingKey = key
+            const row = nowPlayingList.itemAt(index)
+            const stop = row ? row.stopControl : null
+            if (stop && stop.visible && stop.enabled) stop.forceActiveFocus(Qt.TabFocusReason)
+            return
+        }
+        focusHome()
+    }
+    // The game can end by itself while the question is open, and then there is nothing to ask.
+    function dropStaleStopQuestion() {
+        if (!stopConfirm.visible) return
+        const running = SessionRecorderStatus ? SessionRecorderStatus.nowPlaying : []
+        for (let index = 0; index < running.length; ++index)
+            if (root.nowPlayingKeyAt(index) === stopConfirm.game.key) return
+        stopConfirm.close()
+    }
     function stopRunningGame(game) {
         if (!SessionRecorderStatus) return
         const stopped = game.forceReady ? SessionRecorderStatus.forceStopSession(game.pid, game.procStart)
@@ -807,7 +846,10 @@ FocusScope {
                             // elapsed time advances, which recreates these delegates.
                             // Focus is put back on the same game once they exist again,
                             // so a controller does not lose its place mid-session.
-                            onModelChanged: Qt.callLater(root.restoreNowPlayingFocus)
+                            onModelChanged: {
+                                root.dropStaleStopQuestion()
+                                Qt.callLater(root.restoreNowPlayingFocus)
+                            }
                             RowLayout {
                                 id: nowPlayingRow
                                 required property var modelData
@@ -860,7 +902,7 @@ FocusScope {
                                     Accessible.description: modelData.stopping && !modelData.forceReady
                                                             ? "Waiting for the game to close"
                                                             : ""
-                                    onClicked: root.stopRunningGame(modelData)
+                                    onClicked: root.requestStop(modelData)
                                 }
                             }
                         }
@@ -1028,5 +1070,54 @@ FocusScope {
         MenuAction { Layout.fillWidth: true; text: "MOVE EARLIER"; enabled: Home.queue.findIndex(game => game.queueKey === root.menuGame.queueKey) > 0; onClicked: queueMenu.invoke(function() { root.queueAction(root.menuGame, "up") }) }
         MenuAction { Layout.fillWidth: true; text: "MOVE LATER"; enabled: Home.queue.findIndex(game => game.queueKey === root.menuGame.queueKey) < Home.queue.length - 1; onClicked: queueMenu.invoke(function() { root.queueAction(root.menuGame, "down") }) }
         MenuAction { Layout.fillWidth: true; text: "REMOVE"; onClicked: queueMenu.invoke(function() { root.queueAction(root.menuGame, "remove") }) }
+    }
+    // The running game's row is rebuilt every second, so the question is anchored to
+    // nothing and puts focus back by the game's identity when it closes.
+    Item { id: stopConfirmAnchor; visible: false }
+    ActionMenu {
+        id: stopConfirm
+        objectName: "homeStopConfirm"
+        property var game: ({})
+        readonly property real textScale: root.couchMode ? Math.max(1, Math.min(2, root.height / 900)) : 1
+        host: root.Window.window
+        anchorItem: stopConfirmAnchor
+        title: "STOP GAME"
+        fixedHeader: true
+        showHeaderCloseButton: false
+        showCloseButton: false
+        headerTextScale: textScale
+        preferredWidth: 420
+        // The answer that changes nothing.
+        initialFocus: stopConfirmKeep
+        onClosed: {
+            const key = stopConfirm.game.key || ""
+            Qt.callLater(function() { root.focusNowPlayingKey(key) })
+        }
+        Text {
+            objectName: "homeStopConfirmText"
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: "Stop " + (stopConfirm.game.name || "this game") + "? Anything it has not saved is lost."
+            color: Theme.foreground
+            font.family: Theme.fontFamily
+            font.pixelSize: UiMetrics.body * stopConfirm.textScale
+        }
+        MenuAction {
+            id: stopConfirmKeep
+            objectName: "homeStopConfirmKeep"
+            text: "KEEP PLAYING"
+            onClicked: stopConfirm.close()
+        }
+        MenuAction {
+            id: stopConfirmStop
+            objectName: "homeStopConfirmStop"
+            text: "STOP GAME"
+            onClicked: {
+                const game = stopConfirm.game
+                stopConfirm.close()
+                root.stopRunningGame(game)
+            }
+        }
     }
 }

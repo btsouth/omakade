@@ -1367,15 +1367,64 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
           stop->forceActiveFocus();
         }
+        // STOP asks before it ends a game, and the question opens on the answer that
+        // changes nothing: in Game Mode this control is the first thing Down from the
+        // toolbar lands on, so two reflex presses must leave the game running.
         QMetaObject::invokeMethod(stop, "clicked");
         QTimer::singleShot(150, quickWindow, [quickWindow, stopName, &application] {
-          auto* stopping = findVisualItem(quickWindow->contentItem(), stopName);
-          if (stopping == nullptr ||
-              !stopping->property("text").toString().startsWith(QStringLiteral("STOPPING")) ||
-              stopping->isEnabled()) {
-            qCritical() << "Now Playing did not report the stop request";
+          auto* confirm = quickWindow->findChild<QObject*>(QStringLiteral("homeStopConfirm"));
+          auto* keep = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeStopConfirmKeep"));
+          auto* asked = findVisualItem(quickWindow->contentItem(), stopName);
+          if (confirm == nullptr || !confirm->property("opened").toBool() || keep == nullptr ||
+              !keep->hasActiveFocus()) {
+            qCritical() << "Now Playing STOP did not ask first with focus on KEEP PLAYING"
+                        << "opened:" << (confirm != nullptr && confirm->property("opened").toBool())
+                        << "keep focused:" << (keep != nullptr && keep->hasActiveFocus());
             application.exit(EXIT_FAILURE);
+            return;
           }
+          if (asked == nullptr || asked->property("text").toString() != QStringLiteral("STOP") ||
+              !asked->isEnabled()) {
+            qCritical() << "Now Playing sent a stop request before it was confirmed";
+            application.exit(EXIT_FAILURE);
+            return;
+          }
+          QMetaObject::invokeMethod(keep, "clicked");
+          QTimer::singleShot(150, quickWindow, [quickWindow, confirm, stopName, &application] {
+            auto* kept = findVisualItem(quickWindow->contentItem(), stopName);
+            if (confirm->property("opened").toBool() || kept == nullptr ||
+                kept->property("text").toString() != QStringLiteral("STOP") || !kept->isEnabled()) {
+              qCritical() << "KEEP PLAYING did not leave the running game alone";
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            if (!kept->hasActiveFocus()) {
+              qCritical() << "KEEP PLAYING did not return focus to the running game";
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            QMetaObject::invokeMethod(kept, "clicked");
+            QTimer::singleShot(150, quickWindow, [quickWindow, stopName, &application] {
+              auto* yes = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeStopConfirmStop"));
+              if (yes == nullptr || !yes->isVisible()) {
+                qCritical() << "Now Playing STOP did not ask a second time";
+                application.exit(EXIT_FAILURE);
+                return;
+              }
+              QMetaObject::invokeMethod(yes, "clicked");
+              QTimer::singleShot(150, quickWindow, [quickWindow, stopName, &application] {
+                auto* stopping = findVisualItem(quickWindow->contentItem(), stopName);
+                if (stopping == nullptr ||
+                    !stopping->property("text").toString().startsWith(QStringLiteral("STOPPING")) ||
+                    stopping->isEnabled()) {
+                  qCritical() << "Now Playing did not report the confirmed stop request";
+                  application.exit(EXIT_FAILURE);
+                  return;
+                }
+                quickWindow->setProperty("nowPlayingStopChecked", true);
+              });
+            });
+          });
         });
       });
       poll->start();
@@ -2734,6 +2783,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       }
     }
     const int renderDelay = renderOverlay == "home-full-queue" ? 6000
+                            : renderOverlay == "now-playing" ? 2400
                             : renderOverlay.startsWith("library-reflow") ? 1000
                             : renderOverlay.startsWith("home-wheel") ? 1300
                             : renderOverlay == "library-repair-relocate" ? 1600
@@ -2747,6 +2797,11 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       }
       if (heroicOwnedFixture && !heroicOwnedDispatchComplete) {
         qCritical() << "Owned Heroic dispatch verification did not complete";
+        application.exit(EXIT_FAILURE); return;
+      }
+      if (renderOverlay == "now-playing" &&
+          !quickWindow->property("nowPlayingStopChecked").toBool()) {
+        qCritical() << "Now Playing stop confirmation checks did not complete";
         application.exit(EXIT_FAILURE); return;
       }
       if (renderOverlay.startsWith(QStringLiteral("year-in-review"))) {
