@@ -155,14 +155,18 @@ bool steamContainerGameProcess(const ProcessSnapshot& process, const GameStop::G
 // folder is not the game's. A store game can have no folder of its own either: a manifest
 // with an empty installdir resolves to steamapps/common itself. Either way only what Steam
 // started for the game is attributed, never everything running from the folder.
+bool steamShortcutId(const QString& appId) {
+  bool numeric = false;
+  const quint64 id = appId.toULongLong(&numeric);
+  return numeric && id > 0 && id <= 0xFFFFFFFFull && (id & 0x80000000ull) != 0;
+}
+
 bool steamShortcutFolder(const GameStop::GameIdentity& game) {
   if (game.source.compare(QStringLiteral("Steam"), Qt::CaseInsensitive) != 0 ||
       game.installPath.isEmpty()) {
     return false;
   }
-  bool numeric = false;
-  const quint64 id = game.appId.toULongLong(&numeric);
-  if (numeric && id > 0 && id <= 0xFFFFFFFFull && (id & 0x80000000ull) != 0) {
+  if (steamShortcutId(game.appId)) {
     return true;
   }
   const QString install = normalizedPath(game.installPath);
@@ -381,10 +385,16 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
   if (steamShortcutFolder(game)) {
     // Steam starts a shortcut under its own reaper, which names the shortcut and keeps
     // every process of the launch in its tree. That is identity; the folder is not.
-    result.notes.append(QStringLiteral("This is a non-Steam shortcut and %1 is its working "
-                                       "folder, which other programs can share, so only what "
-                                       "Steam started for it is attributed.")
-                            .arg(game.installPath));
+    const bool shortcut = steamShortcutId(game.appId);
+    const QString owner = shortcut ? QStringLiteral("shortcut") : QStringLiteral("game");
+    result.notes.append(
+        shortcut ? QStringLiteral("This is a non-Steam shortcut and %1 is its working "
+                                  "folder, which other programs can share, so only what "
+                                  "Steam started for it is attributed.")
+                       .arg(game.installPath)
+                 : QStringLiteral("Steam lists %1 as this game's folder, which is not one "
+                                  "game's own, so only what Steam started for it is attributed.")
+                       .arg(game.installPath));
     for (const ProcessSnapshot& reaper : processes) {
       if (game.appId.isEmpty() ||
           ProcessMatcher::steamLaunchAppId(reaper.arguments) != game.appId) {
@@ -398,12 +408,12 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
         }
         if (isProtected(process)) {
           skipProcess(process, SkipReason::Protected,
-                      QStringLiteral("started by Steam for this shortcut but is on the "
-                                     "never-signal list"));
+                      QStringLiteral("started by Steam for this %1 but is on the "
+                                     "never-signal list").arg(owner));
           continue;
         }
         addProcessTarget(process, Confidence::Good,
-                         QStringLiteral("Started by Steam for this shortcut (app %1).").arg(game.appId));
+                         QStringLiteral("Started by Steam for this %1 (app %2).").arg(owner, game.appId));
       }
     }
   } else if (!game.installPath.isEmpty() && rootIsTooBroad(game.installPath)) {

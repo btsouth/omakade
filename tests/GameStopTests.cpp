@@ -552,6 +552,10 @@ private slots:
     QCOMPARE(plan.targets.first().pid, qint64(701));
     for (const GameStop::Target& target : plan.targets)
       QVERIFY(target.pid != 500);
+    // A store game is not a shortcut, so the explanation must not call it one.
+    QVERIFY(hasNote(plan, QStringLiteral("not one game's own")));
+    QVERIFY(!hasNote(plan, QStringLiteral("shortcut")));
+    QVERIFY(!plan.targets.first().reason.contains(QStringLiteral("shortcut")));
   }
 
   void installedButIdleSteamGameHasNoStopTarget() {
