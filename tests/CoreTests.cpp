@@ -1516,6 +1516,7 @@ void CoreTests::recentListsTheLastGamesPlayedNewestFirst() {
 // Only Recent filters on it, and it looks at the rows once for the whole refresh.
 void CoreTests::playedTimesRefilterOnlyRecentAndOnceABatch() {
   QStandardItemModel games;
+  games.setItemRoleNames(GameRoles::names());
   for (int row = 0; row < 60; ++row) {
     auto* game = new QStandardItem;
     game->setData(QStringLiteral("Game %1").arg(row, 2, 10, QLatin1Char('0')), GameRoles::Title);
@@ -1542,9 +1543,11 @@ void CoreTests::playedTimesRefilterOnlyRecentAndOnceABatch() {
   QCOMPARE(appId(0), QStringLiteral("game-59"));
   refiltered.clear();
   // A game that had dropped out of Recent is played again and comes back first, after one
-  // look at the rows for the whole batch.
+  // look at the rows for the whole batch of 60 updates.
+  QSignalSpy updates(&games, &QAbstractItemModel::dataChanged);
   for (int row = 0; row < 60; ++row)
-    games.item(row)->setData(qint64(row == 0 ? 9000 : 2000 + row), GameRoles::LastPlayed);
+    games.item(row)->setData(qint64(row == 0 ? 9000 : 3000 + row), GameRoles::LastPlayed);
+  QCOMPARE(updates.size(), 60);
   QCOMPARE(refiltered.size(), 0);
   QCoreApplication::processEvents();
   QCOMPARE(refiltered.size(), 1);
