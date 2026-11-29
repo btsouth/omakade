@@ -1058,6 +1058,7 @@ private slots:
   void libraryFiltersByModeAndSearch();
   void librarySearchFindsTitlesTheWayPeopleTypeThem();
   void recentListsTheLastGamesPlayedNewestFirst();
+  void playedTimesRefilterOnlyRecentAndOnceABatch();
   void changingSourceLeavesConsoleDrillIn();
   void randomPickRespectsFiltersAndLinkedIdentity();
   void savedFiltersPersistAndPreserveQueries();
@@ -1505,6 +1506,47 @@ void CoreTests::recentListsTheLastGamesPlayedNewestFirst() {
   QCOMPARE(library.rowCount(), 50);
   QCOMPARE(appId(0), QStringLiteral("demo-0"));
   QCOMPARE(appId(49), QStringLiteral("demo-714"));
+}
+
+// A playtime refresh reports the played time of every game of a source, one row at a time.
+// Only Recent filters on it, and it looks at the rows once for the whole refresh.
+void CoreTests::playedTimesRefilterOnlyRecentAndOnceABatch() {
+  QStandardItemModel games;
+  for (int row = 0; row < 60; ++row) {
+    auto* game = new QStandardItem;
+    game->setData(QStringLiteral("Game %1").arg(row, 2, 10, QLatin1Char('0')), GameRoles::Title);
+    game->setData(QStringLiteral("game-%1").arg(row), GameRoles::AppId);
+    game->setData(row < 55 ? qint64(1000 + row) : qint64(0), GameRoles::LastPlayed);
+    games.appendRow(game);
+  }
+  LibraryFilterModel library;
+  library.setSourceModel(&games);
+  QSignalSpy refiltered(&library, &LibraryFilterModel::metadataOptionsChanged);
+  const auto appId = [&library](int row) {
+    return library.get(row).value(QStringLiteral("appId")).toString();
+  };
+
+  // Outside Recent a played time changes nothing that is filtered.
+  for (int row = 0; row < 60; ++row)
+    games.item(row)->setData(qint64(2000 + row), GameRoles::LastPlayed);
+  QCoreApplication::processEvents();
+  QCOMPARE(refiltered.size(), 0);
+  QCOMPARE(library.rowCount(), 60);
+
+  library.setMode(LibraryFilterModel::Mode::Recent);
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("game-59"));
+  refiltered.clear();
+  // A game that had dropped out of Recent is played again and comes back first, after one
+  // look at the rows for the whole batch.
+  for (int row = 0; row < 60; ++row)
+    games.item(row)->setData(qint64(row == 0 ? 9000 : 2000 + row), GameRoles::LastPlayed);
+  QCOMPARE(refiltered.size(), 0);
+  QCoreApplication::processEvents();
+  QCOMPARE(refiltered.size(), 1);
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("game-0"));
+  QCOMPARE(appId(49), QStringLiteral("game-11"));
 }
 
 void CoreTests::changingSourceLeavesConsoleDrillIn() {

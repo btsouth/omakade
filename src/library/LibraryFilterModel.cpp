@@ -93,6 +93,18 @@ LibraryFilterModel::LibraryFilterModel(QObject* parent)
   sort(0);
 }
 
+void LibraryFilterModel::refreshFilteredRows(bool hiddenChanged) {
+  const bool hadConsoleCards = hasConsoleCards();
+  beginFilterChange();
+  recountSystems();
+  endFilterChange(Direction::Rows);
+  emit metadataOptionsChanged();
+  if (hiddenChanged)
+    refreshLibrarySources();
+  if (hadConsoleCards != hasConsoleCards())
+    emit consoleNavigationChanged();
+}
+
 void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
   if (sourceModel() != nullptr) {
     disconnect(sourceModel(), nullptr, this, nullptr);
@@ -120,7 +132,6 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
                   GameRoles::Title,     GameRoles::Subtitle,         GameRoles::Source,
                   GameRoles::System,    GameRoles::IsPortal,         GameRoles::LinkedSources,
                   GameRoles::Hidden,    GameRoles::Favorite,         GameRoles::Recent,
-                  GameRoles::LastPlayed,
                   GameRoles::Installed, GameRoles::CompletionStatus, GameRoles::Collections,
                   GameRoles::Tags,      GameRoles::Genres,           GameRoles::Year,
                   GameRoles::NeedsIdentification, GameRoles::ReviewReasons, GameRoles::ReasonDetails};
@@ -133,15 +144,18 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
                                      [&filters](int role) { return filters.contains(role); })) {
                 // Metadata arrives one game at a time. Invalidating the full mapping here
                 // recreates visible delegates and briefly replaces all covers with placeholders.
-                const bool hadConsoleCards = hasConsoleCards();
-                beginFilterChange();
-                recountSystems();
-                endFilterChange(Direction::Rows);
-                emit metadataOptionsChanged();
-                if (roles.contains(GameRoles::Hidden))
-                  refreshLibrarySources();
-                if (hadConsoleCards != hasConsoleCards())
-                  emit consoleNavigationChanged();
+                refreshFilteredRows(roles.contains(GameRoles::Hidden));
+              } else if (roles.contains(GameRoles::LastPlayed) && m_mode == Mode::Recent &&
+                         !m_lastPlayedRefreshQueued) {
+                // Only Recent filters by when a game was played: it holds the last ones played.
+                // A playtime refresh reports every game of a source one row at a time, so the
+                // rows are looked at once after the whole refresh, not once for each game.
+                m_lastPlayedRefreshQueued = true;
+                QMetaObject::invokeMethod(this, [this] {
+                  m_lastPlayedRefreshQueued = false;
+                  if (m_mode == Mode::Recent)
+                    refreshFilteredRows(false);
+                }, Qt::QueuedConnection);
               }
             });
     connect(source, &QAbstractItemModel::rowsInserted, this, &LibraryFilterModel::rebuildProxy);
