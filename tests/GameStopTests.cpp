@@ -1,6 +1,7 @@
 #include "tracking/GameStop.h"
 #include "tracking/ProcFs.h"
 #include "tracking/ProcessMatcher.h"
+#include "tracking/SteamInstalls.h"
 #include "sources/steam/SteamScanner.h"
 
 #include <QDir>
@@ -517,6 +518,44 @@ private slots:
     const GameStop::Plan owner = GameStop::plan(game, processes, {});
     QCOMPARE(owner.targets.size(), 1);
     QCOMPARE(owner.targets.first().pid, qint64(500));
+  }
+
+  // A store game whose manifest has an empty installdir resolves to steamapps/common
+  // itself, the folder of every installed Steam game. Stop on it closes only what Steam
+  // started for it, never another game running from the library.
+  void steamGameWithAnEmptyInstallDirDoesNotClaimTheWholeLibrary() {
+    const QString library = QDir::homePath() + QStringLiteral("/.steam/steam");
+    const QString common = library + QStringLiteral("/steamapps/common");
+    GameStop::GameIdentity game;
+    game.title = QStringLiteral("Half-Life 2");
+    game.appId = QStringLiteral("220");
+    game.source = QStringLiteral("Steam");
+    game.installPath = SteamInstalls::installPath(library, QString());
+    QCOMPARE(QDir::cleanPath(game.installPath), common);
+    const QString reaper = library + QStringLiteral("/ubuntu12_32/reaper");
+    ProcessSnapshot launched = process(701, 7001, QStringLiteral("hl2_linux"),
+                                       {common + QStringLiteral("/Half-Life 2/hl2_linux")},
+                                       common + QStringLiteral("/Half-Life 2/hl2_linux"));
+    launched.parentPid = 700;
+    const QVector<ProcessSnapshot> processes = {
+        // Portal 2, another game running from the library.
+        process(500, 5000, QStringLiteral("portal2_linux"),
+                {common + QStringLiteral("/Portal 2/portal2_linux")},
+                common + QStringLiteral("/Portal 2/portal2_linux")),
+        process(700, 7000, QStringLiteral("reaper"),
+                {reaper, QStringLiteral("SteamLaunch"), QStringLiteral("AppId=220"), QStringLiteral("--"),
+                 common + QStringLiteral("/Half-Life 2/hl2_linux")},
+                reaper),
+        launched};
+    const GameStop::Plan plan = GameStop::plan(game, processes, {});
+    QCOMPARE(plan.targets.size(), 1);
+    QCOMPARE(plan.targets.first().pid, qint64(701));
+    for (const GameStop::Target& target : plan.targets)
+      QVERIFY(target.pid != 500);
+    // A store game is not a shortcut, so the explanation must not call it one.
+    QVERIFY(hasNote(plan, QStringLiteral("not one game's own")));
+    QVERIFY(!hasNote(plan, QStringLiteral("shortcut")));
+    QVERIFY(!plan.targets.first().reason.contains(QStringLiteral("shortcut")));
   }
 
   void installedButIdleSteamGameHasNoStopTarget() {
