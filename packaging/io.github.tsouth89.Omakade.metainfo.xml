@@ -31,6 +31,14 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.19.1" date="2026-11-29">
+      <description>
+        <p>Covers load again on current Arch with Qt 6.12.1.</p>
+        <p>Stop closes only what Steam started for a non-Steam shortcut or a Steam game with no install folder of its own, and STOP on Home asks before it ends a game.</p>
+        <p>Search matches words in any order and ignores accents, trademark signs and punctuation, and Recent shows the games played last, newest first.</p>
+        <p>Achievement icons show for recent Steam games again, and leaving Game Mode no longer turns off a television that is the only display still on.</p>
+      </description>
+    </release>
     <release version="1.19.0" date="2026-11-15">
       <description>
         <p>Steam games are recorded while they run and show in Stats, Year in Review and Play History.</p>

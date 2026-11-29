@@ -1,13 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.19.1
 
+Covers load again on Qt 6.12.1, and Stop, search, Recent and Game Mode fixes.
+
+- Covers load again on current Arch with Qt 6.12.1. They stayed blank there.
 - Achievement icons show for recent Steam games again. Steam stopped serving them from the
   address its achievement list still gives.
 - Leaving Game Mode no longer turns off the television when it is the only display still on.
 - Stop on a non-Steam shortcut closes what Steam started for that shortcut. It used to
   close everything running from the shortcut's folder, which other programs can share.
-- STOP on Home's Now Playing asks before it ends a game.
+- Stop on a Steam game with no install folder of its own closes only what Steam started for
+  it. It could close every game running from the Steam library.
+- STOP on Home's Now Playing asks before it ends a game. Afterwards focus goes back to the
+  top bar, and the row no longer drops out early while the game is still running.
 - Search ignores trademark signs, accents and punctuation and matches words in any order,
   so "dark souls iii" finds DARK SOULS™ III and "zelda breath" finds Breath of the Wild.
   With console cards on, a search lists the games it finds instead of their consoles.
