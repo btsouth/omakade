@@ -105,12 +105,14 @@ FocusScope {
         // Focus moved on purpose (the player went back to the toolbar or into the
         // content), so this is not a refresh having stolen it.
         if (root.nowPlayingLeftPanel) return
-        // The question about stopping holds focus until it is answered.
+        // The question about stopping holds focus until it is answered, and any other
+        // menu that is open holds it until it closes.
         if (stopConfirm.visible) return
+        const menu = root.Window.window ? root.Window.window.activeActionMenu : null
+        if (menu && menu.opened) return
         if (root.nowPlayingPosition(root.Window.window.activeFocusItem) >= 0) return
-        // A refresh can pass through an empty list before the same rows return, so an
-        // empty panel proves nothing about the session having ended. Wait for rows.
-        if (!nowPlayingStops.length) return
+        // The panel's list drops a game only once a fresh look at the store agrees, so
+        // an empty panel means the game ended, as a list without it does.
         for (let position = 0; position < nowPlayingStops.length; ++position) {
             const index = nowPlayingStops[position]
             if (root.nowPlayingKeyAt(index) !== root.focusedNowPlayingKey) continue

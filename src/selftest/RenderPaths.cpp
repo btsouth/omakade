@@ -1542,6 +1542,19 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           fail(QStringLiteral("The closed STOP question pulled focus back from the menu over it"));
           return;
         }
+        // The store republishes the running game about once a second, which rebuilds the
+        // panel's rows. That must not pull focus back out of the open menu either.
+        const QVariant listed = home->property("nowPlaying");
+        if (!waitUntil([&] { return home->property("nowPlaying") != listed; }, 5000)) {
+          fail(QStringLiteral("Now Playing did not refresh while the other menu was open"));
+          return;
+        }
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        if (auto* stop = stopControl(); stop == nullptr || stop->hasActiveFocus() || !other->property("opened").toBool()) {
+          fail(QStringLiteral("A Now Playing refresh pulled focus out of the menu over the panel"));
+          return;
+        }
         QMetaObject::invokeMethod(other, "close");
         if (!waitUntil([&] { return !other->property("opened").toBool(); }, 2000)) {
           fail(QStringLiteral("The other menu did not close"));
