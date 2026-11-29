@@ -17,6 +17,9 @@ Rectangle {
     required property bool hidden
     // Shown in place of the rarity when the source does not publish one.
     property string sourceLabel: "STEAM"
+    // The details page's Game Mode scale. The desktop text size setting is held at 1 there,
+    // so without this the card stays desktop sized on a television.
+    property real displayScale: 1
     readonly property string unlockedOn: unlocked && unlockTime > 0
                                          ? UserDates.format(new Date(unlockTime * 1000), "day") : ""
 
@@ -30,8 +33,8 @@ Rectangle {
     Accessible.description: GameAccessibility.achievementDescription(card, unlockedOn)
     Accessible.role: Accessible.ListItem
     Accessible.focused: activeFocus
-    Layout.minimumWidth: 260
-    Layout.preferredHeight: UiMetrics.scaled(82)
+    Layout.minimumWidth: 260 * displayScale
+    Layout.preferredHeight: UiMetrics.scaled(82) * displayScale
     radius: Math.max(6, Theme.cornerRadius)
     color: alpha(Theme.foreground, unlocked ? 0.075 : 0.035)
     border.width: activeFocus ? 2 : 1
@@ -43,12 +46,12 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.margins: 11
-        spacing: 12
+        anchors.margins: 11 * card.displayScale
+        spacing: 12 * card.displayScale
 
         Rectangle {
-            Layout.preferredWidth: 54
-            Layout.preferredHeight: 54
+            Layout.preferredWidth: 54 * card.displayScale
+            Layout.preferredHeight: 54 * card.displayScale
             radius: 5
             color: card.alpha(Theme.darkerBackground, 0.54)
             border.color: card.alpha(Theme.foreground, 0.12)
@@ -66,20 +69,20 @@ Rectangle {
                 anchors.centerIn: parent
                 text: card.unlocked ? "◆" : "◇"
                 color: card.unlocked ? Theme.accent : Theme.mutedText
-                font.pixelSize: 19
+                font.pixelSize: 19 * card.displayScale
             }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 3
+            spacing: 3 * card.displayScale
             Text {
                 Layout.fillWidth: true
                 text: card.hidden && !card.unlocked ? "Hidden achievement" : card.title
                 textFormat: Text.PlainText
                 color: card.unlocked ? Theme.brightForeground : Theme.foreground
                 font.family: Theme.fontFamily
-                font.pixelSize: UiMetrics.label
+                font.pixelSize: UiMetrics.label * card.displayScale
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
@@ -89,7 +92,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 color: Theme.mutedText
                 font.family: Theme.fontFamily
-                font.pixelSize: UiMetrics.supporting
+                font.pixelSize: UiMetrics.supporting * card.displayScale
                 elide: Text.ElideRight
             }
             Text {
@@ -99,7 +102,7 @@ Rectangle {
                       + (card.rarity > 0 ? card.rarity.toFixed(1) + "% OF PLAYERS" : card.sourceLabel)
                 color: card.unlocked ? Theme.accent : card.alpha(Theme.foreground, 0.45)
                 font.family: Theme.fontFamily
-                font.pixelSize: UiMetrics.caption
+                font.pixelSize: UiMetrics.caption * card.displayScale
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }

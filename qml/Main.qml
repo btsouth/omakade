@@ -921,10 +921,16 @@ ApplicationWindow {
         // Whatever is left narrowing the view goes together, so back always reaches the whole
         // library rather than asking for a press per filter.
         if (Library.completionFilter !== "" || Library.collectionFilter !== ""
-                || Library.tagFilter !== "" || Library.mode !== 0 || Library.availability !== 0) {
+                || Library.tagFilter !== "" || Library.genreFilter !== ""
+                || Library.decadeFilter !== "" || Library.platformFilter !== ""
+                || Library.reviewFilter !== "" || Library.mode !== 0 || Library.availability !== 0) {
             Library.completionFilter = ""
             Library.collectionFilter = ""
             Library.tagFilter = ""
+            Library.genreFilter = ""
+            Library.decadeFilter = ""
+            Library.platformFilter = ""
+            Library.reviewFilter = ""
             Library.mode = 0
             Library.availability = 0
             root.resetLibrarySelection()
@@ -2690,7 +2696,7 @@ ApplicationWindow {
                     property Item controllerRightTarget: viewMenuButton
                     objectName: "sortButton"
                     compact: true
-                    text: Library.sortMode === 0 ? "SORT: TITLE" : Library.sortMode === 1 ? "SORT: RECENT" : Library.sortMode === 2 ? "SORT: PLAYTIME" : Library.sortMode === 3 ? "SORT: RATING" : Library.sortMode === 4 ? "SORT: POPULARITY" : "SORT: INSTALLED"
+                    text: Library.mode === 2 ? "SORT: RECENT" : Library.sortMode === 0 ? "SORT: TITLE" : Library.sortMode === 1 ? "SORT: RECENT" : Library.sortMode === 2 ? "SORT: PLAYTIME" : Library.sortMode === 3 ? "SORT: RATING" : Library.sortMode === 4 ? "SORT: POPULARITY" : "SORT: INSTALLED"
                     onClicked: librarySort.open()
                 }
                 GlassButton {
@@ -2998,8 +3004,8 @@ ApplicationWindow {
             Library.sourceFilters = kind === "source" ? [value] : []
             Library.consoleFilter = kind === "console" ? value : ""
             Library.showHidden = false
+            // Recent orders itself by last played, so the saved library sort stays as it is.
             Library.mode = kind === "favorites" ? 1 : kind === "recent" ? 2 : 0
-            if (kind === "recent") Library.sortMode = 1
             Library.availability = 0
             Library.completionFilter = kind === "backlog" ? "backlog" : ""
             Library.collectionFilter = kind === "collection" ? value : ""

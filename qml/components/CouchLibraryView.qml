@@ -29,11 +29,15 @@ FocusScope {
         { label: "HEROIC", value: "Heroic", enabled: Preferences.heroicEnabled, scanner: HeroicLibrary },
         { label: "GOG", value: "GOG", enabled: Preferences.gogEnabled, scanner: HeroicLibrary },
         { label: "FAUGUS", value: "Faugus", enabled: Preferences.faugusEnabled, scanner: FaugusLibrary },
+        { label: "ROMM", value: "RomM", enabled: Preferences.rommEnabled, scanner: RommLibrary },
         { label: "RETROARCH", value: "RetroArch", enabled: Preferences.retroArchEnabled, scanner: RetroArchLibrary },
         { label: "PCSX2", value: "PCSX2", enabled: Preferences.pcsx2Enabled, scanner: Pcsx2Library },
+        { label: "RPCS3", value: "RPCS3", enabled: Preferences.rpcs3Enabled, scanner: Rpcs3Library },
+        { label: "PPSSPP", value: "PPSSPP", enabled: Preferences.ppssppEnabled, scanner: PpssppLibrary },
         { label: "RYUJINX", value: "Ryujinx", enabled: Preferences.ryujinxEnabled, scanner: RyujinxLibrary },
         { label: "SHADPS4", value: "shadPS4", enabled: Preferences.shadps4Enabled, scanner: Shadps4Library },
         { label: "CEMU", value: "Cemu", enabled: Preferences.cemuEnabled, scanner: CemuLibrary },
+        { label: "MELONDS", value: "melonDS", enabled: Preferences.melondsEnabled, scanner: MelondsLibrary },
         { label: "XENIA", value: "Xenia", enabled: Preferences.xeniaEnabled, scanner: XeniaLibrary },
         { label: "LICHII", value: "Lichii", enabled: Preferences.lichiiEnabled, scanner: LichiiLibrary },
         { label: "KYTY", value: "Kyty", enabled: Preferences.kytyEnabled, scanner: KytyLibrary },
@@ -249,8 +253,22 @@ FocusScope {
             return "EMULATED"
         return chosen.length + " SOURCES"
     }
+    // Filters chosen in the panel that nothing else on the bar states. FILTERS lights up
+    // while any is on, which is what tells a narrowed library from a broken one. The label
+    // keeps its width: at 1080p the bar is full, and a longer one wraps it onto a second row.
+    readonly property int panelFilterCount:
+        (root.libraryModel.mode === 3 ? 1 : 0)
+        + (root.libraryModel.availability !== 0 ? 1 : 0)
+        + (root.libraryModel.completionFilter !== "" ? 1 : 0)
+        + (root.libraryModel.collectionFilter !== "" ? 1 : 0)
+        + (root.libraryModel.tagFilter !== "" ? 1 : 0)
+        + (root.libraryModel.genreFilter !== "" ? 1 : 0)
+        + (root.libraryModel.decadeFilter !== "" ? 1 : 0)
+        + (root.libraryModel.platformFilter !== "" ? 1 : 0)
+        + (root.libraryModel.reviewFilter !== "" ? 1 : 0)
+    // Recently played is always listed newest first, whatever the library is sorted by.
     readonly property string sortLabel:
-        root.libraryModel.sortMode === 1 ? "RECENT"
+        root.libraryModel.mode === 2 || root.libraryModel.sortMode === 1 ? "RECENT"
       : root.libraryModel.sortMode === 2 ? "PLAYTIME"
       : root.libraryModel.sortMode === 3 ? "RATING"
       : root.libraryModel.sortMode === 4 ? "POPULARITY"
@@ -578,6 +596,9 @@ FocusScope {
                 id: filtersButton
                 objectName: "couchFiltersButton"
                 text: "FILTERS"
+                Accessible.name: root.panelFilterCount > 0
+                                 ? "Filters, " + root.panelFilterCount + " on" : "Filters"
+                selected: root.panelFilterCount > 0
                 compact: true
                 displayScale: Math.max(1, root.uiScale * 1.18)
                 onClicked: root.openBrowse()

@@ -5,6 +5,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFont>
 #include <QLocale>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -12,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <cmath>
+#include <functional>
 
 // GlassButton's selected state has to read as selected on screen, including under keyboard
 // focus, and reach screen readers as checked. Game cards tell screen readers the state they
@@ -347,6 +349,32 @@ private slots:
                                                   QStringLiteral("MMM d, yyyy"));
     QCOMPARE(unlockedFace->text(QAccessible::Description),
              QStringLiteral("Beat the final boss, unlocked %1, 3.3% of players").arg(unlockedOn));
+
+    // Game Mode passes the details page's television scale, and the whole card follows it:
+    // the card, its icon and every line of text. It used to stay at its desktop size.
+    QQuickItem* desktopCard = find(root, "scaledAchievementCard1");
+    QQuickItem* televisionCard = find(root, "scaledAchievementCard2");
+    QVERIFY(desktopCard && televisionCard);
+    QVERIFY(desktopCard->height() > 0);
+    QCOMPARE(televisionCard->height(), desktopCard->height() * 2);
+    const std::function<QList<QQuickItem*>(QQuickItem*)> texts = [&](QQuickItem* item) {
+      QList<QQuickItem*> found;
+      for (QQuickItem* child : item->childItems()) {
+        if (child->inherits("QQuickText") && child->isVisible()) found.append(child);
+        found.append(texts(child));
+      }
+      return found;
+    };
+    const QList<QQuickItem*> desktopTexts = texts(desktopCard);
+    const QList<QQuickItem*> televisionTexts = texts(televisionCard);
+    QCOMPARE(desktopTexts.size(), 4); // icon mark, title, description, unlock line
+    QCOMPARE(televisionTexts.size(), desktopTexts.size());
+    for (qsizetype index = 0; index < desktopTexts.size(); ++index) {
+      const int desktopSize = desktopTexts.at(index)->property("font").value<QFont>().pixelSize();
+      QVERIFY(desktopSize > 0);
+      QCOMPARE(televisionTexts.at(index)->property("font").value<QFont>().pixelSize(),
+               desktopSize * 2);
+    }
   }
 };
 QTEST_MAIN(SelectedStateUiTests)
