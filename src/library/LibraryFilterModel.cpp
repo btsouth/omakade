@@ -64,16 +64,31 @@ SearchForms searchForms(const QString& text) {
   return forms;
 }
 
-// The words of a query, each in the joined form. Every one has to be found.
+// The words of a query, each in the spaced form: punctuation inside a word, as in
+// "spider-man" or "zelda:breath", is a space there. Every word has to be found.
 QStringList searchWords(const QString& query) {
   static const QRegularExpression whitespace(QStringLiteral("\\s+"));
   QStringList words;
   for (const QString& part : query.split(whitespace, Qt::SkipEmptyParts)) {
-    const QString word = searchForms(part).joined.remove(QLatin1Char(' '));
+    const QString word = searchForms(part).spaced;
     if (!word.isEmpty() && !words.contains(word))
       words.append(word);
   }
   return words;
+}
+
+// A word is found run together, as "spiderman" finds "Spider-Man", or, when punctuation
+// split it, as its pieces, as "zelda:breath" finds "Zelda: Breath of the Wild".
+bool searchWordFound(const SearchForms& forms, const QString& word) {
+  const auto found = [&forms](const QString& text) {
+    return forms.joined.contains(text) || forms.spaced.contains(text);
+  };
+  if (found(QString(word).remove(QLatin1Char(' '))))
+    return true;
+  if (!word.contains(QLatin1Char(' ')))
+    return false;
+  const QStringList pieces = word.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+  return std::all_of(pieces.cbegin(), pieces.cend(), found);
 }
 
 // How many games the Recent view holds: the ones played last, not every game ever played.
@@ -1274,9 +1289,8 @@ bool LibraryFilterModel::matchesGameFilters(const QModelIndex& sourceIndex) cons
   }
   const SearchForms forms =
       searchForms(title + QLatin1Char(' ') + subtitle + QLatin1Char(' ') + tags);
-  return std::all_of(m_searchWords.cbegin(), m_searchWords.cend(), [&forms](const QString& word) {
-    return forms.joined.contains(word) || forms.spaced.contains(word);
-  });
+  return std::all_of(m_searchWords.cbegin(), m_searchWords.cend(),
+                     [&forms](const QString& word) { return searchWordFound(forms, word); });
 }
 
 bool LibraryFilterModel::lessThan(const QModelIndex& left, const QModelIndex& right) const {

@@ -1447,6 +1447,10 @@ void CoreTests::librarySearchFindsTitlesTheWayPeopleTypeThem() {
   QVERIFY(only(QStringLiteral("zelda breath"), titles.at(5)));
   QVERIFY(only(QStringLiteral("wild  zelda"), titles.at(5)));
   QVERIFY(found(QStringLiteral("zelda portal")).isEmpty());
+  // Punctuation inside a typed word splits it, as it does in a title.
+  QVERIFY(only(QStringLiteral("zelda:breath"), titles.at(5)));
+  QVERIFY(only(QStringLiteral("zelda,wild"), titles.at(5)));
+  QVERIFY(found(QStringLiteral("zelda:portal")).isEmpty());
   QVERIFY(only(QStringLiteral("half life"), titles.at(6)));
   QVERIFY(only(QStringLiteral("halflife"), titles.at(6)));
   // Stray punctuation between words is not a word of its own.
