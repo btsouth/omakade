@@ -493,6 +493,32 @@ private slots:
     }
   }
 
+  // A shortcut can start in an installed game's own folder, such as a mod launcher. Its ID
+  // says it is a shortcut, so Stop closes only what Steam started for it, never the game
+  // that owns the folder. That game, by its own store ID, still stops by its folder.
+  void steamShortcutInAnInstalledGamesFolderLeavesThatGameAlone() {
+    const QString folder =
+        QDir::homePath() + QStringLiteral("/.steam/steam/steamapps/common/Portal 2");
+    const QVector<ProcessSnapshot> processes = {
+        process(500, 5000, QStringLiteral("portal2_linux"), {folder + QStringLiteral("/portal2_linux")},
+                folder + QStringLiteral("/portal2_linux"))};
+    GameStop::GameIdentity shortcut;
+    shortcut.title = QStringLiteral("Portal 2 mod");
+    shortcut.appId = QStringLiteral("2969857469");
+    shortcut.source = QStringLiteral("Steam");
+    shortcut.installPath = folder;
+    const GameStop::Plan mod = GameStop::plan(shortcut, processes, {});
+    QVERIFY2(mod.targets.isEmpty(), qPrintable(GameStop::describe(mod).join(QStringLiteral("; "))));
+    QVERIFY(hasNote(mod, QStringLiteral("non-Steam shortcut")));
+
+    GameStop::GameIdentity game = shortcut;
+    game.title = QStringLiteral("Portal 2");
+    game.appId = QStringLiteral("620");
+    const GameStop::Plan owner = GameStop::plan(game, processes, {});
+    QCOMPARE(owner.targets.size(), 1);
+    QCOMPARE(owner.targets.first().pid, qint64(500));
+  }
+
   void installedButIdleSteamGameHasNoStopTarget() {
     const QString installPath =
         QDir::homePath() + QStringLiteral("/.steam/steam/steamapps/common/Portal 2");

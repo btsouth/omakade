@@ -149,12 +149,19 @@ bool steamContainerGameProcess(const ProcessSnapshot& process, const GameStop::G
 
 // A game Steam installed lives in steamapps/common/<one folder>. A non-Steam shortcut has
 // no install folder: the library stores its StartDir, a working directory that is often
-// shared (~/Games, /opt/Heroic, an emulator's folder), and an empty one resolves to
-// steamapps/common itself. Neither is one game's folder.
+// shared (~/Games, /opt/Heroic, an emulator's folder, even an installed game's own folder),
+// and an empty one resolves to steamapps/common itself. Neither is one game's folder.
+// Steam gives every shortcut a 32-bit ID with the high bit set, so the ID says which it
+// is; the folder is only a guess for a record without a numeric ID.
 bool steamShortcutFolder(const GameStop::GameIdentity& game) {
   if (game.source.compare(QStringLiteral("Steam"), Qt::CaseInsensitive) != 0 ||
       game.installPath.isEmpty()) {
     return false;
+  }
+  bool numeric = false;
+  const quint64 id = game.appId.toULongLong(&numeric);
+  if (numeric && id > 0) {
+    return id <= 0xFFFFFFFFull && (id & 0x80000000ull) != 0;
   }
   const QString install = normalizedPath(game.installPath);
   const QString marker = QStringLiteral("/steamapps/common/");
