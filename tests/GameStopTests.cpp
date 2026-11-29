@@ -405,6 +405,94 @@ private slots:
     QCOMPARE(plan.targets.first().pid, qint64(950));
   }
 
+  // A non-Steam shortcut stores its StartDir, a working folder other shortcuts and
+  // launchers share. Stop on one shortcut must not close whatever else runs from there.
+  void steamShortcutInASharedFolderStopsOnlyItsOwnLaunch() {
+    const QString shared = QDir::homePath() + QStringLiteral("/Games");
+    GameStop::GameIdentity game;
+    game.title = QStringLiteral("Game A");
+    game.appId = QStringLiteral("2969857469");
+    game.source = QStringLiteral("Steam");
+    game.installPath = shared;
+
+    const auto child = [](ProcessSnapshot snapshot, qint64 parent) {
+      snapshot.parentPid = parent;
+      return snapshot;
+    };
+    const QString reaper = QStringLiteral("/home/user/.steam/steam/ubuntu12_32/reaper");
+    const QVector<ProcessSnapshot> processes = {
+        // Game B, another shortcut in the same folder, started by Steam for its own id.
+        process(800, 8000, QStringLiteral("reaper"),
+                {reaper, QStringLiteral("SteamLaunch"), QStringLiteral("AppId=3000000001"),
+                 QStringLiteral("--"), shared + QStringLiteral("/gameB/run")},
+                reaper),
+        child(process(801, 8001, QStringLiteral("run"), {shared + QStringLiteral("/gameB/run")},
+                      shared + QStringLiteral("/gameB/run")),
+              800),
+        // A launcher somebody started from that folder by hand.
+        process(900, 9000, QStringLiteral("heroic"), {shared + QStringLiteral("/heroic/heroic")},
+                shared + QStringLiteral("/heroic/heroic"))};
+    const GameStop::Plan idle = GameStop::plan(game, processes, {});
+    QVERIFY2(idle.targets.isEmpty(), qPrintable(GameStop::describe(idle).join(QStringLiteral("; "))));
+    QVERIFY(hasNote(idle, QStringLiteral("non-Steam shortcut")));
+
+    // Once Steam starts Game A, its own launch tree is what Stop closes, and nothing else.
+    QVector<ProcessSnapshot> running = processes;
+    running.append(process(600, 6000, QStringLiteral("reaper"),
+                           {reaper, QStringLiteral("SteamLaunch"), QStringLiteral("AppId=2969857469"),
+                            QStringLiteral("--"), shared + QStringLiteral("/gameA/run")},
+                           reaper));
+    const QString wrapper = QStringLiteral("/home/user/.steam/steam/ubuntu12_32/steam-launch-wrapper");
+    running.append(child(process(601, 6001, QStringLiteral("steam-launch-wr"),
+                                 {wrapper, QStringLiteral("--"), shared + QStringLiteral("/gameA/run")},
+                                 wrapper),
+                         600));
+    running.append(child(process(602, 6002, QStringLiteral("sh"),
+                                 {QStringLiteral("/bin/sh"), shared + QStringLiteral("/gameA/run")},
+                                 QStringLiteral("/usr/bin/bash")),
+                         601));
+    running.append(child(process(603, 6003, QStringLiteral("gameA"),
+                                 {shared + QStringLiteral("/gameA/gameA.x86_64")},
+                                 shared + QStringLiteral("/gameA/gameA.x86_64")),
+                         602));
+    const GameStop::Plan plan = GameStop::plan(game, running, {});
+    QCOMPARE(plan.targets.size(), 2);
+    QCOMPARE(plan.targets.at(0).pid, qint64(601));
+    QCOMPARE(plan.targets.at(1).pid, qint64(603));
+    for (const GameStop::Target& target : plan.targets)
+      QCOMPARE(target.kind, GameStop::TargetKind::TerminateProcess);
+    // The never-signal list still applies inside the launch: the shell is left to exit.
+    const GameStop::Skipped* shell = findSkipped(plan, 602);
+    QVERIFY(shell != nullptr);
+    QCOMPARE(shell->reason, GameStop::SkipReason::Protected);
+    // Steam's reaper ends by itself, and nothing outside the launch is touched.
+    for (const qint64 untouched : {qint64(600), qint64(800), qint64(801), qint64(900)}) {
+      QVERIFY(findSkipped(plan, untouched) == nullptr);
+      for (const GameStop::Target& target : plan.targets)
+        QVERIFY(target.pid != untouched);
+    }
+  }
+
+  // A shortcut with no Exe and no StartDir resolves to steamapps/common itself, the
+  // parent of every installed Steam game.
+  void steamShortcutWithoutAFolderDoesNotClaimTheWholeLibrary() {
+    const QString common = QDir::homePath() + QStringLiteral("/.steam/steam/steamapps/common");
+    GameStop::GameIdentity game;
+    game.title = QStringLiteral("Empty shortcut");
+    game.appId = QStringLiteral("2969857469");
+    game.source = QStringLiteral("Steam");
+    for (const QString& folder : {common, common + QStringLiteral("/")}) {
+      game.installPath = folder;
+      const QVector<ProcessSnapshot> processes = {
+          process(500, 5000, QStringLiteral("portal2_linux"),
+                  {common + QStringLiteral("/Portal 2/portal2_linux")},
+                  common + QStringLiteral("/Portal 2/portal2_linux"))};
+      const GameStop::Plan plan = GameStop::plan(game, processes, {});
+      QVERIFY2(plan.targets.isEmpty(),
+               qPrintable(GameStop::describe(plan).join(QStringLiteral("; "))));
+    }
+  }
+
   void installedButIdleSteamGameHasNoStopTarget() {
     const QString installPath =
         QDir::homePath() + QStringLiteral("/.steam/steam/steamapps/common/Portal 2");

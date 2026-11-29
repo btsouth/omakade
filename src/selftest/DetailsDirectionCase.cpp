@@ -345,7 +345,8 @@ void startDetailsDirection(Harness&, AppContext& app) {
         }
         details->setProperty("runningSessionsOverride", QVariantList{});
         installation.insert(QStringLiteral("source"), QStringLiteral("Steam"));
-        installation.insert(QStringLiteral("installPath"), QStringLiteral("/fixtures/steam-game"));
+        installation.insert(QStringLiteral("installPath"),
+                            QStringLiteral("/fixtures/steamapps/common/steam-game"));
         details->setProperty("selectedInstallation", installation);
         QCoreApplication::processEvents();
         if (stop->isVisible() || actionGrid->property("actionCount").toInt() != 4 ||
@@ -358,7 +359,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
         runningSteam.pid = 4242;
         runningSteam.procStart = 424200;
         runningSteam.comm = QStringLiteral("game");
-        runningSteam.exePath = QStringLiteral("/fixtures/steam-game/bin/game");
+        runningSteam.exePath = QStringLiteral("/fixtures/steamapps/common/steam-game/bin/game");
         runningSteam.arguments = {runningSteam.exePath};
         stopProcesses->append(runningSteam);
         QMetaObject::invokeMethod(details, "refreshStopTarget");

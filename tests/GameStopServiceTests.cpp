@@ -396,13 +396,13 @@ private slots:
     GameStopService service; FakeSink sink;
     service.setSignalSink(&sink); service.setGracePeriodMs(0);
     QVariantMap first = row("Steam", "one", "One");
-    first.insert("flatpak", true); first.insert("installPath", "/games/one");
+    first.insert("flatpak", true); first.insert("installPath", "/lib/steamapps/common/one");
     QVariantMap second = row("Steam", "two", "Two");
-    second.insert("flatpak", true); second.insert("installPath", "/games/two");
+    second.insert("flatpak", true); second.insert("installPath", "/lib/steamapps/common/two");
     service.setRowsProvider([first, second] { return QVariantList{first, second}; });
     service.setSnapshotProvider([] {
-      auto a = process(42, 4200, "game1", {"game1"}, "/games/one/game1");
-      auto b = process(43, 4300, "game2", {"game2"}, "/games/two/game2");
+      auto a = process(42, 4200, "game1", {"game1"}, "/lib/steamapps/common/one/game1");
+      auto b = process(43, 4300, "game2", {"game2"}, "/lib/steamapps/common/two/game2");
       a.flatpakAppId = b.flatpakAppId = "com.valvesoftware.Steam";
       return QVector<ProcessSnapshot>{a, b};
     });
