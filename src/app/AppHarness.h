@@ -3,6 +3,7 @@
 #include "backup/BackupRecovery.h"
 
 #include <QString>
+#include <QStringList>
 
 #include <memory>
 #include <optional>
@@ -125,6 +126,8 @@ struct AppContext {
   GameModeSession* gameMode = nullptr;
   LaunchHold* launchHold = nullptr;
   SteamSignIn* steamSignIn = nullptr;
+  // What Game Mode's sleep and power off asked for in a Game Mode test run, which only records.
+  QStringList* powerRequests = nullptr;
   QQmlApplicationEngine* engine = nullptr;
   HighlightClips* highlightClips = nullptr;
   QWindow** rootWindow = nullptr;

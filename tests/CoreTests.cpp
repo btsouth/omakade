@@ -1408,6 +1408,8 @@ void CoreTests::librarySearchFindsTitlesTheWayPeopleTypeThem() {
       QStringLiteral("The Legend of Zelda: Breath of the Wild"),
       QStringLiteral("Half-Life 2"),
       QStringLiteral("Portal"),
+      QStringLiteral("Super Meat Boy"),
+      QStringLiteral("X Men Legends"),
   };
   QVector<StatsGame> games;
   for (const QString& title : titles)
@@ -1448,6 +1450,13 @@ void CoreTests::librarySearchFindsTitlesTheWayPeopleTypeThem() {
   QVERIFY(found(QStringLiteral("zelda portal")).isEmpty());
   QVERIFY(only(QStringLiteral("half life"), titles.at(6)));
   QVERIFY(only(QStringLiteral("halflife"), titles.at(6)));
+  // A title that writes words apart is found by a query that runs them together,
+  // with or without a hyphen, but only from the start of a word.
+  QVERIFY(only(QStringLiteral("meatboy"), titles.at(8)));
+  QVERIFY(only(QStringLiteral("supermeat"), titles.at(8)));
+  QVERIFY(only(QStringLiteral("x-men"), titles.at(9)));
+  QVERIFY(only(QStringLiteral("xmen"), titles.at(9)));
+  QVERIFY(found(QStringLiteral("eatboy")).isEmpty());
   // Stray punctuation between words is not a word of its own.
   QVERIFY(only(QStringLiteral("half - life"), titles.at(6)));
   // The trademark sign is dropped, not spelled out as the letters TM.
@@ -8007,6 +8016,48 @@ void CoreTests::virtualControllerConnectsAndMapsPrimaryButton() {
   face.gbutton.button = SDL_GAMEPAD_BUTTON_START;
   QVERIFY(SDL_PushEvent(&face));
   QTRY_COMPARE_WITH_TIMEOUT(starts.size(), 1, 1000);
+
+  // The shoulders page, Select searches and the right stick scrolls.
+  QSignalSpy pages(&controller, &ControllerInput::pageRequested);
+  QSignalSpy searches(&controller, &ControllerInput::searchRequested);
+  QSignalSpy scrolls(&controller, &ControllerInput::scrollRequested);
+  face.gbutton.button = SDL_GAMEPAD_BUTTON_LEFT_SHOULDER;
+  QVERIFY(SDL_PushEvent(&face));
+  QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 1, 1000);
+  QCOMPARE(pages.last().at(0).toInt(), -1);
+  face.gbutton.button = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER;
+  QVERIFY(SDL_PushEvent(&face));
+  QTRY_COMPARE_WITH_TIMEOUT(pages.size(), 2, 1000);
+  QCOMPARE(pages.last().at(0).toInt(), 1);
+  face.gbutton.button = SDL_GAMEPAD_BUTTON_BACK;
+  QVERIFY(SDL_PushEvent(&face));
+  QTRY_COMPARE_WITH_TIMEOUT(searches.size(), 1, 1000);
+  SDL_Event stick{};
+  stick.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+  stick.gaxis.which = id;
+  stick.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHTY;
+  stick.gaxis.value = 30000;
+  QVERIFY(SDL_PushEvent(&stick));
+  QTRY_VERIFY_WITH_TIMEOUT(!scrolls.isEmpty(), 1000);
+  QVERIFY(scrolls.last().at(0).toReal() > 0);
+  stick.gaxis.value = 0;
+  QVERIFY(SDL_PushEvent(&stick));
+  QTest::qWait(60);
+  scrolls.clear();
+  QTest::qWait(60);
+  QVERIFY(scrolls.isEmpty());
+  // A slight push inside the dead zone does not scroll.
+  stick.gaxis.value = -4000;
+  QVERIFY(SDL_PushEvent(&stick));
+  QTest::qWait(60);
+  QVERIFY(scrolls.isEmpty());
+  stick.gaxis.value = -30000;
+  QVERIFY(SDL_PushEvent(&stick));
+  QTRY_VERIFY_WITH_TIMEOUT(!scrolls.isEmpty(), 1000);
+  QVERIFY(scrolls.last().at(0).toReal() < 0);
+  stick.gaxis.value = 0;
+  QVERIFY(SDL_PushEvent(&stick));
+  QTest::qWait(30);
 
   SDL_Event favorite{};
   favorite.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN;

@@ -4,6 +4,7 @@
 #include "gamemode/GameModeShortcut.h"
 #include "gamemode/LaunchHold.h"
 #include "gamemode/LaunchWatch.h"
+#include "gamemode/SystemPower.h"
 #include "gamemode/SteamSignIn.h"
 #include "tracking/ProcFs.h"
 
@@ -3324,6 +3325,77 @@ private slots:
     QVERIFY(!blind.begin(game));
     LaunchWatch none(nullptr);
     QVERIFY(!none.begin(game));
+  }
+
+  // Sleep and power off run the system's own commands, and nothing at all without a runner.
+  void systemPowerRunsTheSystemCommands() {
+    QStringList ran;
+    const auto runner = [&ran](const QString& program, const QStringList& arguments) {
+      ran.append((QStringList{program} + arguments).join(QLatin1Char(' ')));
+      return true;
+    };
+    QString shutdown;
+    SystemPower power(runner, [&shutdown](const QString&) { return shutdown; });
+    QVERIFY(power.available());
+    QVERIFY(power.suspend());
+    QVERIFY(power.powerOff());
+    QCOMPARE(ran, (QStringList{QStringLiteral("systemctl suspend"), QStringLiteral("systemctl poweroff")}));
+    // Omarchy's shutdown closes windows first, so it is used where it exists.
+    shutdown = QStringLiteral("/usr/bin/omarchy-cmd-shutdown");
+    ran.clear();
+    QVERIFY(power.powerOff());
+    QCOMPARE(ran, QStringList{shutdown});
+    SystemPower none({});
+    QVERIFY(!none.available());
+    QVERIFY(!none.suspend());
+    QVERIFY(!none.powerOff());
+  }
+
+  // Every launch says it is starting until its game opens, not only Xodus Nexus's.
+  void launchWatchFollowsEveryLauncher() {
+    HoldCompositor compositor;
+    QHash<qint64, LaunchHoldProcess> table{
+        {60, {1, QStringLiteral("/opt/xodus/xodus-nexus.bin"), {}, {}, {}}},
+        {80, {1, QStringLiteral("/usr/bin/retroarch"), {}, {}, {}}},
+        {81, {80, QStringLiteral("/usr/bin/retroarch"), {}, {}, {}}},
+        {90, {1, QStringLiteral("/usr/bin/pcsx2-qt"), {}, {}, {}}},
+        {91, {90, QStringLiteral("/usr/bin/pcsx2-qt"), {}, {}, {}}}};
+    QMutex tableMutex;
+    const auto lookup = [&](qint64 pid) -> std::optional<LaunchHoldProcess> {
+      QMutexLocker lock(&tableMutex);
+      if (!table.contains(pid)) return std::nullopt;
+      return table.value(pid);
+    };
+    LaunchWatch watch(&compositor, lookup);
+    watch.setPollInterval(10);
+    QSignalSpy shown(&watch, &LaunchWatch::shown);
+    QSignalSpy timedOut(&watch, &LaunchWatch::timedOut);
+
+    // An emulator Omakade starts itself is placed by the process it launched.
+    QVERIFY(watch.begin({{"source", "RetroArch"}, {"title", "Chrono Trigger"}}));
+    watch.launched(80);
+    QTest::qWait(60);
+    QVERIFY(watch.active());
+    compositor.open({QStringLiteral("0x81"), 81, QStringLiteral("retroarch"), QStringLiteral("RetroArch")});
+    QTRY_COMPARE(shown.size(), 1);
+    QVERIFY(!watch.active());
+
+    // Xodus Nexus's own window says nothing about a Steam game starting.
+    compositor.open({QStringLiteral("0x60"), 60, QStringLiteral("xodus-nexus"), QStringLiteral("Sign in")});
+    QVERIFY(watch.begin({{"source", "Steam"}, {"appId", "620"}, {"title", "Portal 2"},
+                         {"timeoutMs", 150}}));
+    compositor.close(QStringLiteral("0x60"));
+    compositor.open({QStringLiteral("0x61"), 60, QStringLiteral("xodus-nexus"), QStringLiteral("Sign in")});
+    // A launch gets its own time to open.
+    QTRY_COMPARE(timedOut.size(), 1);
+    QCOMPARE(shown.size(), 1);
+
+    // A running game's window is found by the processes recorded for it and brought forward.
+    compositor.open({QStringLiteral("0x91"), 91, QStringLiteral("pcsx2-qt"), QStringLiteral("Okami")});
+    QVERIFY(watch.focus({{"source", "PCSX2"}, {"title", "Okami"}, {"pids", QVariantList{90}}}));
+    QVERIFY(compositor.entries().contains(QStringLiteral("focus 0x91")));
+    QVERIFY(!watch.focus({{"source", "PCSX2"}, {"title", "Ico"}, {"pids", QVariantList{70}}}));
+    QVERIFY(!LaunchWatch(nullptr).focus({{"pids", QVariantList{90}}}));
   }
 
   void launchHoldKeepsPublisherLaunchersOfSteamGames() {

@@ -334,8 +334,17 @@ void startDetailsDirection(Harness&, AppContext& app) {
             "runningSessionsOverride",
             QVariantList{QVariantMap{{QStringLiteral("source"), QStringLiteral("RetroArch")},
                                     {QStringLiteral("path"), emulatorPath},
+                                    {QStringLiteral("pid"), 4242},
                                     {QStringLiteral("stoppable"), true}}});
         QCoreApplication::processEvents();
+        // A running game is returned to, not started a second time.
+        if (auto* play = item("playButton");
+            !play || play->property("text").toString() != QStringLiteral("RETURN TO GAME")) {
+          qCritical() << "Play on a running game did not offer to return to it"
+                      << (play ? play->property("text") : QVariant{});
+          application.exit(EXIT_FAILURE);
+          return;
+        }
         if (!stop->isVisible() || actionGrid->property("actionCount").toInt() != 5 ||
             actionGrid->property("columns").toInt() != expectedColumns(true)) {
           qCritical() << "An active emulator session did not expose the five-button action layout"
@@ -368,6 +377,14 @@ void startDetailsDirection(Harness&, AppContext& app) {
           return;
         }
         details->setProperty("runningSessionsOverride", QVariantList{});
+        QCoreApplication::processEvents();
+        if (auto* play = item("playButton");
+            !play || play->property("text").toString() != QStringLiteral("PLAY")) {
+          qCritical() << "Play did not come back once the game ended"
+                      << (play ? play->property("text") : QVariant{});
+          application.exit(EXIT_FAILURE);
+          return;
+        }
         installation.insert(QStringLiteral("source"), QStringLiteral("Steam"));
         installation.insert(QStringLiteral("installPath"),
                             QStringLiteral("/fixtures/steamapps/common/steam-game"));

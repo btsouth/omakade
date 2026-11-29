@@ -97,6 +97,9 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
         return;
       }
       library->setProperty("completionFilter", QString{});
+      // Escape in the search field no longer clears filters on its way out, so the
+      // availability an earlier step chose is still set.
+      library->setProperty("availability", 0);
       // Favorites and Recent have no chip, so a search with no results names them.
       library->setProperty("mode", 1);
       library->setProperty("searchText", QStringLiteral("zz-no-match"));
@@ -1174,8 +1177,10 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
           if (!filters->hasActiveFocus()) { fail("Toolbar left skipped Filters"); return; }
           if (!activate(sources) || !opened("librarySources")) { fail("Sources menu did not open"); return; }
           auto* allSources = item("allSourcesButton");
-          auto* retro = item("retroArchSourceButton");
-          auto* steam = item("steamSourceButton");
+          // The source chips come from a Repeater, so they are in the row's visual tree only.
+          auto* sourceRow = item("sourceButtonsRow");
+          auto* retro = sourceRow ? findVisualItem(sourceRow, QStringLiteral("retroArchSourceButton")) : nullptr;
+          auto* steam = sourceRow ? findVisualItem(sourceRow, QStringLiteral("steamSourceButton")) : nullptr;
           auto* model = qmlContext(quickWindow)->contextProperty("Library").value<QObject*>();
           if (!model || !allSources || !retro || !steam || !allSources->hasActiveFocus()) {
             fail("Sources menu did not focus All sources"); return;

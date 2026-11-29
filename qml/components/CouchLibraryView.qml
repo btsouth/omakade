@@ -9,6 +9,12 @@ FocusScope {
     required property var libraryModel
     property string viewOverride: ""
     property bool scanning: false
+    // Install paths and launch targets of the games running now, as keys.
+    property var runningPaths: ({})
+    function rowRunning(row) {
+        return (!!row.installPath && root.runningPaths[row.installPath] === true)
+            || (!!row.launchTarget && root.runningPaths[row.launchTarget] === true)
+    }
     property int currentIndex: 0
     property bool updatingGameViews: false
     property var currentGame: ({})
@@ -17,35 +23,17 @@ FocusScope {
     property bool searchOpen: false
     property string searchInitial: ""
     property bool browseOpen: false
+    // The window's source registry, so Game Mode offers the same sources as the desktop.
+    property var sourceRegistry: []
     readonly property var sourceOptions: [
         { label: "ALL SOURCES", value: "" },
-        { label: "EMULATED", value: "Emulated", enabled: true, scanner: SteamLibrary },
-        { label: "STEAM", value: "Steam", enabled: Preferences.steamEnabled, scanner: SteamLibrary },
-        { label: "BATTLE.NET", value: "Battle.net", enabled: Preferences.battleNetEnabled, scanner: BattleNetLibrary },
-        { label: "XODUS NEXUS", value: "Xodus Nexus",
-          enabled: Preferences.xodusEnabled && XodusLibrary && XodusLibrary.xodusDetected,
-          scanner: XodusLibrary },
-        { label: "LUTRIS", value: "Lutris", enabled: Preferences.lutrisEnabled, scanner: LutrisLibrary },
-        { label: "HEROIC", value: "Heroic", enabled: Preferences.heroicEnabled, scanner: HeroicLibrary },
-        { label: "GOG", value: "GOG", enabled: Preferences.gogEnabled, scanner: HeroicLibrary },
-        { label: "FAUGUS", value: "Faugus", enabled: Preferences.faugusEnabled, scanner: FaugusLibrary },
-        { label: "ROMM", value: "RomM", enabled: Preferences.rommEnabled, scanner: RommLibrary },
-        { label: "RETROARCH", value: "RetroArch", enabled: Preferences.retroArchEnabled, scanner: RetroArchLibrary },
-        { label: "PCSX2", value: "PCSX2", enabled: Preferences.pcsx2Enabled, scanner: Pcsx2Library },
-        { label: "RPCS3", value: "RPCS3", enabled: Preferences.rpcs3Enabled, scanner: Rpcs3Library },
-        { label: "PPSSPP", value: "PPSSPP", enabled: Preferences.ppssppEnabled, scanner: PpssppLibrary },
-        { label: "RYUJINX", value: "Ryujinx", enabled: Preferences.ryujinxEnabled, scanner: RyujinxLibrary },
-        { label: "SHADPS4", value: "shadPS4", enabled: Preferences.shadps4Enabled, scanner: Shadps4Library },
-        { label: "CEMU", value: "Cemu", enabled: Preferences.cemuEnabled, scanner: CemuLibrary },
-        { label: "MELONDS", value: "melonDS", enabled: Preferences.melondsEnabled, scanner: MelondsLibrary },
-        { label: "XENIA", value: "Xenia", enabled: Preferences.xeniaEnabled, scanner: XeniaLibrary },
-        { label: "LICHII", value: "Lichii", enabled: Preferences.lichiiEnabled, scanner: LichiiLibrary },
-        { label: "KYTY", value: "Kyty", enabled: Preferences.kytyEnabled, scanner: KytyLibrary },
-        { label: "PORTS", value: "Ports", enabled: Preferences.nativePortsEnabled, scanner: NativePortLibrary },
-        { label: "DOLPHIN", value: "Dolphin", enabled: Preferences.dolphinEnabled, scanner: DolphinLibrary },
+        { label: "EMULATED", value: "Emulated", enabled: true, scanner: SteamLibrary }
+    ].concat(root.sourceRegistry.map(function(entry) {
+        return { label: entry.label, value: entry.name, enabled: entry.enabled, scanner: entry.library }
+    })).concat([
         // Manual games always have a model, so this matches the desktop button directly.
         { label: "MANUAL", value: "Manual", enabled: !!ManualLibrary && ManualLibrary.count > 0 }
-    ].filter(function(option) {
+    ]).filter(function(option) {
         // Only sources with games in the library. Demo and test libraries have no
         // scanner objects, so every enabled source except Manual stays listed there.
         if (option.enabled === undefined) return true
@@ -551,6 +539,9 @@ FocusScope {
                 objectName: "couchSortButton"
                 text: "SORT: " + root.sortLabel
                 Accessible.name: "Sorted by " + root.sortLabel.toLowerCase()
+                // Recent is always newest first, so cycling the sort there would change
+                // nothing on screen. The button stays visible to say what the order is.
+                enabled: root.libraryModel.mode !== 2
                 compact: true
                 displayScale: Math.max(1, root.uiScale * 1.18)
                 selected: root.libraryModel.sortMode !== 0
@@ -904,6 +895,9 @@ FocusScope {
             required property string completionStatus
             required property color accentStart
             required property color accentEnd
+            // Not every model names the path roles, so they are read from the row as a whole.
+            required property var model
+            readonly property bool running: root.rowRunning(model)
 
             width: 160 * root.uiScale
             height: gameStrip.height
@@ -1003,6 +997,15 @@ FocusScope {
                     anchors.bottom: parent.bottom
                     height: 8 * root.uiScale
                     color: Theme.accent
+                }
+
+                RunningBadge {
+                    visible: card.running
+                    uiScale: root.uiScale
+                    maxWidth: cover.width - 16 * root.uiScale - (card.favorite ? 32 * root.uiScale : 0)
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 8 * root.uiScale
                 }
             }
 
@@ -1128,6 +1131,8 @@ FocusScope {
             required property string completionStatus
             required property color accentStart
             required property color accentEnd
+            required property var model
+            readonly property bool running: root.rowRunning(model)
 
             readonly property bool current: gameGrid.currentIndex === index
 
@@ -1252,6 +1257,17 @@ FocusScope {
                             }
                         }
                     }
+                }
+
+                // Bottom left, clear of the rating and of the selected pill at the top.
+                RunningBadge {
+                    visible: gridCard.running
+                    uiScale: root.uiScale
+                    maxWidth: gridCover.width * 0.55
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10 * root.uiScale
+                    anchors.bottomMargin: 14 * root.uiScale
                 }
 
                 // Sitting in a fixed corner lets the eye read a column of ratings down the grid,

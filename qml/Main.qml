@@ -34,7 +34,6 @@ ApplicationWindow {
     property var selectedInstallations: []
     property var linkResults: []
     property int selectedIndex: -1
-    property bool smokeReady: false
     function chooseRomFolder() { romFolderDialog.open() }
     function openGogFolderDialog() { gogFolderDialog.open() }
     property string pendingSaveWarning: ""
@@ -95,26 +94,63 @@ ApplicationWindow {
     ]
     property int desktopVisibility: Window.Windowed
     property int pendingStartupScans: 0
+    // Every launcher and emulator Omakade reads games from, in the order the source pickers
+    // list them. Pickers, rescans, the scanning state and the empty states all read this
+    // one list, so a source added here is offered everywhere. `detected` names the scanner
+    // property that says the launcher is installed; `scanEnabled` is set where scanning
+    // does not need what the picker does.
+    readonly property var sourceRegistry: [
+        { name: "Steam", label: "STEAM", key: "steam", enabled: Preferences.steamEnabled,
+          library: SteamLibrary, detected: "steamDetected" },
+        { name: "Battle.net", label: "BATTLE.NET", key: "battleNet", enabled: Preferences.battleNetEnabled,
+          library: BattleNetLibrary, detected: "battleNetDetected" },
+        // Only offered once Xodus Nexus is installed.
+        { name: "Xodus Nexus", label: "XODUS NEXUS", key: "xodus",
+          enabled: Preferences.xodusEnabled && !!XodusLibrary && XodusLibrary.xodusDetected,
+          scanEnabled: Preferences.xodusEnabled, library: XodusLibrary, detected: "xodusDetected" },
+        { name: "Lutris", label: "LUTRIS", key: "lutris", enabled: Preferences.lutrisEnabled,
+          library: LutrisLibrary, detected: "lutrisDetected" },
+        { name: "Heroic", label: "HEROIC", key: "heroic", enabled: Preferences.heroicEnabled,
+          library: HeroicLibrary, detected: "heroicDetected" },
+        { name: "GOG", label: "GOG", key: "gog", enabled: Preferences.gogEnabled,
+          library: HeroicLibrary, detected: "gogDetected" },
+        { name: "Faugus", label: "FAUGUS", key: "faugus", enabled: Preferences.faugusEnabled,
+          library: FaugusLibrary, detected: "faugusDetected" },
+        // A RomM server has no install to detect.
+        { name: "RomM", label: "ROMM", key: "romm", enabled: Preferences.rommEnabled,
+          library: RommLibrary, detected: "" },
+        { name: "RetroArch", label: "RETROARCH", key: "retroArch", enabled: Preferences.retroArchEnabled,
+          library: RetroArchLibrary, detected: "retroArchDetected" },
+        { name: "PCSX2", label: "PCSX2", key: "pcsx2", enabled: Preferences.pcsx2Enabled,
+          library: Pcsx2Library, detected: "pcsx2Detected" },
+        { name: "RPCS3", label: "RPCS3", key: "rpcs3", enabled: Preferences.rpcs3Enabled,
+          library: Rpcs3Library, detected: "rpcs3Detected" },
+        { name: "PPSSPP", label: "PPSSPP", key: "ppsspp", enabled: Preferences.ppssppEnabled,
+          library: PpssppLibrary, detected: "ppssppDetected" },
+        { name: "Ryujinx", label: "RYUJINX", key: "ryujinx", enabled: Preferences.ryujinxEnabled,
+          library: RyujinxLibrary, detected: "ryujinxDetected" },
+        { name: "shadPS4", label: "SHADPS4", key: "shadps4", enabled: Preferences.shadps4Enabled,
+          library: Shadps4Library, detected: "shadps4Detected" },
+        { name: "Cemu", label: "CEMU", key: "cemu", enabled: Preferences.cemuEnabled,
+          library: CemuLibrary, detected: "cemuDetected" },
+        { name: "melonDS", label: "MELONDS", key: "melonds", enabled: Preferences.melondsEnabled,
+          library: MelondsLibrary, detected: "melondsDetected" },
+        { name: "Xenia", label: "XENIA", key: "xenia", enabled: Preferences.xeniaEnabled,
+          library: XeniaLibrary, detected: "xeniaDetected" },
+        { name: "Lichii", label: "LICHII", key: "lichii", enabled: Preferences.lichiiEnabled,
+          library: LichiiLibrary, detected: "lichiiDetected" },
+        { name: "Kyty", label: "KYTY", key: "kyty", enabled: Preferences.kytyEnabled,
+          library: KytyLibrary, detected: "detected" },
+        { name: "Ports", label: "PORTS", key: "ports", enabled: Preferences.nativePortsEnabled,
+          library: NativePortLibrary, detected: "detected", notFound: "No native ports were found" },
+        { name: "Dolphin", label: "DOLPHIN", key: "dolphin", enabled: Preferences.dolphinEnabled,
+          library: DolphinLibrary, detected: "dolphinDetected" }
+    ]
+    function registeredSource(name) {
+        return root.sourceRegistry.find(entry => entry.name === name) || null
+    }
     readonly property bool libraryScanning: root.pendingStartupScans > 0
-                                            || (SteamLibrary ? SteamLibrary.scanning : false)
-                                            || (LutrisLibrary ? LutrisLibrary.scanning : false)
-                                            || (HeroicLibrary ? HeroicLibrary.scanning : false)
-                                            || (FaugusLibrary ? FaugusLibrary.scanning : false)
-                                            || (RetroArchLibrary ? RetroArchLibrary.scanning : false)
-                                            || (Pcsx2Library ? Pcsx2Library.scanning : false)
-                                            || (Rpcs3Library ? Rpcs3Library.scanning : false)
-                                            || (PpssppLibrary ? PpssppLibrary.scanning : false)
-                                            || (RyujinxLibrary ? RyujinxLibrary.scanning : false)
-                                            || (Shadps4Library ? Shadps4Library.scanning : false)
-                                            || (CemuLibrary ? CemuLibrary.scanning : false)
-                                            || (MelondsLibrary ? MelondsLibrary.scanning : false)
-                                            || (DolphinLibrary ? DolphinLibrary.scanning : false)
-                                            || (XeniaLibrary ? XeniaLibrary.scanning : false)
-                                            || (LichiiLibrary ? LichiiLibrary.scanning : false)
-                                            || (KytyLibrary ? KytyLibrary.scanning : false)
-                                            || (NativePortLibrary ? NativePortLibrary.scanning : false)
-                                            || (BattleNetLibrary ? BattleNetLibrary.scanning : false)
-                                            || (XodusLibrary ? XodusLibrary.scanning : false)
+                                            || root.sourceRegistry.some(entry => !!entry.library && entry.library.scanning)
     readonly property int ownedGameCount: SteamAccount
                                           ? SteamAccount.ownedGameCount
                                           : OwnedGameCountOverride
@@ -151,12 +187,6 @@ ApplicationWindow {
     readonly property var listedSources: Library.librarySources
     function sourceListed(source, enabled, scanner) {
         return enabled && (!scanner || root.listedSources.indexOf(source) >= 0)
-    }
-    function clearContextFilters() {
-        if (Library.mode === 3) Library.mode = 0
-        Library.completionFilter = ""; Library.collectionFilter = ""; Library.tagFilter = ""
-        Library.genreFilter = ""; Library.decadeFilter = ""; Library.platformFilter = ""; Library.reviewFilter = ""
-        Library.availability = 0
     }
 
     function isWithin(item, container) {
@@ -348,6 +378,22 @@ ApplicationWindow {
 
             return
         }
+        if (action === "pageUp" || action === "pageDown") {
+            if (overlay) return
+            root.pageFocusedView(focused, action === "pageDown" ? 1 : -1)
+            return
+        }
+        if (action === "search") {
+            if (overlay || root.couchTextEntryOpen) return
+            // Select again takes what was typed, as Start does.
+            if (root.couchMode && couchLibraryView.searchOpen) { couchLibraryView.closeSearch(true); return }
+            // Where Ctrl+F searches: the library and Home, not over a game or an editor.
+            const container = root.navigationContainer()
+            if (root.detailOpen || (container !== null && container !== homeScreen
+                                    && !(root.activeActionMenu && root.activeActionMenu.opened))) return
+            root.openLibrarySearch()
+            return
+        }
         const key = action
         if (overlay) {
             const menu = overlayHost.activeActionMenu
@@ -396,6 +442,51 @@ ApplicationWindow {
         } else if (root.couchMode && focused) {
             couchLibraryView.navigateControls(focused, { key: key, accepted: false })
         }
+    }
+
+    // A shoulder button moves a page through the list or grid that holds focus, or scrolls
+    // the page when no list does, such as a game's details.
+    function pageFocusedView(focused, direction) {
+        for (let control = focused; control; control = control.parent) {
+            if (control.count === undefined || control.currentIndex === undefined
+                    || typeof control.positionViewAtIndex !== "function") continue
+            if (control.count <= 0) return true
+            const horizontal = control.orientation === ListView.Horizontal
+            const columns = horizontal ? 1 : control.columnCount !== undefined ? control.columnCount
+                          : control.columns !== undefined ? control.columns : 1
+            const cell = horizontal ? (control.cellWidth || (control.currentItem ? control.currentItem.width : 0))
+                                    : (control.cellHeight || (control.currentItem ? control.currentItem.height : 0))
+            const lines = cell > 0 ? Math.max(1, Math.floor((horizontal ? control.width : control.height) / cell)) : 1
+            const next = Math.max(0, Math.min(control.count - 1, control.currentIndex + direction * lines * columns))
+            if (next !== control.currentIndex) {
+                control.currentIndex = next
+                control.positionViewAtIndex(next, GridView.Contain)
+            }
+            return true
+        }
+        const page = root.scrollableFor(focused)
+        if (page) root.scrollBy(page, direction * page.height * 0.85)
+        return page !== null
+    }
+    // The nearest page around `item` that has more to show than fits.
+    function scrollableFor(item) {
+        for (let control = item; control; control = control.parent) {
+            if (control.contentY !== undefined && control.contentHeight !== undefined
+                    && typeof control.flick === "function" && control.contentHeight > control.height)
+                return control
+        }
+        return null
+    }
+    function scrollBy(page, pixels) {
+        const top = page.originY
+        const bottom = page.originY + Math.max(0, page.contentHeight - page.height)
+        page.contentY = Math.max(top, Math.min(bottom, page.contentY + pixels))
+    }
+    // The right stick scrolls the page that holds focus, such as a long game page.
+    function controllerScroll(pixels) {
+        if (!Controller.inputEnabled || !root.active || gameModeOverlay.visible || launchingScreen.visible) return
+        const page = root.scrollableFor(root.activeFocusItem)
+        if (page) root.scrollBy(page, pixels)
     }
 
     function openControllerCombo() {
@@ -459,6 +550,11 @@ ApplicationWindow {
         } else if (root.homeOpen) {
             root.homeOpen = false
             Qt.callLater(root.focusLibrary)
+        } else if (!root.couchMode && root.activeFocusItem === searchField) {
+            // The window takes Escape before the field does. Back from the search field
+            // clears what was typed and returns to the games; it never drops a filter.
+            if (searchField.text.length > 0) searchField.clear()
+            libraryView.focusGrid()
         } else if (root.stepBackFilter()) {
             if (!root.couchMode) {
                 libraryView.focusGrid()
@@ -670,25 +766,14 @@ ApplicationWindow {
     }
 
     function rescanLibraries() {
-        if (SteamLibrary && Preferences.steamEnabled) SteamLibrary.refresh()
-        if (LutrisLibrary && Preferences.lutrisEnabled) LutrisLibrary.refresh()
-        if (HeroicLibrary && (Preferences.heroicEnabled || Preferences.gogEnabled)) HeroicLibrary.refresh()
-        if (FaugusLibrary && Preferences.faugusEnabled) FaugusLibrary.refresh()
-        if (RommLibrary && Preferences.rommEnabled) RommLibrary.refresh()
-        if (RetroArchLibrary && Preferences.retroArchEnabled) RetroArchLibrary.refresh()
-        if (Pcsx2Library && Preferences.pcsx2Enabled) Pcsx2Library.refresh()
-        if (Rpcs3Library && Preferences.rpcs3Enabled) Rpcs3Library.refresh()
-        if (PpssppLibrary && Preferences.ppssppEnabled) PpssppLibrary.refresh()
-        if (RyujinxLibrary && Preferences.ryujinxEnabled) RyujinxLibrary.refresh()
-        if (Shadps4Library && Preferences.shadps4Enabled) Shadps4Library.refresh()
-        if (CemuLibrary && Preferences.cemuEnabled) CemuLibrary.refresh()
-        if (MelondsLibrary && Preferences.melondsEnabled) MelondsLibrary.refresh()
-        if (LichiiLibrary && Preferences.lichiiEnabled) LichiiLibrary.refresh()
-        if (KytyLibrary && Preferences.kytyEnabled) KytyLibrary.refresh()
-        if (NativePortLibrary && Preferences.nativePortsEnabled) NativePortLibrary.refresh()
-        if (DolphinLibrary && Preferences.dolphinEnabled) DolphinLibrary.refresh()
-        if (BattleNetLibrary && Preferences.battleNetEnabled) BattleNetLibrary.refresh()
-        if (XodusLibrary && Preferences.xodusEnabled) XodusLibrary.refresh()
+        // Heroic and GOG share one scanner, which scans once for both.
+        const scanned = []
+        for (const entry of root.sourceRegistry) {
+            const wanted = entry.scanEnabled !== undefined ? entry.scanEnabled : entry.enabled
+            if (!entry.library || !wanted || scanned.indexOf(entry.library) >= 0) continue
+            scanned.push(entry.library)
+            entry.library.refresh()
+        }
     }
 
     function focusAboveGrid() {
@@ -1714,22 +1799,19 @@ ApplicationWindow {
         return result.concat(root.activeLibraryFilters.map(filter => filter.label))
     }
     function sourceReportsProblem(source) {
-        const sources = {
-            "Steam": [SteamLibrary, "steamDetected"], "Lutris": [LutrisLibrary, "lutrisDetected"],
-            "GOG": [HeroicLibrary, "gogDetected"], "Heroic": [HeroicLibrary, "heroicDetected"],
-            "Faugus": [FaugusLibrary, "faugusDetected"], "RetroArch": [RetroArchLibrary, "retroArchDetected"],
-            "PCSX2": [Pcsx2Library, "pcsx2Detected"], "RPCS3": [Rpcs3Library, "rpcs3Detected"],
-            "PPSSPP": [PpssppLibrary, "ppssppDetected"], "Ryujinx": [RyujinxLibrary, "ryujinxDetected"],
-            "shadPS4": [Shadps4Library, "shadps4Detected"], "Cemu": [CemuLibrary, "cemuDetected"],
-            "melonDS": [MelondsLibrary, "melondsDetected"], "Dolphin": [DolphinLibrary, "dolphinDetected"],
-            "Xenia": [XeniaLibrary, "xeniaDetected"], "Lichii": [LichiiLibrary, "lichiiDetected"],
-            "Kyty": [KytyLibrary, "detected"],
-            "Ports": [NativePortLibrary, "detected"], "Battle.net": [BattleNetLibrary, "battleNetDetected"],
-            "Xodus Nexus": [XodusLibrary, "xodusDetected"]
-        }
-        const entry = sources[source]
-        const library = entry ? entry[0] : null
-        return !!library && (!library[entry[1]] || library.errorText.length > 0)
+        const entry = root.registeredSource(source)
+        const library = entry && entry.detected ? entry.library : null
+        return !!library && (!library[entry.detected] || library.errorText.length > 0)
+    }
+    // The empty library's title and message when the one source it shows is missing or failed.
+    function sourceNotFoundTitle(source) {
+        const entry = root.registeredSource(source)
+        if (!entry || !entry.library || !entry.detected || entry.library[entry.detected]) return ""
+        return entry.notFound || entry.name + " was not found"
+    }
+    function sourceErrorText(source) {
+        const entry = root.registeredSource(source)
+        return entry && entry.library ? entry.library.errorText || "" : ""
     }
     // Two or more different filters left nothing to show. A single source that is missing or
     // failed keeps its own explanation instead.
@@ -1895,6 +1977,9 @@ ApplicationWindow {
 
     function playSelected() {
         if (launchBlocked(launchIdentity(selectedGame))) { showToast(launchFeedback.message); return }
+        // Play on a game that is already running, such as from Home, goes back to it.
+        const running = root.runningPidsFor(selectedInstallation)
+        if (running.length > 0) { root.returnToGame(selectedInstallation, running); return }
         launchFeedback.begin({gameKey: launchIdentity(selectedGame),
             title: selectedGame.title, installation: selectedInstallation, art: launchArt(selectedGame)})
     }
@@ -1963,12 +2048,19 @@ ApplicationWindow {
                 + (installing ? "" : " in " + choice.source)
             : (DemoMode ? "Demo games cannot be launched" : Launcher.lastError || "Could not open this game. Try again.")
         launchFeedback.finish(okay, pendingSaveWarning ? message + ". " + pendingSaveWarning : message)
-        // Xodus Nexus shows nothing while its game starts, which can take a minute: say the
-        // game is starting until its window opens. A launch hold says so already.
-        if (okay && !holding && !installing && !openingHeroic && choice.source === "Xodus Nexus"
+        // Most launchers show nothing while their game starts, and Steam or Xodus Nexus can
+        // take a minute: say the game is starting until its window opens, which also keeps
+        // a second press from launching it again. A launch hold says so already. An
+        // emulator Omakade starts itself opens quickly or not at all.
+        const emulated = Library.emulatorSources.indexOf(choice.source) >= 0
+        if (okay && !holding && !installing && !openingHeroic
                 && LaunchWatch.begin({title: request.title, source: choice.source, appId: choice.appId,
-                                      installPath: choice.installPath || "", launchTarget: choice.launchTarget || ""}))
-            launchFeedback.wait("Starting " + request.title + ". Xodus Nexus games can take a minute to open.")
+                                      installPath: choice.installPath || "", launchTarget: choice.launchTarget || "",
+                                      timeoutMs: emulated ? 60000 : 0})) {
+            LaunchWatch.launched(Launcher.lastLaunchedPid())
+            launchFeedback.wait("Starting " + request.title + "."
+                                + (choice.source === "Xodus Nexus" ? " Xodus Nexus games can take a minute to open." : ""))
+        }
         showToast(pendingSaveWarning || message)
         if (okay && !installing && !openingHeroic) {
             // Filters or selection may have changed during the feedback frame.
@@ -2243,21 +2335,6 @@ ApplicationWindow {
             Qt.callLater(root.focusCurrentSurface)
         }
         onRejected: Qt.callLater(root.focusCurrentSurface)
-    }
-
-    FileDialog {
-        id: coverDialog
-        title: "Choose cover artwork"
-        fileMode: FileDialog.OpenFile
-        nameFilters: ["Images (*.jpg *.jpeg *.png *.webp)"]
-        onAccepted: {
-            if (Library.setCustomCover(root.selectedIndex, selectedFile)) {
-                root.refreshAfterOrganization()
-                root.showToast("Cover updated")
-            } else {
-                root.showToast("That image could not be used")
-            }
-        }
     }
 
     visible: typeof ColdGameModeRequested === "undefined" || !ColdGameModeRequested
@@ -2638,14 +2715,6 @@ ApplicationWindow {
                         Library.searchText = text
                         libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
                     }
-                    Keys.onEscapePressed: function(event) {
-                        if (text.length > 0) {
-                            clear()
-                        }
-                        libraryView.focusGrid()
-                        event.accepted = true
-                    }
-
                     function navigateDownInput(event) {
                         libraryView.focusGrid()
                         event.accepted = true
@@ -2697,6 +2766,7 @@ ApplicationWindow {
                     objectName: "sortButton"
                     compact: true
                     text: Library.mode === 2 ? "SORT: RECENT" : Library.sortMode === 0 ? "SORT: TITLE" : Library.sortMode === 1 ? "SORT: RECENT" : Library.sortMode === 2 ? "SORT: PLAYTIME" : Library.sortMode === 3 ? "SORT: RATING" : Library.sortMode === 4 ? "SORT: POPULARITY" : "SORT: INSTALLED"
+                    Accessible.description: Library.mode === 2 ? "Recent is always listed newest first" : ""
                     onClicked: librarySort.open()
                 }
                 GlassButton {
@@ -2782,6 +2852,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 libraryModel: Library
+                runningPaths: root.runningGamePaths
                 scanning: root.libraryScanning
                 filtersActive: root.visibleLibraryFilters.length > 0
                 setupAvailable: root.librarySetupAvailable
@@ -2789,46 +2860,8 @@ ApplicationWindow {
                 onSetupRequested: root.openSourceSettings()
                 onGuideRequested: Qt.openUrlExternally(root.guideUrl)
                 emptyTitle: root.emptyTitleForFilters() !== "" ? root.emptyTitleForFilters()
-                            : root.emptySourceFilter === "GOG" && HeroicLibrary && !HeroicLibrary.gogDetected
-                            ? "GOG was not found"
-                            : root.emptySourceFilter === "Heroic" && HeroicLibrary && !HeroicLibrary.heroicDetected
-                            ? "Heroic was not found"
-                            : root.emptySourceFilter === "Faugus" && FaugusLibrary && !FaugusLibrary.faugusDetected
-                            ? "Faugus was not found"
-                            : root.emptySourceFilter === "RetroArch" && RetroArchLibrary && !RetroArchLibrary.retroArchDetected
-                            ? "RetroArch was not found"
-                            : root.emptySourceFilter === "PCSX2" && Pcsx2Library && !Pcsx2Library.pcsx2Detected
-                            ? "PCSX2 was not found"
-                            : root.emptySourceFilter === "RPCS3" && Rpcs3Library && !Rpcs3Library.rpcs3Detected
-                            ? "RPCS3 was not found"
-                            : root.emptySourceFilter === "PPSSPP" && PpssppLibrary && !PpssppLibrary.ppssppDetected
-                            ? "PPSSPP was not found"
-                            : root.emptySourceFilter === "Ryujinx" && RyujinxLibrary && !RyujinxLibrary.ryujinxDetected
-                            ? "Ryujinx was not found"
-                            : root.emptySourceFilter === "shadPS4" && Shadps4Library && !Shadps4Library.shadps4Detected
-                            ? "shadPS4 was not found"
-                            : root.emptySourceFilter === "Cemu" && CemuLibrary && !CemuLibrary.cemuDetected
-                            ? "Cemu was not found"
-                            : root.emptySourceFilter === "melonDS" && MelondsLibrary && !MelondsLibrary.melondsDetected
-                            ? "melonDS was not found"
-                            : root.emptySourceFilter === "Xenia" && XeniaLibrary && !XeniaLibrary.xeniaDetected
-                            ? "Xenia was not found"
-                            : root.emptySourceFilter === "Lichii" && LichiiLibrary && !LichiiLibrary.lichiiDetected
-                            ? "Lichii was not found"
-                            : root.emptySourceFilter === "Kyty" && KytyLibrary && !KytyLibrary.detected
-                            ? "Kyty was not found"
-                            : root.emptySourceFilter === "Ports" && NativePortLibrary && !NativePortLibrary.detected
-                            ? "No native ports were found"
-                            : root.emptySourceFilter === "Dolphin" && DolphinLibrary && !DolphinLibrary.dolphinDetected
-                            ? "Dolphin was not found"
-                            : root.emptySourceFilter === "Battle.net" && BattleNetLibrary && !BattleNetLibrary.battleNetDetected
-                            ? "Battle.net was not found"
-                            : root.emptySourceFilter === "Xodus Nexus" && XodusLibrary && !XodusLibrary.xodusDetected
-                            ? "Xodus Nexus was not found"
-                            : root.emptySourceFilter === "Lutris" && LutrisLibrary && !LutrisLibrary.lutrisDetected
-                            ? "Lutris was not found"
-                            : root.emptySourceFilter === "Steam" && SteamLibrary && !SteamLibrary.steamDetected
-                              ? "Steam was not found"
+                            : root.sourceNotFoundTitle(root.emptySourceFilter) !== ""
+                              ? root.sourceNotFoundTitle(root.emptySourceFilter)
                               : Library.mode === 1 ? "No favorites in this view"
                               : Library.mode === 2 ? "No recently played games in this view"
                               : Library.mode === 3 ? "No hidden games"
@@ -2844,44 +2877,8 @@ ApplicationWindow {
                               ? "Try a different search, or clear it to see the whole library."
                               : root.organizationFiltersActive
                               ? "Clear or change these filters to see more games."
-                              : root.emptySourceFilter === "Faugus" && FaugusLibrary && FaugusLibrary.errorText.length > 0
-                              ? FaugusLibrary.errorText
-                              : root.emptySourceFilter === "RetroArch" && RetroArchLibrary && RetroArchLibrary.errorText.length > 0
-                              ? RetroArchLibrary.errorText
-                              : root.emptySourceFilter === "PCSX2" && Pcsx2Library && Pcsx2Library.errorText.length > 0
-                              ? Pcsx2Library.errorText
-                              : root.emptySourceFilter === "RPCS3" && Rpcs3Library && Rpcs3Library.errorText.length > 0
-                              ? Rpcs3Library.errorText
-                              : root.emptySourceFilter === "PPSSPP" && PpssppLibrary && PpssppLibrary.errorText.length > 0
-                              ? PpssppLibrary.errorText
-                              : root.emptySourceFilter === "Ryujinx" && RyujinxLibrary && RyujinxLibrary.errorText.length > 0
-                              ? RyujinxLibrary.errorText
-                              : root.emptySourceFilter === "shadPS4" && Shadps4Library && Shadps4Library.errorText.length > 0
-                              ? Shadps4Library.errorText
-                              : root.emptySourceFilter === "Cemu" && CemuLibrary && CemuLibrary.errorText.length > 0
-                              ? CemuLibrary.errorText
-                              : root.emptySourceFilter === "melonDS" && MelondsLibrary && MelondsLibrary.errorText.length > 0
-                              ? MelondsLibrary.errorText
-                              : root.emptySourceFilter === "Xenia" && XeniaLibrary && XeniaLibrary.errorText.length > 0
-                              ? XeniaLibrary.errorText
-                              : root.emptySourceFilter === "Lichii" && LichiiLibrary && LichiiLibrary.errorText.length > 0
-                              ? LichiiLibrary.errorText
-                              : root.emptySourceFilter === "Kyty" && KytyLibrary && KytyLibrary.errorText.length > 0
-                              ? KytyLibrary.errorText
-                              : root.emptySourceFilter === "Ports" && NativePortLibrary && NativePortLibrary.errorText.length > 0
-                              ? NativePortLibrary.errorText
-                              : root.emptySourceFilter === "Dolphin" && DolphinLibrary && DolphinLibrary.errorText.length > 0
-                              ? DolphinLibrary.errorText
-                              : root.emptySourceFilter === "GOG" && HeroicLibrary && HeroicLibrary.errorText.length > 0
-                              ? HeroicLibrary.errorText
-                              : root.emptySourceFilter === "Heroic" && HeroicLibrary && HeroicLibrary.errorText.length > 0
-                              ? HeroicLibrary.errorText
-                              : root.emptySourceFilter === "Lutris" && LutrisLibrary && LutrisLibrary.errorText.length > 0
-                              ? LutrisLibrary.errorText
-                              : root.emptySourceFilter === "Battle.net" && BattleNetLibrary && BattleNetLibrary.errorText.length > 0
-                              ? BattleNetLibrary.errorText
-                              : root.emptySourceFilter === "Xodus Nexus" && XodusLibrary && XodusLibrary.errorText.length > 0
-                              ? XodusLibrary.errorText
+                              : root.sourceErrorText(root.emptySourceFilter) !== ""
+                              ? root.sourceErrorText(root.emptySourceFilter)
                               : (Library.sourceFilters.length === 0 || Library.sourceFilters.indexOf("Steam") >= 0)
                                 && SteamLibrary && SteamLibrary.errorText.length > 0
                                 ? SteamLibrary.errorText
@@ -2892,6 +2889,10 @@ ApplicationWindow {
                                 : "Install a game in Steam, GOG, Lutris, Heroic, Faugus, RetroArch, PCSX2, RPCS3, PPSSPP, Ryujinx, shadPS4, Cemu, melonDS, Dolphin, Battle.net, or Xodus Nexus, then rescan your library."
                 onGameActivated: index => root.openGame(index)
                 onFavoriteToggled: index => Library.toggleFavorite(index)
+                onTypeToSearch: function(text) {
+                    searchField.forceActiveFocus(Qt.ShortcutFocusReason)
+                    searchField.insert(searchField.length, text)
+                }
                 onCoverRequested: function(source, appId) {
             // Demo and UI fixtures use local artwork only. A DNS lookup can
             // otherwise keep Qt's worker pool alive after the test exits.
@@ -3040,6 +3041,8 @@ ApplicationWindow {
         visible: !root.homeOpen && root.couchMode && !root.detailOpen
         enabled: visible && root.navigationContainer() === null
         libraryModel: Library
+        sourceRegistry: root.sourceRegistry
+        runningPaths: root.runningGamePaths
         scanning: root.libraryScanning
         viewOverride: CouchLibraryViewOverride
 
@@ -3111,6 +3114,7 @@ ApplicationWindow {
             }
             onManualEditRequested: root.editManualGame(root.selectedInstallation.appId)
             onPlayRequested: root.playSelected()
+            onReturnRequested: root.returnToGame(root.selectedInstallation, detailsLoader.item ? detailsLoader.item.runningPids() : [])
             onManageRequested: root.manageSelected()
             onInstallationSelected: installation => root.selectInstallation(installation)
             onPreferredInstallationRequested: {
@@ -3145,12 +3149,6 @@ ApplicationWindow {
             randomSelection: root.randomSelection
             onRandomRequested: root.pickRandomGame()
             onCoverRequested: root.editArtwork()
-            onCoverResetRequested: {
-                if (Library.resetCustomCover(root.selectedIndex)) {
-                    root.refreshAfterOrganization()
-                    root.showToast("Original cover restored")
-                }
-            }
             onConnectRequested: { root.loadSettingsPanel().section = 2; root.diagnosticsOpen = true }
             onHiddenRequested: {
                 Library.toggleHidden(root.selectedIndex)
@@ -3556,6 +3554,8 @@ ApplicationWindow {
         }
         Flow {
             id: sourceButtonsRow
+            // The source chips come from a Repeater, so tests reach them through this row.
+            objectName: "sourceButtonsRow"
             Layout.fillWidth: true
             spacing: 6
             GlassButton {
@@ -3588,380 +3588,26 @@ ApplicationWindow {
                     libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
                 }
             }
-            GlassButton {
-                id: steamSourceButton
-                objectName: "steamSourceButton"
-                text: "STEAM"
-                compact: true
-                visible: root.sourceListed("Steam", Preferences.steamEnabled, SteamLibrary)
-                property string sourceName: "Steam"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Steam") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Steam"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Steam")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: battleNetSourceButton
-                objectName: "battleNetSourceButton"
-                text: "BATTLE.NET"
-                compact: true
-                visible: root.sourceListed("Battle.net", Preferences.battleNetEnabled, BattleNetLibrary)
-                property string sourceName: "Battle.net"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Battle.net") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Battle.net"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Battle.net")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: xodusSourceButton
-                objectName: "xodusSourceButton"
-                text: "XODUS NEXUS"
-                compact: true
-                visible: Preferences.xodusEnabled && XodusLibrary && XodusLibrary.xodusDetected
-                         && root.listedSources.indexOf("Xodus Nexus") >= 0
-                property string sourceName: "Xodus Nexus"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Xodus Nexus") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Xodus Nexus"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Xodus Nexus")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: lutrisSourceButton
-                objectName: "lutrisSourceButton"
-                text: "LUTRIS"
-                compact: true
-                visible: root.sourceListed("Lutris", Preferences.lutrisEnabled, LutrisLibrary)
-                property string sourceName: "Lutris"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Lutris") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Lutris"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Lutris")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: heroicSourceButton
-                objectName: "heroicSourceButton"
-                text: "HEROIC"
-                compact: true
-                visible: root.sourceListed("Heroic", Preferences.heroicEnabled, HeroicLibrary)
-                property string sourceName: "Heroic"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Heroic") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Heroic"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Heroic")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: gogSourceButton
-                objectName: "gogSourceButton"
-                text: "GOG"
-                compact: true
-                visible: root.sourceListed("GOG", Preferences.gogEnabled, HeroicLibrary)
-                property string sourceName: "GOG"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("GOG") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["GOG"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("GOG")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: faugusSourceButton
-                objectName: "faugusSourceButton"
-                text: "FAUGUS"
-                compact: true
-                visible: root.sourceListed("Faugus", Preferences.faugusEnabled, FaugusLibrary)
-                property string sourceName: "Faugus"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Faugus") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Faugus"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Faugus")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                objectName: "rommSourceButton"
-                text: "ROMM"; compact: true; visible: root.sourceListed("RomM", Preferences.rommEnabled, RommLibrary)
-                property string sourceName: "RomM"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("RomM") >= 0
-                onClicked: { Library.sourceFilters = ["RomM"]; libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1 }
-                onSecondaryClicked: Library.toggleSource("RomM")
-            }
-            GlassButton {
-                id: retroArchSourceButton
-                objectName: "retroArchSourceButton"
-                text: "RETROARCH"
-                compact: true
-                visible: root.sourceListed("RetroArch", Preferences.retroArchEnabled, RetroArchLibrary)
-                property string sourceName: "RetroArch"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("RetroArch") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["RetroArch"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("RetroArch")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: pcsx2SourceButton
-                objectName: "pcsx2SourceButton"
-                text: "PCSX2"
-                compact: true
-                visible: root.sourceListed("PCSX2", Preferences.pcsx2Enabled, Pcsx2Library)
-                property string sourceName: "PCSX2"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("PCSX2") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["PCSX2"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("PCSX2")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: rpcs3SourceButton
-                objectName: "rpcs3SourceButton"
-                text: "RPCS3"
-                compact: true
-                visible: root.sourceListed("RPCS3", Preferences.rpcs3Enabled, Rpcs3Library)
-                property string sourceName: "RPCS3"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("RPCS3") >= 0
-                onClicked: {
-                    if (Rpcs3Library) Rpcs3Library.refresh()
-                    Library.sourceFilters = ["RPCS3"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    if (Rpcs3Library) Rpcs3Library.refresh()
-                    Library.toggleSource("RPCS3")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: ppssppSourceButton
-                objectName: "ppssppSourceButton"
-                text: "PPSSPP"
-                compact: true
-                visible: root.sourceListed("PPSSPP", Preferences.ppssppEnabled, PpssppLibrary)
-                property string sourceName: "PPSSPP"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("PPSSPP") >= 0
-                onClicked: {
-                    if (PpssppLibrary) PpssppLibrary.refresh()
-                    Library.sourceFilters = ["PPSSPP"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    if (PpssppLibrary) PpssppLibrary.refresh()
-                    Library.toggleSource("PPSSPP")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: ryujinxSourceButton
-                objectName: "ryujinxSourceButton"
-                text: "RYUJINX"
-                compact: true
-                visible: root.sourceListed("Ryujinx", Preferences.ryujinxEnabled, RyujinxLibrary)
-                property string sourceName: "Ryujinx"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Ryujinx") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Ryujinx"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Ryujinx")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: shadps4SourceButton
-                objectName: "shadps4SourceButton"
-                text: "SHADPS4"
-                compact: true
-                visible: root.sourceListed("shadPS4", Preferences.shadps4Enabled, Shadps4Library)
-                property string sourceName: "shadPS4"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("shadPS4") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["shadPS4"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("shadPS4")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: cemuSourceButton
-                objectName: "cemuSourceButton"
-                text: "CEMU"
-                compact: true
-                visible: root.sourceListed("Cemu", Preferences.cemuEnabled, CemuLibrary)
-                property string sourceName: "Cemu"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Cemu") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Cemu"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Cemu")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: melondsSourceButton
-                objectName: "melondsSourceButton"
-                text: "MELONDS"
-                compact: true
-                visible: root.sourceListed("melonDS", Preferences.melondsEnabled, MelondsLibrary)
-                property string sourceName: "melonDS"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("melonDS") >= 0
-                onClicked: {
-                    if (MelondsLibrary) MelondsLibrary.refresh()
-                    Library.sourceFilters = ["melonDS"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    if (MelondsLibrary) MelondsLibrary.refresh()
-                    Library.toggleSource("melonDS")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: xeniaSourceButton
-                objectName: "xeniaSourceButton"
-                text: "XENIA"
-                compact: true
-                visible: root.sourceListed("Xenia", Preferences.xeniaEnabled, XeniaLibrary)
-                property string sourceName: "Xenia"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Xenia") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Xenia"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Xenia")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: lichiiSourceButton
-                objectName: "lichiiSourceButton"
-                text: "LICHII"
-                compact: true
-                visible: root.sourceListed("Lichii", Preferences.lichiiEnabled, LichiiLibrary)
-                property string sourceName: "Lichii"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Lichii") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Lichii"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Lichii")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: kytySourceButton
-                objectName: "kytySourceButton"
-                text: "KYTY"
-                compact: true
-                visible: root.sourceListed("Kyty", Preferences.kytyEnabled, KytyLibrary)
-                property string sourceName: "Kyty"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Kyty") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Kyty"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Kyty")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: portsSourceButton
-                objectName: "portsSourceButton"
-                text: "PORTS"
-                compact: true
-                visible: root.sourceListed("Ports", Preferences.nativePortsEnabled, NativePortLibrary)
-                property string sourceName: "Ports"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Ports") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Ports"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Ports")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-            }
-            GlassButton {
-                id: dolphinSourceButton
-                objectName: "dolphinSourceButton"
-                text: "DOLPHIN"
-                compact: true
-                visible: root.sourceListed("Dolphin", Preferences.dolphinEnabled, DolphinLibrary)
-                property string sourceName: "Dolphin"
-                selectable: true
-                selected: Library.sourceFilters.indexOf("Dolphin") >= 0
-                onClicked: {
-                    Library.sourceFilters = ["Dolphin"]
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
-                }
-                onSecondaryClicked: {
-                    Library.toggleSource("Dolphin")
-                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+            // One chip per source, in the registry's order.
+            Repeater {
+                model: root.sourceRegistry
+                delegate: GlassButton {
+                    required property var modelData
+                    objectName: modelData.key + "SourceButton"
+                    text: modelData.label
+                    compact: true
+                    visible: root.sourceListed(modelData.name, modelData.enabled, modelData.library)
+                    property string sourceName: modelData.name
+                    selectable: true
+                    selected: Library.sourceFilters.indexOf(modelData.name) >= 0
+                    onClicked: {
+                        Library.sourceFilters = [modelData.name]
+                        libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                    }
+                    onSecondaryClicked: {
+                        Library.toggleSource(modelData.name)
+                        libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                    }
                 }
             }
             GlassButton {
@@ -4159,6 +3805,18 @@ ApplicationWindow {
         host: root
         anchorItem: sortButton
         title: "SORT GAMES"
+        // Recent has its own order, so what is chosen here shows once the view leaves it.
+        Text {
+            objectName: "librarySortRecentNote"
+            visible: Library.mode === 2
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            text: "Recent is always listed newest first. This sort applies to the rest of the library."
+            color: Theme.mutedText
+            font.family: Theme.fontFamily
+            font.pixelSize: UiMetrics.supporting
+        }
         Repeater {
             model: ["TITLE", "RECENTLY PLAYED", "PLAYTIME", "RATING", "POPULARITY", "INSTALLED"]
             MenuAction {
@@ -4519,8 +4177,64 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        smokeReady = true
+        root.refreshRunningGames()
         root.focusLibrary()
+    }
+
+    // Install paths and launch targets of the games running now, as keys, so cards and
+    // Play can tell a running game. The store republishes its list about once a second
+    // while a game runs; this changes only when the set of games does.
+    property var runningGamePaths: ({})
+    property string runningGameKey: ""
+    function refreshRunningGames() {
+        const sessions = typeof SessionRecorderStatus !== "undefined" && SessionRecorderStatus
+                         ? SessionRecorderStatus.nowPlaying : []
+        const paths = {}
+        for (const session of sessions)
+            if (session.path) paths[String(session.path)] = true
+        // Steam's and Xodus Nexus's game windows are always recognised. Another launcher's
+        // may not be, so its game running is also the end of the wait for it to start.
+        const waitingFor = launchFeedback.waiting && launchFeedback.request.installation
+                           ? launchFeedback.request.installation : null
+        if (waitingFor && LaunchWatch.active && waitingFor.source !== "Steam"
+                && waitingFor.source !== "Xodus Nexus" && root.runningPidsFor(waitingFor).length > 0)
+            LaunchWatch.cancel()
+        const key = Object.keys(paths).sort().join("\n")
+        if (key === root.runningGameKey) return
+        root.runningGameKey = key
+        root.runningGamePaths = paths
+    }
+    Connections {
+        target: typeof SessionRecorderStatus !== "undefined" ? SessionRecorderStatus : null
+        function onNowPlayingChanged() { root.refreshRunningGames() }
+    }
+    // The recorded processes of a running installation, or none when it is not running.
+    function runningPidsFor(installation) {
+        const sessions = typeof SessionRecorderStatus !== "undefined" && SessionRecorderStatus
+                         ? SessionRecorderStatus.nowPlaying : []
+        const source = String(installation.source || "").toLowerCase()
+        const paths = [installation.installPath, installation.launchTarget].filter(path => !!path)
+        const pids = []
+        for (const session of sessions) {
+            const sessionSource = String(session.source || "").toLowerCase()
+            if (source && sessionSource && source !== sessionSource) continue
+            if (paths.indexOf(String(session.path || "")) >= 0 && session.pid > 0) pids.push(session.pid)
+        }
+        return pids
+    }
+    // Brings a running game back instead of starting it a second time. Game Mode puts its
+    // own game back the way it does on resume.
+    function returnToGame(installation, pids) {
+        const title = installation.title || root.selectedGame.title || "The game"
+        if (GameMode.active && !GameMode.parked && GameMode.hasSession) {
+            GameMode.focusGame()
+            return
+        }
+        if (LaunchWatch.focus({title: title, source: installation.source || "", appId: installation.appId || "",
+                               installPath: installation.installPath || "",
+                               launchTarget: installation.launchTarget || "", pids: pids || []}))
+            return
+        root.showToast(title + " is running, but its window was not found.")
     }
 
     Connections {
@@ -4577,5 +4291,8 @@ ApplicationWindow {
         function onStartRequested() { root.controllerCommand("start") }
         function onToolbarRequested() { root.controllerCommand("toolbar") }
         function onFavoriteRequested() { root.controllerCommand("favorite") }
+        function onPageRequested(direction) { root.controllerCommand(direction < 0 ? "pageUp" : "pageDown") }
+        function onSearchRequested() { root.controllerCommand("search") }
+        function onScrollRequested(pixels) { root.controllerScroll(pixels) }
     }
 }

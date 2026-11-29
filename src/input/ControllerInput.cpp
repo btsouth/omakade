@@ -27,6 +27,9 @@ ControllerInput::ControllerInput(QObject* parent) : QObject(parent) {
   connect(this, &ControllerInput::favoriteRequested, this, [this] { setDriving(true); });
   connect(this, &ControllerInput::toolbarRequested, this, [this] { setDriving(true); });
   connect(this, &ControllerInput::startRequested, this, [this] { setDriving(true); });
+  connect(this, &ControllerInput::pageRequested, this, [this] { setDriving(true); });
+  connect(this, &ControllerInput::searchRequested, this, [this] { setDriving(true); });
+  connect(this, &ControllerInput::scrollRequested, this, [this] { setDriving(true); });
   m_pollTimer.setInterval(8);
   connect(&m_pollTimer, &QTimer::timeout, this, &ControllerInput::pollEvents);
   m_repeatTimer.setTimerType(Qt::PreciseTimer);
@@ -128,6 +131,8 @@ void ControllerInput::setInputEnabled(bool enabled) {
   m_axisX = 0;
   m_axisY = 0;
   m_axisKey = 0;
+  m_rightY = 0;
+  m_scrollClock.invalidate();
   m_repeatKey = 0;
   m_dpadKeys.clear();
   if (m_sdlReady) {
@@ -189,6 +194,8 @@ void ControllerInput::pollEvents() {
       } else if (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {
         m_axisY = event.gaxis.value;
         updateAxisKey();
+      } else if (event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY) {
+        m_rightY = event.gaxis.value;
       }
       break;
     default:
@@ -202,6 +209,7 @@ void ControllerInput::pollEvents() {
     }
   }
   if (pointerActive()) drivePointer();
+  else driveScroll();
   // With no pad connected only hot-plug events matter, so stop waking up 125 times a second.
   const int interval = m_controllers.isEmpty() ? 250 : 8;
   if (m_pollTimer.interval() != interval) {
@@ -233,6 +241,8 @@ void ControllerInput::closeController(SDL_JoystickID id) {
     m_axisX = 0;
     m_axisY = 0;
     m_axisKey = 0;
+    m_rightY = 0;
+    m_scrollClock.invalidate();
     m_dpadKeys.clear();
     m_repeatKey = 0;
     m_repeatTimer.stop();
@@ -281,6 +291,15 @@ void ControllerInput::handleButtonPressed(int button) {
   case SDL_GAMEPAD_BUTTON_START:
     emit startRequested();
     break;
+  case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+    emit pageRequested(-1);
+    break;
+  case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+    emit pageRequested(1);
+    break;
+  case SDL_GAMEPAD_BUTTON_BACK:
+    emit searchRequested();
+    break;
   case SDL_GAMEPAD_BUTTON_DPAD_UP:
     setDpadPressed(Qt::Key_Up, true);
     break;
@@ -315,6 +334,25 @@ void ControllerInput::handleButtonReleased(int button) {
   default:
     break;
   }
+}
+
+// The right stick scrolls whatever page holds focus, faster the further it is pushed, at
+// up to about 1,800 pixels a second.
+void ControllerInput::driveScroll() {
+  constexpr int deadZone = 8000;
+  constexpr double fullSpeed = 1800.0;
+  if (!m_inputEnabled || qAbs(m_rightY) <= deadZone) {
+    m_scrollClock.invalidate();
+    return;
+  }
+  if (!m_scrollClock.isValid()) {
+    m_scrollClock.start();
+    return;
+  }
+  const qint64 elapsed = qMin<qint64>(m_scrollClock.restart(), 50);
+  const double push = (qAbs(m_rightY) - deadZone) / double(32767 - deadZone);
+  const double pixels = push * push * fullSpeed * elapsed / 1000.0;
+  if (pixels > 0) emit scrollRequested(m_rightY < 0 ? -pixels : pixels);
 }
 
 void ControllerInput::setDpadPressed(int key, bool pressed) {

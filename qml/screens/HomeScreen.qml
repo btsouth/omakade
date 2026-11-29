@@ -19,27 +19,88 @@ FocusScope {
     readonly property real panelScale: couchMode
         ? Math.max(1.25, Math.min(2.4, Math.min(width / 1920, height / 1080) * 1.3))
         : 1
+    // The running games, kept row for row with the session store's list. The store
+    // republishes the list whenever a running game's elapsed time advances, about once a
+    // second, and replacing the model would rebuild every row and drop focus with it. The
+    // rows are updated in place instead, so a focused stop control stays where it is.
+    ListModel { id: nowPlayingRows }
     // The stop control of each running game, in panel order, so arrow-key
     // navigation can move into the panel and back out of it.
-    readonly property var nowPlayingStops: {
-        const stops = []
-        if (typeof SessionRecorderStatus === "undefined" || !SessionRecorderStatus) return stops
-        for (let index = 0; index < SessionRecorderStatus.nowPlaying.length; ++index) {
-            const game = SessionRecorderStatus.nowPlaying[index]
-            if (game.stoppable !== false) stops.push(index)
+    property var nowPlayingStops: []
+    function nowPlayingKey(game) { return String(game.pid) + ":" + String(game.path) }
+    function applyNowPlaying(running) {
+        const keys = running.map(game => root.nowPlayingKey(game))
+        for (let index = nowPlayingRows.count - 1; index >= 0; --index) {
+            const key = nowPlayingRows.get(index).key
+            if (keys.indexOf(key) >= 0) continue
+            // The game that had focus ended, which is what stopping it is for, so focus
+            // goes back to the toolbar instead of being left on nothing. Not when the player
+            // already moved to another running game.
+            const active = root.Window.window ? root.Window.window.activeFocusItem : null
+            const ending = nowPlayingList.itemAt(index)
+            const focused = key === root.focusedNowPlayingKey && !root.nowPlayingLeftPanel
+                            && ((ending && ending.stopControl === active) || !root.focusInPanel(active))
+            nowPlayingRows.remove(index)
+            if (key === root.focusedNowPlayingKey) root.focusedNowPlayingKey = ""
+            if (focused && root.couchMode && !stopConfirm.visible) focusHome()
         }
-        return stops
+        for (let index = 0; index < running.length; ++index) {
+            const game = running[index]
+            const row = {
+                key: keys[index], path: String(game.path || ""), name: String(game.name || ""),
+                source: String(game.source || ""), pid: Number(game.pid || 0),
+                procStart: Number(game.procStart || 0), elapsedSeconds: Number(game.elapsedSeconds || 0),
+                stopping: game.stopping === true, stoppable: game.stoppable !== false,
+                forceReady: game.forceReady === true, fromWindowTitle: game.fromWindowTitle === true
+            }
+            let found = -1
+            for (let at = index; at < nowPlayingRows.count; ++at)
+                if (nowPlayingRows.get(at).key === row.key) { found = at; break }
+            if (found < 0) nowPlayingRows.insert(index, row)
+            else {
+                if (found !== index) nowPlayingRows.move(found, index, 1)
+                nowPlayingRows.set(index, row)
+            }
+        }
+        const stops = []
+        for (let index = 0; index < nowPlayingRows.count; ++index)
+            if (nowPlayingRows.get(index).stoppable) stops.push(index)
+        root.nowPlayingStops = stops
+        root.dropStaleStopQuestion()
     }
-    // Which running game's stop control holds focus, by session identity. The panel
-    // model is replaced whenever a running session's elapsed time advances, which
-    // destroys and recreates every delegate, so focus has to be restored by identity
-    // rather than left on an item that no longer exists: without this the controller
-    // loses its place about once a second while a game runs.
+    // A refresh can report no games for a moment before the same ones return, so an
+    // empty list only empties the panel once a later look agrees with it. `reported` stands
+    // in for the store's list in tests.
+    function refreshNowPlaying(reported) {
+        const running = reported !== undefined ? reported
+                        : typeof SessionRecorderStatus !== "undefined" && SessionRecorderStatus
+                        ? SessionRecorderStatus.nowPlaying : []
+        if (running.length === 0 && nowPlayingRows.count > 0) {
+            if (!nowPlayingEmptyCheck.running) nowPlayingEmptyCheck.start()
+            return
+        }
+        nowPlayingEmptyCheck.stop()
+        root.applyNowPlaying(running)
+    }
+    Timer {
+        id: nowPlayingEmptyCheck
+        // Longer than the store's refresh while a game runs, so it has looked again.
+        interval: 2500
+        onTriggered: {
+            const running = typeof SessionRecorderStatus !== "undefined" && SessionRecorderStatus
+                            ? SessionRecorderStatus.nowPlaying : []
+            root.applyNowPlaying(running)
+        }
+    }
+    Connections {
+        target: typeof SessionRecorderStatus !== "undefined" ? SessionRecorderStatus : null
+        function onNowPlayingChanged() { root.refreshNowPlaying() }
+    }
+    Component.onCompleted: root.refreshNowPlaying()
+    // Which running game's stop control holds focus, by session identity.
     property string focusedNowPlayingKey: ""
     function nowPlayingKeyAt(index) {
-        if (typeof SessionRecorderStatus === "undefined" || !SessionRecorderStatus) return ""
-        const game = SessionRecorderStatus.nowPlaying[index]
-        return game ? String(game.pid) + ":" + String(game.path) : ""
+        return index >= 0 && index < nowPlayingRows.count ? nowPlayingRows.get(index).key : ""
     }
     // Moves focus to the stop control the player asked for. `step` is the direction they
     // pressed in, and `current` is the control they are standing on. Both matter: a
@@ -66,42 +127,26 @@ FocusScope {
         }
         return false
     }
-    // Puts focus back on the same running game after the model was replaced. Called
-    // once the delegates exist again, and a no-op unless focus was in the panel and
-    // something has taken it away.
-    function restoreNowPlayingFocus() {
-        if (!root.focusedNowPlayingKey || !root.couchMode) return
-        // Focus moved on purpose (the player went back to the toolbar or into the
-        // content), so this is not a refresh having stolen it.
-        if (root.nowPlayingLeftPanel) return
-        // The question about stopping holds focus until it is answered.
-        if (stopConfirm.visible) return
-        if (root.nowPlayingPosition(root.Window.window.activeFocusItem) >= 0) return
-        // A refresh can pass through an empty list before the same rows return, so an
-        // empty panel proves nothing about the session having ended. Wait for rows.
-        if (!nowPlayingStops.length) return
-        for (let position = 0; position < nowPlayingStops.length; ++position) {
-            const index = nowPlayingStops[position]
-            if (root.nowPlayingKeyAt(index) !== root.focusedNowPlayingKey) continue
-            const row = nowPlayingList.itemAt(index)
-            if (row && row.stopControl && row.stopControl.visible) {
-                // A control that is mid-stop is disabled and cannot take focus, so the
-                // place is held rather than given up: a later refresh focuses it the
-                // moment it becomes the enabled FORCE STOP, which is what puts the
-                // force-stop within one press of the pad.
-                if (row.stopControl.enabled)
-                    row.stopControl.forceActiveFocus(Qt.TabFocusReason)
-                return
-            }
-            return
-        }
-        // The rows came back without that game, so the session ended. That is a
-        // deliberate outcome of stopping it, so focus goes back to the toolbar.
-        root.focusedNowPlayingKey = ""
-        focusHome()
+    // A control that is mid-stop is disabled and cannot keep focus. Its place is held, and
+    // it takes focus back once it is the enabled FORCE STOP, which is what puts the force
+    // stop within one press of the pad.
+    function stopControlReady(stop, key) {
+        if (!root.couchMode || root.nowPlayingLeftPanel || stopConfirm.visible) return
+        if (key !== root.focusedNowPlayingKey) return
+        if (root.focusInPanel(root.Window.window ? root.Window.window.activeFocusItem : null)) return
+        stop.forceActiveFocus(Qt.TabFocusReason)
     }
-    // Set while a deliberate move takes focus off the panel, so the next model
-    // refresh does not pull it back.
+    // Whether `item` is the stop control of any running game.
+    function focusInPanel(item) {
+        if (!item) return false
+        for (let index = 0; index < nowPlayingList.count; ++index) {
+            const row = nowPlayingList.itemAt(index)
+            if (row && row.stopControl === item) return true
+        }
+        return false
+    }
+    // Set while a deliberate move takes focus off the panel, so a stop control that
+    // becomes usable again does not pull it back.
     property bool nowPlayingLeftPanel: false
     function leaveNowPlayingPanel() {
         root.nowPlayingLeftPanel = true
@@ -300,7 +345,7 @@ FocusScope {
             return
         }
         stopConfirm.game = { pid: game.pid, procStart: game.procStart, name: game.name || "",
-                             key: String(game.pid) + ":" + String(game.path) }
+                             key: root.nowPlayingKey(game) }
         stopConfirm.open()
     }
     // Puts focus back on a running game's stop control once the question has closed.
@@ -308,8 +353,8 @@ FocusScope {
         for (let position = 0; position < nowPlayingStops.length; ++position) {
             const index = nowPlayingStops[position]
             if (root.nowPlayingKeyAt(index) !== key) continue
-            // A control that is mid-stop cannot take focus. Its place is kept, and the
-            // next refresh focuses it when it can.
+            // A control that is mid-stop cannot take focus. Its place is kept, and it
+            // takes focus once it can (see stopControlReady).
             root.nowPlayingLeftPanel = false
             root.focusedNowPlayingKey = key
             const row = nowPlayingList.itemAt(index)
@@ -319,11 +364,12 @@ FocusScope {
         }
         focusHome()
     }
-    // The game can end by itself while the question is open, and then there is nothing to ask.
+    // The game can end by itself while the question is open, and then there is nothing to
+    // ask. The panel's rows only drop a game once the store has said so twice, so a
+    // refresh that briefly lists nothing does not close the question under the player.
     function dropStaleStopQuestion() {
         if (!stopConfirm.visible) return
-        const running = SessionRecorderStatus ? SessionRecorderStatus.nowPlaying : []
-        for (let index = 0; index < running.length; ++index)
+        for (let index = 0; index < nowPlayingRows.count; ++index)
             if (root.nowPlayingKeyAt(index) === stopConfirm.game.key) return
         stopConfirm.close()
     }
@@ -819,7 +865,7 @@ FocusScope {
                 Rectangle {
                     objectName: "homeNowPlayingSection"
                     Layout.fillWidth: true
-                    visible: !!SessionRecorderStatus && SessionRecorderStatus.nowPlaying.length > 0
+                    visible: nowPlayingRows.count > 0
                     Layout.preferredHeight: nowPlayingColumn.implicitHeight + (root.couchMode ? 40 : 28)
                     radius: root.couchMode ? 16 : 10
                     color: Qt.alpha(Theme.accent, 0.10)
@@ -841,19 +887,12 @@ FocusScope {
                         Repeater {
                             id: nowPlayingList
                             objectName: "homeNowPlayingList"
-                            model: SessionRecorderStatus ? SessionRecorderStatus.nowPlaying : []
-                            // The model is replaced whenever a running session's
-                            // elapsed time advances, which recreates these delegates.
-                            // Focus is put back on the same game once they exist again,
-                            // so a controller does not lose its place mid-session.
-                            onModelChanged: {
-                                root.dropStaleStopQuestion()
-                                Qt.callLater(root.restoreNowPlayingFocus)
-                            }
+                            model: nowPlayingRows
                             RowLayout {
                                 id: nowPlayingRow
-                                required property var modelData
+                                required property var model
                                 required property int index
+                                readonly property var modelData: model
                                 Layout.fillWidth: true
                                 spacing: root.couchMode ? 18 : 10
                                 // The row exposes its stop control so navigation can
@@ -903,6 +942,7 @@ FocusScope {
                                                             ? "Waiting for the game to close"
                                                             : ""
                                     onClicked: root.requestStop(modelData)
+                                    onEnabledChanged: if (enabled) root.stopControlReady(nowPlayingStop, modelData.key)
                                 }
                             }
                         }

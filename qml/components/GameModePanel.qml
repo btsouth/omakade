@@ -62,10 +62,56 @@ ActionMenu {
     // hide without leaving either of them thinking they are still open.
     function closeAll() {
         stopAndLeave.close()
+        powerOffConfirm.close()
         panel.close()
     }
     function ownsMenu(menu) {
-        return menu === panel || menu === stopAndLeave
+        return menu === panel || menu === stopAndLeave || menu === powerOffConfirm
+    }
+    // Game Mode has no bar and often no keyboard, so the pad is the only way to put the
+    // computer away. Never offered in test runs.
+    readonly property bool powerAvailable: typeof SystemPower !== "undefined" && SystemPower !== null
+                                           && SystemPower.available
+
+    ActionMenu {
+        id: powerOffConfirm
+        objectName: panel.namePrefix + "gameModePowerOffConfirm"
+        host: panel.host
+        anchorItem: panel.anchorItem
+        title: "POWER OFF"
+        fixedHeader: true
+        showCloseButton: false
+        showHeaderCloseButton: false
+        preferredWidth: 460
+        headerTextScale: panel.textScale
+        // The answer that changes nothing.
+        initialFocus: powerOffCancel
+        onClosed: Qt.callLater(panel.host.focusCurrentSurface)
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: panel.liveGames.length > 0
+                  ? "Turn off this computer? Running games close, and anything they have not saved is lost."
+                  : "Turn off this computer?"
+            color: Theme.foreground
+            font.family: Theme.fontFamily
+            font.pixelSize: 14 * panel.textScale
+        }
+        MenuAction {
+            id: powerOffCancel
+            objectName: panel.namePrefix + "gameModePowerOffCancel"
+            text: "CANCEL"
+            onClicked: powerOffConfirm.close()
+        }
+        MenuAction {
+            objectName: panel.namePrefix + "gameModePowerOffYes"
+            text: "POWER OFF"
+            onClicked: {
+                powerOffConfirm.close()
+                SystemPower.powerOff()
+            }
+        }
     }
 
     GameStopPanel {
@@ -183,6 +229,25 @@ ActionMenu {
             if (GameMode.inPlace) Preferences.couchModeEnabled = false
             GameMode.exit()
         }
+    }
+    MenuAction {
+        objectName: panel.namePrefix + "gameModeSleepButton"
+        text: "SLEEP"
+        visible: panel.powerAvailable
+        enabled: !GameMode.busy
+        // Sleep keeps every game as it is, so it needs no question.
+        onClicked: {
+            panel.closeAll()
+            SystemPower.suspend()
+        }
+    }
+    MenuAction {
+        objectName: panel.namePrefix + "gameModePowerOffButton"
+        text: "POWER OFF…"
+        visible: panel.powerAvailable
+        enabled: !GameMode.busy
+        // On the overlay the question must open in the same call, as Stop Games does.
+        onClicked: panel.overlayMode ? powerOffConfirm.open() : panel.invoke(function() { powerOffConfirm.open() })
     }
     Text {
         Layout.fillWidth: true

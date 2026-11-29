@@ -74,6 +74,12 @@ signals:
   void acceptRequested();
   void backRequested();
   void pointerBackRequested();
+  // A shoulder button: -1 for the left one (a page back), 1 for the right one.
+  void pageRequested(int direction);
+  // Select, or what the pad calls it, opens the library search.
+  void searchRequested();
+  // The right stick, in pixels to scroll this poll: positive scrolls down.
+  void scrollRequested(qreal pixels);
 
 private:
   struct InitResult {
@@ -92,6 +98,7 @@ private:
   void emitDirection(int key);
   void updateAxisKey();
   void updateRepeatKey();
+  void driveScroll();
   [[nodiscard]] QString buttonLabel(SDL_GamepadButton button, const QString& fallback) const;
   [[nodiscard]] bool pointerActive() const { return m_pointerMode && !m_inputEnabled; }
   void handlePointerButton(int button, bool pressed);
@@ -108,6 +115,9 @@ private:
   int m_axisX = 0;
   int m_axisY = 0;
   int m_axisKey = 0;
+  // The right stick's vertical axis outside pointer mode, which scrolls the page.
+  int m_rightY = 0;
+  QElapsedTimer m_scrollClock;
   QList<int> m_dpadKeys;
   int m_repeatKey = 0;
   bool m_sdlReady = false;

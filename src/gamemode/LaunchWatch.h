@@ -8,9 +8,10 @@
 #include <QTimer>
 #include <QVariantMap>
 
-// Some launchers show nothing while their game starts: Xodus Nexus starts a game with no
-// window of its own, and a large game can take a minute to open. Outside a launch hold,
-// Omakade says the game is starting until a window of it opens. Nothing is moved or held.
+// Most launchers show nothing while their game starts: Steam checks for updates, Xodus
+// Nexus starts a game with no window of its own, and a large game can take a minute to
+// open. Outside a launch hold, Omakade says the game is starting until a window of it
+// opens. Nothing is moved or held.
 class LaunchWatch final : public QObject {
   Q_OBJECT
   Q_PROPERTY(bool active READ active NOTIFY changed)
@@ -26,12 +27,19 @@ public:
   [[nodiscard]] QString title() const { return m_target.title; }
 
   void setPollInterval(int milliseconds) { m_poll.setInterval(milliseconds); }
-  void setTimeout(int milliseconds) { m_timeout.setInterval(milliseconds); }
+  // How long a launch gets to open a window when it does not say.
+  void setTimeout(int milliseconds) { m_timeoutMs = milliseconds; }
 
   // Starts watching after the game is launched. `game` carries what LaunchHold::begin
-  // takes. False when windows cannot be listed, so nothing would end the watch.
+  // takes, and `timeoutMs` when this game gets a different time to open. False when
+  // windows cannot be listed, so nothing would end the watch.
   Q_INVOKABLE bool begin(const QVariantMap& game);
+  // The process the launch started, for a game Omakade runs itself.
+  Q_INVOKABLE void launched(qint64 pid);
   Q_INVOKABLE void cancel();
+  // Brings an open window of `game` to the front: what LaunchHold::begin takes, and
+  // `pids`, the running game's recorded processes. False when no window of it is open.
+  Q_INVOKABLE bool focus(const QVariantMap& game);
 
 signals:
   void changed();
@@ -53,6 +61,11 @@ private:
   GameModeCompositor* m_compositor = nullptr;
   LaunchHold::ProcessLookup m_lookup;
   LaunchHoldTarget m_target;
+  // Xodus Nexus's own window, such as a sign-in, also ends the watch for its games.
+  bool m_nexus = false;
+  // Long enough for a large game's first start, which compiles its shaders before it shows
+  // anything.
+  int m_timeoutMs = 3 * 60 * 1000;
   // Windows open before the launch, which say nothing about it.
   QStringList m_ignored;
   int m_generation = 0;

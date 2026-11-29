@@ -22,6 +22,8 @@ FocusScope {
     property string gameSource: ""
     property string appId: ""
     property bool installed: true
+    // The game is running now, so opening it returns to it rather than starting it again.
+    property bool running: false
     property bool current: false
     // The grid sets this to whether the card intersects the visible viewport, so
     // cached offscreen delegates do not queue ProtonDB requests.
@@ -40,7 +42,7 @@ FocusScope {
 
     activeFocusOnTab: true
     Accessible.name: title
-    Accessible.description: GameAccessibility.cardDescription({
+    Accessible.description: (root.running ? "Running. " : "") + GameAccessibility.cardDescription({
         source: root.subtitle, playtime: root.playtimeText, rating: root.rating,
         favorite: root.favorite, completionStatus: root.completionStatus, installed: root.installed
     })
@@ -254,6 +256,16 @@ FocusScope {
                 minimumPixelSize: 7
                 elide: statusPill.tight ? Text.ElideRight : Text.ElideNone
             }
+        }
+
+        // Below the status pill when there is one, and clear of the favorite badge.
+        RunningBadge {
+            visible: root.running
+            maxWidth: cover.width - 18 - (root.favorite ? favoriteBadge.width + 4 : 0)
+            anchors.top: statusPill.visible ? statusPill.bottom : parent.top
+            anchors.left: parent.left
+            anchors.margins: 9
+            anchors.topMargin: statusPill.visible ? 5 : 9
         }
 
         Rectangle {

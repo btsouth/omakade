@@ -67,6 +67,17 @@ Item {
             if (session.stoppable !== false && root.isSessionForGame(session)) return true
         return false
     }
+    // The recorded processes of this game's running sessions, stoppable or not.
+    function runningPids() {
+        const pids = []
+        for (const session of root.runningSessions || [])
+            if (root.isSessionForGame(session) && session.pid > 0) pids.push(session.pid)
+        return pids
+    }
+    // The game is running now, so Play takes the player back to it rather than starting a
+    // second copy over saves the first one has open.
+    readonly property bool gameRunning: root.runningPids().length > 0 || root.detectedStopTarget
+    signal returnRequested()
     property bool detectedStopTarget: false
     readonly property string stopTargetIdentity: {
         const installation = root.selectedInstallation || ({})
@@ -270,7 +281,6 @@ Item {
     signal hiddenRequested()
     signal connectRequested()
     signal coverRequested()
-    signal coverResetRequested()
     signal installationSelected(var installation)
     signal preferredInstallationRequested()
     signal manualEditRequested()
@@ -786,14 +796,21 @@ Item {
                             : gameActions.columns === 2 ? addToQueueButton
                             : gameActions.columns === 4 && root.stopGameAvailable
                                 ? detailManageButton : null
-                        text: root.launchBusy ? root.launchBusyText : root.selectedInstallation.installed === false && root.selectedInstallation.source === "Steam"
+                        text: root.launchBusy ? root.launchBusyText : root.gameRunning
+                              ? "RETURN TO GAME" : root.selectedInstallation.installed === false && root.selectedInstallation.source === "Steam"
                               ? "INSTALL IN STEAM" : root.selectedInstallation.installed === false && root.selectedInstallation.source === "Heroic"
                               ? "OPEN IN HEROIC" : "PLAY"
-                        iconText: root.selectedInstallation.installed === false && root.selectedInstallation.source === "Steam" ? "↓" : "▶"
+                        iconText: root.gameRunning && !root.launchBusy ? "↩"
+                                  : root.selectedInstallation.installed === false && root.selectedInstallation.source === "Steam" ? "↓" : "▶"
                         primary: true
                         // Keep focus on this button while suppressing repeated launches.
-                        Accessible.description: root.launchBusy ? "Launch request in progress" : ""
-                        onClicked: if (!root.launchBusy) root.playRequested()
+                        Accessible.description: root.launchBusy ? "Launch request in progress"
+                                                : root.gameRunning ? "The game is running" : ""
+                        onClicked: {
+                            if (root.launchBusy) return
+                            if (root.gameRunning) root.returnRequested()
+                            else root.playRequested()
+                        }
                         Component.onCompleted: forceActiveFocus()
                     }
 

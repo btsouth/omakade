@@ -66,6 +66,7 @@
 #include "gamemode/GameModeSession.h"
 #include "gamemode/LaunchHold.h"
 #include "gamemode/LaunchWatch.h"
+#include "gamemode/SystemPower.h"
 #include "gamemode/SteamSignIn.h"
 #include "gamemode/GameModeGuideButton.h"
 #include "gamemode/GameModeShortcut.h"
@@ -1110,6 +1111,17 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                      &LaunchHold::returnToLibrary);
   }
   LaunchWatch launchWatch(gameModeTest || isolatedTest ? nullptr : &gameModeCompositor);
+  // Test runs must never put the machine to sleep or turn it off. The Game Mode test only
+  // records what was asked for.
+  QStringList powerRequests;
+  app.powerRequests = &powerRequests;
+  SystemPower systemPower(
+      gameModeTest ? SystemPower::Runner([&powerRequests](const QString& program, const QStringList& arguments) {
+        powerRequests.append((QStringList{program} + arguments).join(QLatin1Char(' ')));
+        return true;
+      })
+      : isolatedTest ? SystemPower::Runner{}
+                     : SystemPower::detachedRunner());
   // Steam's Refresh Sign In window is watched for while Game Mode is on. Test runs never
   // restart the real Steam.
   SteamSignIn steamSignIn(gameModeTest   ? modes.gameModeCompositor
@@ -1288,6 +1300,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   engine.rootContext()->setContextProperty(QStringLiteral("GameMode"), &gameMode);
   engine.rootContext()->setContextProperty(QStringLiteral("LaunchHold"), &launchHold);
   engine.rootContext()->setContextProperty(QStringLiteral("LaunchWatch"), &launchWatch);
+  engine.rootContext()->setContextProperty(QStringLiteral("SystemPower"), &systemPower);
   engine.rootContext()->setContextProperty(QStringLiteral("SteamSignIn"), &steamSignIn);
   engine.rootContext()->setContextProperty(QStringLiteral("LaunchingPreview"), QVariantMap{});
   engine.rootContext()->setContextProperty(QStringLiteral("GameModeOverlay"), &gameModeOverlay);

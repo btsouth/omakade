@@ -32,6 +32,7 @@
 #include <QJsonDocument>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlProperty>
@@ -1319,52 +1320,58 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           if (!stop->property("visible").toBool()) return;
-          // The store replaces the panel's rows whenever a running session's elapsed
-          // time advances, which destroys and recreates these delegates. Replacing
-          // the Repeater's model forces exactly that rebuild, so focus surviving it
-          // is what proves a couch player does not lose their place mid-session.
-          auto* list = findVisualItem(quickWindow->contentItem(), "homeNowPlayingList");
-          if (list == nullptr) {
-            qCritical() << "Couch Now Playing could not find the running game list";
+          // The store republishes the running games whenever a session's elapsed time
+          // advances. The panel updates its rows in place, so the focused stop control is
+          // the same item afterwards and keeps focus: a couch player does not lose their
+          // place mid-session.
+          QObject* sessions = qmlContext(home) != nullptr
+              ? qmlContext(home)->contextProperty(QStringLiteral("SessionRecorderStatus")).value<QObject*>()
+              : nullptr;
+          if (sessions == nullptr) {
+            qCritical() << "Couch Now Playing could not read the running games";
             application.exit(EXIT_FAILURE);
             return;
           }
-          const QVariant rows = list->property("model");
-          list->setProperty("model", QVariantList{});
+          const QVariantList reported = sessions->property("nowPlaying").toList();
+          QVariantList later = reported;
+          for (QVariant& row : later) {
+            QVariantMap game = row.toMap();
+            game.insert(QStringLiteral("elapsedSeconds"),
+                        game.value(QStringLiteral("elapsedSeconds")).toLongLong() + 7200);
+            row = game;
+          }
+          const QPointer<QQuickItem> focusedStop(stop);
+          QMetaObject::invokeMethod(home, "refreshNowPlaying", Q_ARG(QVariant, QVariant(later)));
           QCoreApplication::processEvents();
-          list->setProperty("model", rows);
-          // The panel restores focus from a deferred call on the model change, which takes one
-          // event turn on an idle machine and can take more when the machine is busy. Waiting for
-          // the restore rather than assuming how many turns it needs keeps this check about focus
-          // surviving the rebuild: a restore that never arrives still fails, and the message names
-          // what the focus ended up on.
-          const auto focusName = [&window] {
-            const auto* current = window->activeFocusItem();
-            return current != nullptr ? current->objectName() : QString{};
+          if (focusedStop.isNull() || !focusedStop->hasActiveFocus()) {
+            qCritical() << "Couch Now Playing rebuilt its rows or lost focus on a refresh"
+                        << "rebuilt:" << focusedStop.isNull();
+            application.exit(EXIT_FAILURE);
+            return;
+          }
+          bool advanced = false;
+          const std::function<void(QQuickItem*)> findElapsed = [&](QQuickItem* item) {
+            for (auto* child : item->childItems()) {
+              if (child->property("text").toString().contains(QStringLiteral("2h"))) advanced = true;
+              findElapsed(child);
+            }
           };
-          QElapsedTimer settleTimer;
-          settleTimer.start();
-          while (focusName() != stopName && settleTimer.elapsed() < 2000) {
-            QEventLoop turn;
-            QTimer::singleShot(5, &turn, &QEventLoop::quit);
-            turn.exec(QEventLoop::AllEvents);
-          }
-          const QString restoredName = focusName();
-          if (restoredName != stopName) {
-            qCritical() << "Couch Now Playing lost controller focus on a panel refresh"
-                        << "focused:"
-                        << (restoredName.isEmpty() ? QString{"none"} : restoredName);
+          findElapsed(stop->parentItem());
+          if (!advanced) {
+            qCritical() << "Couch Now Playing did not update the elapsed time in place";
             application.exit(EXIT_FAILURE);
             return;
           }
-          // The rebuild destroyed the old delegate, so the rest of the check has to
-          // work from the recreated one, found the same way the app does.
-          stop = findVisualItem(quickWindow->contentItem(), stopName);
-          if (stop == nullptr) {
-            qCritical() << "Couch Now Playing lost its stop control on a panel refresh";
+          // A refresh that briefly lists nothing leaves the panel as it was.
+          QMetaObject::invokeMethod(home, "refreshNowPlaying", Q_ARG(QVariant, QVariant(QVariantList{})));
+          QCoreApplication::processEvents();
+          if (focusedStop.isNull() || !focusedStop->hasActiveFocus() || !section->isVisible()) {
+            qCritical() << "Couch Now Playing dropped a running game on one empty refresh";
             application.exit(EXIT_FAILURE);
             return;
           }
+          QMetaObject::invokeMethod(home, "refreshNowPlaying", Q_ARG(QVariant, QVariant(reported)));
+          QCoreApplication::processEvents();
           stop->forceActiveFocus();
         }
         // STOP asks before it ends a game, and the question opens on the answer that
@@ -1388,6 +1395,24 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             qCritical() << "Now Playing sent a stop request before it was confirmed";
             application.exit(EXIT_FAILURE);
             return;
+          }
+          // A refresh that briefly lists no games must not close the question under the
+          // player: the game is still running.
+          auto* home = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeScreen"));
+          QObject* sessions = home != nullptr && qmlContext(home) != nullptr
+              ? qmlContext(home)->contextProperty(QStringLiteral("SessionRecorderStatus")).value<QObject*>()
+              : nullptr;
+          if (home != nullptr && sessions != nullptr) {
+            QMetaObject::invokeMethod(home, "refreshNowPlaying", Q_ARG(QVariant, QVariant(QVariantList{})));
+            QCoreApplication::processEvents();
+            if (!confirm->property("opened").toBool() || !keep->hasActiveFocus()) {
+              qCritical() << "One empty Now Playing refresh closed the stop question";
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            QMetaObject::invokeMethod(home, "refreshNowPlaying",
+                                      Q_ARG(QVariant, sessions->property("nowPlaying")));
+            QCoreApplication::processEvents();
           }
           QMetaObject::invokeMethod(keep, "clicked");
           QTimer::singleShot(150, quickWindow, [quickWindow, confirm, stopName, &application] {

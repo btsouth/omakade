@@ -18,6 +18,8 @@ Item {
                                       : root.filtersActive ? emptyClearButton
                                       : root.setupAvailable ? emptySetupButton : emptyRescanButton
     property bool scanning: false
+    // Install paths and launch targets of the games running now, as keys.
+    property var runningPaths: ({})
     property bool filtersActive: false
     // An empty library with nothing filtered out: offer to set up sources and read the guide.
     property bool setupAvailable: false
@@ -32,6 +34,8 @@ Item {
     signal guideRequested()
     signal coverRequested(string source, string appId)
     signal focusAboveRequested()
+    // A letter or digit typed on the grid starts a search with it. F stays the favorite key.
+    signal typeToSearch(string text)
 
     function alpha(color, value) {
         return Qt.rgba(color.r, color.g, color.b, value)
@@ -208,9 +212,34 @@ Item {
         }
         function controllerDown() { const action = { accepted: false }; navigateDownInput(action); return action.accepted }
         Keys.onDownPressed: event => navigateDownInput(event)
+        // Page Up and Page Down move a screen of rows, Home and End to the ends.
+        function moveTo(index) {
+            if (count <= 0) return
+            currentIndex = Math.max(0, Math.min(count - 1, index))
+            positionViewAtIndex(currentIndex, GridView.Contain)
+        }
+        readonly property int pageStep: columns * Math.max(1, Math.floor(height / cellHeight))
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_F && currentIndex >= 0) {
+            const modified = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+            if (event.key === Qt.Key_F && currentIndex >= 0 && !modified) {
                 root.favoriteToggled(currentIndex)
+                event.accepted = true
+            } else if (event.key === Qt.Key_PageDown && !modified) {
+                moveTo(Math.max(0, currentIndex) + pageStep)
+                event.accepted = true
+            } else if (event.key === Qt.Key_PageUp && !modified) {
+                moveTo(currentIndex - pageStep)
+                event.accepted = true
+            } else if (event.key === Qt.Key_Home && !modified) {
+                moveTo(0)
+                event.accepted = true
+            } else if (event.key === Qt.Key_End && !modified) {
+                moveTo(count - 1)
+                event.accepted = true
+            } else if (!modified && event.text.length === 1
+                       && (event.text.toLowerCase() !== event.text.toUpperCase()
+                           || (event.text >= "0" && event.text <= "9"))) {
+                root.typeToSearch(event.text)
                 event.accepted = true
             }
         }
@@ -240,6 +269,10 @@ Item {
             required property string source
             required property string appId
             required property bool installed
+            // Not every model names these roles, so they are read from the row as a whole.
+            required property var model
+            readonly property bool running: (!!model.installPath && root.runningPaths[model.installPath] === true)
+                                            || (!!model.launchTarget && root.runningPaths[model.launchTarget] === true)
 
             width: grid.cellWidth
             height: grid.cellHeight
@@ -300,6 +333,7 @@ Item {
                 coverMark: delegateRoot.coverMark
                 coverPath: delegateRoot.coverPath
                 installed: delegateRoot.installed
+                running: delegateRoot.running
                 current: grid.currentIndex === delegateRoot.index
                 inViewport: delegateRoot.y + delegateRoot.height > grid.contentY
                             && delegateRoot.y < grid.contentY + grid.height

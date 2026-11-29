@@ -40,8 +40,10 @@ void driveGameMode(Harness& harness, AppContext& app) {
   // controls instead of leaving, and leaving returns the window to the mode it had.
   SingleInstance* singleInstance = app.singleInstance;
   UnifiedGameModel* unifiedGames = app.unifiedGames;
+  QStringList* powerRequests = app.powerRequests;
   QTimer::singleShot(200, &application, [&application, rootWindow, &gameMode, &gameStop, &controller,
-                                       &gameModeTestCompositor, singleInstance, unifiedGames, engine, steamSignIn] {
+                                       &gameModeTestCompositor, singleInstance, unifiedGames, engine, steamSignIn,
+                                       powerRequests] {
     const auto fail = [&application](const QString& message) {
       qCritical().noquote() << message;
       application.exit(EXIT_FAILURE);
@@ -309,6 +311,57 @@ void driveGameMode(Harness& harness, AppContext& app) {
         !rootWindow->property("homeOpen").toBool()) {
       fail(QStringLiteral("Game Mode did not start again on Home after leaving past Steam"));
       return;
+    }
+    // The controls can put the computer to sleep or turn it off. Power off asks first and
+    // opens on the answer that changes nothing; this run only records what was asked for.
+    {
+      const auto opened = [rootWindow, &settled](const char* name) {
+        auto* menu = rootWindow->findChild<QObject*>(QString::fromLatin1(name));
+        return menu != nullptr && settled([menu] { return menu->property("opened").toBool(); });
+      };
+      const auto closed = [rootWindow, &settled](const char* name) {
+        auto* menu = rootWindow->findChild<QObject*>(QString::fromLatin1(name));
+        return menu != nullptr && settled([menu] { return !menu->property("opened").toBool(); });
+      };
+      const auto click = [rootWindow](const char* name) {
+        auto* button = rootWindow->findChild<QQuickItem*>(QString::fromLatin1(name));
+        if (button == nullptr || !button->isVisible() || !button->isEnabled()) return false;
+        QMetaObject::invokeMethod(button, "clicked");
+        return true;
+      };
+      // The controls open in this window only while it is the active one.
+      rootWindow->requestActivate();
+      settled([rootWindow] { return rootWindow->isActive(); });
+      QMetaObject::invokeMethod(rootWindow, "openGameModeControls");
+      if (powerRequests == nullptr || !opened("gameModeControls") || !click("gameModePowerOffButton") ||
+          !opened("gameModePowerOffConfirm") || !powerRequests->isEmpty()) {
+        fail(QStringLiteral("Game Mode's Power Off did not ask first"));
+        return;
+      }
+      auto* cancel = rootWindow->findChild<QQuickItem*>(QStringLiteral("gameModePowerOffCancel"));
+      if (cancel == nullptr || !settled([cancel] { return cancel->hasActiveFocus(); })) {
+        fail(QStringLiteral("Game Mode's Power Off question did not open on Cancel"));
+        return;
+      }
+      if (!click("gameModePowerOffCancel") || !closed("gameModePowerOffConfirm") ||
+          !powerRequests->isEmpty()) {
+        fail(QStringLiteral("Cancel on Game Mode's Power Off question still asked to power off"));
+        return;
+      }
+      QMetaObject::invokeMethod(rootWindow, "openGameModeControls");
+      if (!opened("gameModeControls") || !click("gameModePowerOffButton") ||
+          !opened("gameModePowerOffConfirm") || !click("gameModePowerOffYes") ||
+          !closed("gameModePowerOffConfirm") || powerRequests->size() != 1) {
+        fail(QStringLiteral("Game Mode's Power Off did not ask to power off once it was confirmed"));
+        return;
+      }
+      QMetaObject::invokeMethod(rootWindow, "openGameModeControls");
+      if (!opened("gameModeControls") || !click("gameModeSleepButton") || !closed("gameModeControls") ||
+          powerRequests->size() != 2 || powerRequests->last() != QStringLiteral("systemctl suspend")) {
+        fail(QStringLiteral("Game Mode's Sleep did not ask to suspend"));
+        return;
+      }
+      powerRequests->clear();
     }
     // A Steam game is not Omakade's own process, so only its window on the workspace shows it
     // is running. Steam's Refresh Sign In window then leaves the game in front.
@@ -837,7 +890,9 @@ void driveGameMode(Harness& harness, AppContext& app) {
     auto* textKeyboard = rootWindow->findChild<QQuickItem*>("couchTextEntryKeyboard");
     auto* textTarget = rootWindow->findChild<QQuickItem*>("searchField");
     auto* sourcesMenu = rootWindow->findChild<QObject*>("librarySources");
-    auto* steamAction = rootWindow->findChild<QQuickItem*>("steamSourceButton");
+    // The source chips come from a Repeater, so they are in the row's visual tree only.
+    auto* sourceRow = rootWindow->findChild<QQuickItem*>("sourceButtonsRow");
+    auto* steamAction = sourceRow ? findVisualItem(sourceRow, QStringLiteral("steamSourceButton")) : nullptr;
     if (!couchLibrary || !textKeyboard || !textTarget || !sourcesMenu || !steamAction) {
       fail(QStringLiteral("Retained couch surface fixtures are missing"));
       return;

@@ -17,6 +17,22 @@
   RPCS3, PPSSPP and melonDS can be picked as a source, FILTERS is highlighted while a
   filter is on, and Back and CLEAR FILTERS also clear genre, decade, platform and review
   filters.
+- A running game says so. Its card shows RUNNING, and PLAY on its page becomes RETURN TO
+  GAME, which brings its window back instead of starting a second copy.
+- Every launch shows STARTING until the game's window opens, not only Xodus Nexus games,
+  so a second press no longer launches the game again.
+- Controller: the shoulder buttons move a page through the library, Select opens search,
+  and the right stick scrolls a game's page.
+- Typing a letter or number on the library grid starts a search with it. Page Up, Page
+  Down, Home and End move through the grid.
+- Game Mode's controls can put the computer to sleep or turn it off, and its header shows
+  the time.
+- Searches find titles that split a word the query runs together, so "spiderman" finds
+  Spider Man as well as Spider-Man.
+- Sort says that Recent is always newest first, and Game Mode's SORT stands aside there.
+- A Now Playing refresh that briefly lists nothing no longer closes the stop question or
+  moves focus.
+- Rescan now includes Xenia, and the scanning indicator includes RomM.
 
 ## 1.19.0
 
