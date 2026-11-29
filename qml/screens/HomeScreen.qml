@@ -19,14 +19,46 @@ FocusScope {
     readonly property real panelScale: couchMode
         ? Math.max(1.25, Math.min(2.4, Math.min(width / 1920, height / 1080) * 1.3))
         : 1
+    // The running games the panel shows. One look at the session store can miss a game
+    // that is still running, so an empty list replaces a non-empty one only once a fresh
+    // look agrees. Until then the rows, the STOP question and focus stay as they are.
+    property var nowPlaying: []
+    function takeNowPlaying() {
+        const running = typeof SessionRecorderStatus !== "undefined" && SessionRecorderStatus
+                        ? SessionRecorderStatus.nowPlaying : []
+        if (running.length === 0 && root.nowPlaying.length > 0) {
+            if (!nowPlayingEmptyCheck.running) nowPlayingEmptyCheck.start()
+            return
+        }
+        nowPlayingEmptyCheck.stop()
+        root.nowPlaying = running
+    }
+    Timer {
+        id: nowPlayingEmptyCheck
+        objectName: "homeNowPlayingEmptyCheck"
+        interval: 1500
+        onTriggered: {
+            if (typeof SessionRecorderStatus === "undefined" || !SessionRecorderStatus) {
+                root.nowPlaying = []
+                return
+            }
+            // Once the store has listed no games it waits longer before its next look, so
+            // its list can still be the empty one. Ask it to look again now.
+            SessionRecorderStatus.refreshNowPlaying()
+            root.nowPlaying = SessionRecorderStatus.nowPlaying
+        }
+    }
+    Connections {
+        target: typeof SessionRecorderStatus !== "undefined" ? SessionRecorderStatus : null
+        function onNowPlayingChanged() { root.takeNowPlaying() }
+    }
+    Component.onCompleted: root.takeNowPlaying()
     // The stop control of each running game, in panel order, so arrow-key
     // navigation can move into the panel and back out of it.
     readonly property var nowPlayingStops: {
         const stops = []
-        if (typeof SessionRecorderStatus === "undefined" || !SessionRecorderStatus) return stops
-        for (let index = 0; index < SessionRecorderStatus.nowPlaying.length; ++index) {
-            const game = SessionRecorderStatus.nowPlaying[index]
-            if (game.stoppable !== false) stops.push(index)
+        for (let index = 0; index < root.nowPlaying.length; ++index) {
+            if (root.nowPlaying[index].stoppable !== false) stops.push(index)
         }
         return stops
     }
@@ -37,8 +69,7 @@ FocusScope {
     // loses its place about once a second while a game runs.
     property string focusedNowPlayingKey: ""
     function nowPlayingKeyAt(index) {
-        if (typeof SessionRecorderStatus === "undefined" || !SessionRecorderStatus) return ""
-        const game = SessionRecorderStatus.nowPlaying[index]
+        const game = root.nowPlaying[index]
         return game ? String(game.pid) + ":" + String(game.path) : ""
     }
     // Moves focus to the stop control the player asked for. `step` is the direction they
@@ -322,8 +353,7 @@ FocusScope {
     // The game can end by itself while the question is open, and then there is nothing to ask.
     function dropStaleStopQuestion() {
         if (!stopConfirm.visible) return
-        const running = SessionRecorderStatus ? SessionRecorderStatus.nowPlaying : []
-        for (let index = 0; index < running.length; ++index)
+        for (let index = 0; index < root.nowPlaying.length; ++index)
             if (root.nowPlayingKeyAt(index) === stopConfirm.game.key) return
         stopConfirm.close()
     }
@@ -819,7 +849,7 @@ FocusScope {
                 Rectangle {
                     objectName: "homeNowPlayingSection"
                     Layout.fillWidth: true
-                    visible: !!SessionRecorderStatus && SessionRecorderStatus.nowPlaying.length > 0
+                    visible: root.nowPlaying.length > 0
                     Layout.preferredHeight: nowPlayingColumn.implicitHeight + (root.couchMode ? 40 : 28)
                     radius: root.couchMode ? 16 : 10
                     color: Qt.alpha(Theme.accent, 0.10)
@@ -841,7 +871,7 @@ FocusScope {
                         Repeater {
                             id: nowPlayingList
                             objectName: "homeNowPlayingList"
-                            model: SessionRecorderStatus ? SessionRecorderStatus.nowPlaying : []
+                            model: root.nowPlaying
                             // The model is replaced whenever a running session's
                             // elapsed time advances, which recreates these delegates.
                             // Focus is put back on the same game once they exist again,
@@ -1091,7 +1121,14 @@ FocusScope {
         initialFocus: stopConfirmKeep
         onClosed: {
             const key = stopConfirm.game.key || ""
-            Qt.callLater(function() { root.focusNowPlayingKey(key) })
+            const host = stopConfirm.host
+            Qt.callLater(function() {
+                // A menu that opened over the question, such as the Game Mode controls,
+                // closed it and keeps focus.
+                const current = host ? host.activeActionMenu : null
+                if (current && current !== stopConfirm && current.opened) return
+                root.focusNowPlayingKey(key)
+            })
         }
         Text {
             objectName: "homeStopConfirmText"

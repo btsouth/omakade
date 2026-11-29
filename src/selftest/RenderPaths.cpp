@@ -19,6 +19,7 @@
 #include "metadata/GameMetadata.h"
 #include "selftest/KeyboardTestInput.h"
 #include "sources/ports/PortCatalog.h"
+#include "tracking/ProcFs.h"
 
 #include <QColor>
 #include <QDebug>
@@ -48,6 +49,7 @@
 #include <QWheelEvent>
 
 #include <atomic>
+#include <csignal>
 #include <functional>
 #include <memory>
 
@@ -1429,6 +1431,153 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       });
       poll->start();
     }
+    if (renderOverlay == QStringLiteral("now-playing-end")) {
+      // A game that is still running can drop out of one look at the session store, and
+      // the store then waits longer before it looks again. The STOP question must survive
+      // that, and only a game that really ended leaves the panel, handing focus back to
+      // the toolbar. Both go through the store and Home's own recheck timer.
+      quickWindow->setProperty("homeOpen", true);
+      const QString databasePath = libraryDatabasePath;
+      QTimer::singleShot(0, quickWindow, [quickWindow, nowPlayingFixturePid, databasePath, &application] {
+        const auto fail = [&application](const QString& message) {
+          qCritical().noquote() << message;
+          application.exit(EXIT_FAILURE);
+        };
+        const auto waitUntil = [](const std::function<bool()>& done, int milliseconds) {
+          QElapsedTimer waited;
+          waited.start();
+          while (!done() && waited.elapsed() < milliseconds) {
+            QEventLoop turn;
+            QTimer::singleShot(10, &turn, &QEventLoop::quit);
+            turn.exec(QEventLoop::AllEvents);
+          }
+          return done();
+        };
+        const QString stopName = QStringLiteral("nowPlayingStop_%1").arg(nowPlayingFixturePid);
+        const auto stopControl = [quickWindow, stopName] {
+          return findVisualItem(quickWindow->contentItem(), stopName);
+        };
+        auto* home = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeScreen"));
+        QObject* sessions = home != nullptr && qmlContext(home) != nullptr
+            ? qmlContext(home)->contextProperty(QStringLiteral("SessionRecorderStatus")).value<QObject*>()
+            : nullptr;
+        auto* recheck = home != nullptr ? home->findChild<QObject*>(QStringLiteral("homeNowPlayingEmptyCheck"))
+                                        : nullptr;
+        if (home == nullptr || sessions == nullptr || recheck == nullptr) {
+          fail(QStringLiteral("Now Playing end check could not find Home, the store or the recheck"));
+          return;
+        }
+        if (!waitUntil([&] { auto* stop = stopControl(); return stop && stop->isVisible() && stop->isEnabled(); },
+                       5000)) {
+          fail(QStringLiteral("Now Playing did not show the running game"));
+          return;
+        }
+        stopControl()->forceActiveFocus();
+        QMetaObject::invokeMethod(stopControl(), "clicked");
+        auto* confirm = quickWindow->findChild<QObject*>(QStringLiteral("homeStopConfirm"));
+        auto* keep = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeStopConfirmKeep"));
+        if (confirm == nullptr || keep == nullptr ||
+            !waitUntil([&] { return confirm->property("opened").toBool() && keep->hasActiveFocus(); }, 2000)) {
+          fail(QStringLiteral("Now Playing STOP did not ask with focus on KEEP PLAYING"));
+          return;
+        }
+        // One look at the store misses the game: its recorded process start does not match
+        // for that look only.
+        const auto shiftStart = [&databasePath, nowPlayingFixturePid](qint64 by) {
+          const QString connection = QStringLiteral("omakade-now-playing-end");
+          bool changed = false;
+          {
+            auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+            db.setDatabaseName(databasePath);
+            if (db.open()) {
+              QSqlQuery query(db);
+              query.prepare(QStringLiteral(
+                  "UPDATE play_sessions SET proc_start = proc_start + ? WHERE pid = ? AND ended_at = 0"));
+              query.addBindValue(by);
+              query.addBindValue(nowPlayingFixturePid);
+              changed = query.exec() && query.numRowsAffected() == 1;
+            }
+            db.close();
+          }
+          QSqlDatabase::removeDatabase(connection);
+          return changed;
+        };
+        if (!shiftStart(1000000)) {
+          fail(QStringLiteral("Now Playing end check could not change the recorded session"));
+          return;
+        }
+        QMetaObject::invokeMethod(sessions, "refreshNowPlaying");
+        const bool missed = sessions->property("nowPlaying").toList().isEmpty();
+        const bool rechecking = recheck->property("running").toBool();
+        if (!shiftStart(-1000000) || !missed || !rechecking) {
+          fail(QStringLiteral("Now Playing end check did not produce one empty look (empty=%1, recheck=%2)")
+                   .arg(missed).arg(rechecking));
+          return;
+        }
+        // The store's own list stays empty until its slower refresh, after Home rechecks.
+        if (!waitUntil([&] { return !recheck->property("running").toBool(); }, 5000)) {
+          fail(QStringLiteral("Home never rechecked the empty Now Playing list"));
+          return;
+        }
+        if (!confirm->property("opened").toBool() || !keep->hasActiveFocus() || stopControl() == nullptr) {
+          fail(QStringLiteral("A game that was still running left Now Playing and closed the STOP question"));
+          return;
+        }
+        // A menu that opens over the question closes it, and keeps focus: the question's
+        // own focus restore, which runs after it closed, leaves the new menu alone.
+        auto* other = quickWindow->findChild<QObject*>(QStringLiteral("librarySort"));
+        if (other == nullptr) {
+          fail(QStringLiteral("Now Playing end check could not find another menu to open"));
+          return;
+        }
+        QMetaObject::invokeMethod(other, "open");
+        if (!waitUntil([&] { return other->property("opened").toBool() && !confirm->property("opened").toBool(); },
+                       2000)) {
+          fail(QStringLiteral("Another menu did not take over from the STOP question"));
+          return;
+        }
+        QCoreApplication::processEvents();
+        QCoreApplication::processEvents();
+        if (auto* stop = stopControl(); stop == nullptr || stop->hasActiveFocus()) {
+          fail(QStringLiteral("The closed STOP question pulled focus back from the menu over it"));
+          return;
+        }
+        QMetaObject::invokeMethod(other, "close");
+        if (!waitUntil([&] { return !other->property("opened").toBool(); }, 2000)) {
+          fail(QStringLiteral("The other menu did not close"));
+          return;
+        }
+        stopControl()->forceActiveFocus();
+        QMetaObject::invokeMethod(stopControl(), "clicked");
+        if (!waitUntil([&] { return confirm->property("opened").toBool() && keep->hasActiveFocus(); }, 2000)) {
+          fail(QStringLiteral("Now Playing STOP did not ask again with focus on KEEP PLAYING"));
+          return;
+        }
+        QMetaObject::invokeMethod(keep, "clicked");
+        if (!waitUntil([&] { auto* stop = stopControl(); return !confirm->property("opened").toBool()
+                                                                  && stop && stop->hasActiveFocus(); }, 2000)) {
+          fail(QStringLiteral("KEEP PLAYING did not return focus to the running game"));
+          return;
+        }
+        // The game really ends. Its row goes, and focus goes back to the toolbar.
+        if (!ProcFs::sendSignal(nowPlayingFixturePid, SIGKILL)) {
+          fail(QStringLiteral("Now Playing end check could not end the fixture game"));
+          return;
+        }
+        auto* section = findVisualItem(quickWindow->contentItem(), QStringLiteral("homeNowPlayingSection"));
+        if (section == nullptr || !waitUntil([&] { return !section->isVisible(); }, 10000)) {
+          fail(QStringLiteral("Now Playing kept a game that had ended"));
+          return;
+        }
+        const QQuickItem* focused = quickWindow->activeFocusItem();
+        if (focused == nullptr || focused->objectName() != QStringLiteral("homeCouchHomeButton")) {
+          fail(QStringLiteral("Focus did not return to the toolbar when the game ended (focused: %1)")
+                   .arg(focused != nullptr ? focused->objectName() : QStringLiteral("none")));
+          return;
+        }
+        quickWindow->setProperty("nowPlayingEndChecked", true);
+      });
+    }
     if (renderOverlay.startsWith("save-backups")) {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
       QTimer::singleShot(120, quickWindow, [quickWindow, renderOverlay, saveFixtureGame, &application] {
@@ -2799,6 +2948,11 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         qCritical() << "Owned Heroic dispatch verification did not complete";
         application.exit(EXIT_FAILURE); return;
       }
+      if (renderOverlay == "now-playing-end" &&
+          !quickWindow->property("nowPlayingEndChecked").toBool()) {
+        qCritical() << "Now Playing end checks did not complete";
+        application.exit(EXIT_FAILURE); return;
+      }
       if (renderOverlay == "now-playing" &&
           !quickWindow->property("nowPlayingStopChecked").toBool()) {
         qCritical() << "Now Playing stop confirmation checks did not complete";
@@ -3375,16 +3529,23 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       }
       application.quit();
     };
-    if (renderOverlay.startsWith(QStringLiteral("library-reflow")) || heroicOwnedFixture) {
-      // Render once the fixture reports completion, with a bounded wait for
-      // dispatch or the longer sequence of layout transitions.
+    if (renderOverlay.startsWith(QStringLiteral("library-reflow")) || heroicOwnedFixture ||
+        renderOverlay.startsWith(QStringLiteral("now-playing"))) {
+      // Render once the fixture reports completion, with a bounded wait for dispatch, the
+      // Now Playing checks or the longer sequence of layout transitions.
       auto waited = std::make_shared<QElapsedTimer>();
       waited->start();
+      const char* doneProperty = renderOverlay == QStringLiteral("now-playing") ? "nowPlayingStopChecked"
+                                 : renderOverlay == QStringLiteral("now-playing-end") ? "nowPlayingEndChecked"
+                                                                                      : "libraryReflowComplete";
+      const int bound = heroicOwnedFixture ? 3000
+                        : renderOverlay == QStringLiteral("now-playing") ? 15000 : 30000;
       auto poll = std::make_shared<std::function<void()>>();
-      *poll = [quickWindow, render, waited, poll, heroicOwnedFixture, &heroicOwnedDispatchComplete] {
+      *poll = [quickWindow, render, waited, poll, heroicOwnedFixture, &heroicOwnedDispatchComplete,
+               doneProperty, bound] {
         const bool complete = heroicOwnedFixture ? heroicOwnedDispatchComplete
-            : quickWindow->property("libraryReflowComplete").toBool();
-        if (!complete && waited->elapsed() < (heroicOwnedFixture ? 3000 : 30000)) {
+                                                 : quickWindow->property(doneProperty).toBool();
+        if (!complete && waited->elapsed() < bound) {
           QTimer::singleShot(100, quickWindow, *poll);
           return;
         }
