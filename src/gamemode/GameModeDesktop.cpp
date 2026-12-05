@@ -680,8 +680,9 @@ bool OmarchyGameModeNotifications::available() {
 
 bool OmarchyGameModeNotifications::silenced(bool* silenced) {
   QByteArray output;
+  // isDnd is in every Omarchy 4 shell; dndState left in 4.5.
   if (!run(QStringLiteral("omarchy-shell"),
-           {QStringLiteral("notifications"), QStringLiteral("dndState")}, &output)) {
+           {QStringLiteral("notifications"), QStringLiteral("isDnd")}, &output)) {
     return false;
   }
   const QByteArray state = output.trimmed();

@@ -3734,6 +3734,44 @@ private slots:
     QTRY_VERIFY(compositor.entries().contains(QStringLiteral("release 0x80 11")));
   }
 
+  // Omarchy 4.5 and later answer isDnd but not dndState; a shell that only knows isDnd
+  // must still report and change the do-not-disturb state.
+  void notificationsReadDoNotDisturbFromCurrentShells() {
+    QTemporaryDir bin;
+    QVERIFY(bin.isValid());
+    const QString state = bin.filePath(QStringLiteral("dnd"));
+    QFile script(bin.filePath(QStringLiteral("omarchy-shell")));
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    script.write(QStringLiteral("#!/bin/sh\n"
+                                "state='%1'\n"
+                                "[ -f \"$state\" ] || echo off > \"$state\"\n"
+                                "case \"$1 $2\" in\n"
+                                "  'notifications isDnd') cat \"$state\" ;;\n"
+                                "  'notifications setDnd') [ \"$3\" = true ] && echo on > \"$state\" || echo off > \"$state\"; cat \"$state\" ;;\n"
+                                "  *) echo 'Function not found.' ;;\n"
+                                "esac\n")
+                     .arg(state)
+                     .toUtf8());
+    script.close();
+    QVERIFY(script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                  QFileDevice::ExeOwner));
+    const QByteArray oldPath = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([&] { qputenv("PATH", oldPath); });
+    qputenv("PATH", (bin.path() + QLatin1Char(':')).toUtf8() + oldPath);
+
+    OmarchyGameModeNotifications notifications;
+    QVERIFY(notifications.available());
+    bool silenced = true;
+    QVERIFY(notifications.silenced(&silenced));
+    QVERIFY(!silenced);
+    QVERIFY(notifications.setSilenced(true));
+    QVERIFY(notifications.silenced(&silenced));
+    QVERIFY(silenced);
+    QVERIFY(notifications.setSilenced(false));
+    QVERIFY(notifications.silenced(&silenced));
+    QVERIFY(!silenced);
+  }
+
   // Hyprland's events start each look, and a window retitled over and over, as one showing
   // its frame rate is, does not keep putting the look off.
   void steamSignInLooksDespiteConstantRetitles() {

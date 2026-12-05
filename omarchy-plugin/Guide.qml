@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Window
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
@@ -288,7 +289,7 @@ Item {
     root.lastAct = ""
     root.backAt = 0
     pointerGate.reset()
-    if (root.overlay) root.overlay.targetScreen = root.gameScreen()
+    root.placeSurface()
     root.opened = true
     root.sizeAttempts = 0
     root.showSurface()
@@ -326,11 +327,52 @@ Item {
     if (Math.abs(next - root.zoom) > 0.001) root.zoom = next
   }
 
+  // The output the guide is on: the game's, as the payload names it, else the
+  // one the overlay landed on, else the focused one.
   function gameScreen() {
+    var named = root.namedScreen()
+    if (named) return named
+    if (root.overlay && root.overlay.targetScreen) return root.overlay.targetScreen
+    var monitor = Hyprland.focusedMonitor
+    var name = monitor ? String(monitor.name || "") : ""
     for (var i = 0; i < Quickshell.screens.length; i++)
-      if (Quickshell.screens[i].name === root.outputName) return Quickshell.screens[i]
+      if (Quickshell.screens[i].name === name) return Quickshell.screens[i]
+    return Quickshell.screens[0] || null
+  }
+
+  function namedScreen() {
+    if (!root.outputName) return null
+    for (var i = 0; i < Quickshell.screens.length; i++) {
+      var screen = Quickshell.screens[i]
+      if (screen.name === root.outputName && screen.width > 0 && screen.height > 0) return screen
+    }
+    return null
+  }
+
+  // Omarchy 4.5's OverlayWindow and the guide's own layer place the surface on
+  // their writable targetScreen. From Omarchy 4.6 Hyprland places the overlay on
+  // the focused output, its targetScreen is read-only and focusedScreen() is
+  // gone, so the guide pins the game's output through the window's screen and
+  // leaves it unset (the compositor's choice) when the payload names none.
+  property bool placesByTarget: false
+
+  function placeSurface() {
     var overlay = root.overlay
-    return (overlay && (overlay.focusedScreen() || overlay.targetScreen)) || Quickshell.screens[0] || null
+    if (!overlay) return
+    if (root.placesByTarget) overlay.targetScreen = root.gameScreen()
+    // Always written: the screen it reports may be where Qt left it, not the pin.
+    else overlay.screen = root.namedScreen()
+  }
+
+  // The game's output was unplugged while the guide was up: unpinned, the next
+  // surface goes where Hyprland puts it rather than on Qt's primary screen.
+  function unpinLostScreen() {
+    if (root.opened && root.overlay && !root.placesByTarget && !root.namedScreen()) root.overlay.screen = null
+  }
+
+  Connections {
+    target: Quickshell
+    function onScreensChanged() { root.unpinLostScreen() }
   }
 
   FileView {
@@ -378,7 +420,10 @@ Item {
     target: root.overlay
     ignoreUnknownSignals: true
     // The payload names the game's output; follow it rather than the focus.
-    function onShownChanged() { if (root.overlay.shown) root.overlay.targetScreen = root.gameScreen() }
+    // Older overlays reset targetScreen to the focused output as they show.
+    function onShownChanged() { if (root.overlay.shown && root.placesByTarget) root.placeSurface() }
+    // Omarchy 4.6 remaps a surface whose output went away.
+    function onClosed() { root.unpinLostScreen() }
     function onContentReadyChanged() { root.surfaceSized() }
     function onWidthChanged() { root.surfaceSized(); Qt.callLater(root.fitZoom) }
     function onHeightChanged() { root.surfaceSized(); Qt.callLater(root.fitZoom) }
@@ -424,6 +469,9 @@ Item {
         root.close()
         return
       }
+      // Omarchy 4.6 reveals a configured surface itself within 250 ms, even on
+      // an output that is not focused. Remapping it would restart that wait.
+      if (root.overlay.surfaceReady === true) { sizeWatch.restart(); return }
       root.surfaceShown = false
       Qt.callLater(function() { if (root.opened) root.surfaceShown = true })
     }
@@ -767,8 +815,9 @@ Item {
 
   // ------------------------------------------------------------ surface
 
-  // Omarchy's OverlayWindow where the shell has it; shells without it, such as
-  // the 4.0 stable releases, get the guide's own layer (surface/).
+  // Omarchy's OverlayWindow where the shell has it (4.5 and later); shells
+  // without it, such as the 4.0 stable releases, get the guide's own layer
+  // (surface/).
   property var overlay: null
   // Copied from the window on each of its signals: a binding through a var
   // misses some of its size changes.
@@ -784,6 +833,7 @@ Item {
     var component = shell.status === Component.Ready ? shell : Qt.createComponent("surface/LayerOverlay.qml")
     if (component !== shell) console.log("omakade.guide: no OverlayWindow in this shell, using its own layer")
     root.overlay = component.createObject(root)
+    root.placesByTarget = !!root.overlay && typeof root.overlay.focusedScreen === "function"
     root.syncSize()
     if (!root.overlay) console.warn("omakade.guide: no overlay surface", component.errorString())
   }
