@@ -31,6 +31,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.19.2" date="2026-12-04">
+      <description>
+        <p>The in-game guide opens on Omarchy 4.6, on the game's display or the focused one.</p>
+        <p>Game Mode silences notifications again on Omarchy 4.5 and later when that setting is on.</p>
+      </description>
+    </release>
     <release version="1.19.1" date="2026-11-29">
       <description>
         <p>Covers load again on current Arch with Qt 6.12.1.</p>

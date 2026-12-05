@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.19.2
+
+The in-game guide opens on Omarchy 4.6.
 
 - The in-game guide opens again on Omarchy 4.6. Its overlay changed there and the guide
   stayed closed. On every Omarchy version it opens on the game's display, or on the
