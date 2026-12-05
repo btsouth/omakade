@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The in-game guide opens again on Omarchy 4.6. Its overlay changed there and the guide
+  stayed closed. On every Omarchy version it opens on the game's display, or on the
+  focused one when the game's is unknown.
+- Game Mode silences notifications again on Omarchy 4.5 and later, when that setting is
+  on. Omarchy renamed the call Omakade used to read the do not disturb state.
+
 ## 1.19.1
 
 Covers load again on Qt 6.12.1, and Stop, search, Recent and Game Mode fixes.
