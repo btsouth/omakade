@@ -105,6 +105,22 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
     }
     return true;
   };
+  const auto waitForSettledCards = [window, visibleCards] {
+    QElapsedTimer deadline;
+    deadline.start();
+    QVector<QPointF> previous;
+    bool havePrevious = false;
+    while (deadline.elapsed() < 2000) {
+      waitForTestFrame(window);
+      const QVector<VisibleCard> cards = visibleCards();
+      QVector<QPointF> positions;
+      positions.reserve(cards.size());
+      for (const VisibleCard& card : cards) positions.append(card.position);
+      if (!positions.isEmpty() && havePrevious && positions == previous) break;
+      previous = std::move(positions);
+      havePrevious = true;
+    }
+  };
   const int firstPortal = portalRow();
   if (firstPortal < 0) {
     fail(QStringLiteral("Console portal test could not find the Super Nintendo portal"));
@@ -116,6 +132,7 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
   const qint64 openMs = openTimer.elapsed();
   qInfo().noquote() << QStringLiteral("Opening the console took %1 ms").arg(openMs);
   afterTestFrame(window, [=] {
+    waitForSettledCards();
     if (openMs > 1000) {
       fail(QStringLiteral("Opening the console blocked the interface for %1 ms").arg(openMs));
       return;
@@ -125,6 +142,7 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
     }
     QMetaObject::invokeMethod(window, "leaveConsole");
     afterTestFrame(window, [=] {
+      waitForSettledCards();
       for (const VisibleCard& card : visibleCards()) {
         if (card.title.startsWith(QStringLiteral("SNES Cart"))) {
           fail(QStringLiteral("after leaving: cartridge '%1' is still visible").arg(card.title));
@@ -138,6 +156,7 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
       }
       QMetaObject::invokeMethod(window, "openGame", Q_ARG(QVariant, QVariant(secondPortal)));
       afterTestFrame(window, [=] {
+        waitForSettledCards();
         if (!checkConsoleView(QStringLiteral("second open"))) return;
         QMetaObject::invokeMethod(window, "leaveConsole");
         if (application->arguments().contains(QStringLiteral("--expand-scroll-test")))
