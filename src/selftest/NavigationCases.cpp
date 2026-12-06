@@ -964,7 +964,9 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
     while (activation.elapsed() < 3000) {
       grid->setProperty("currentIndex", 0);
       grid->forceActiveFocus();
-      waitForTestFrame(quickWindow);
+      QElapsedTimer quiet;
+      quiet.start();
+      while (quiet.elapsed() < 150) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
       if (grid->hasActiveFocus() && grid->property("currentIndex").toInt() == 0) break;
     }
     if (!ready() || !grid->hasActiveFocus() || grid->property("currentIndex").toInt() != 0) {

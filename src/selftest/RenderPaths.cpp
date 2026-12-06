@@ -780,6 +780,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           application.exit(EXIT_FAILURE); return;
         }
         runRenderStage(quickWindow, [quickWindow, details, setup, firstControl, save, renderOverlay, &application] {
+            waitForTestCondition([setup, firstControl] {
+              return setup->property("expanded").toBool() && firstControl->hasActiveFocus();
+            }, 2000);
             if (!setup->property("expanded").toBool() || !firstControl->hasActiveFocus()) {
               qCritical() << "Manage did not expand Launch Setup and focus its first control";
               application.exit(EXIT_FAILURE); return;
@@ -800,11 +803,17 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               field->forceActiveFocus();
               deliverKeyboardTestKey(quickWindow, Qt::Key_Enter);
               runRenderStage(quickWindow, [quickWindow,field,&application] {
+                waitForTestCondition([quickWindow] {
+                  return quickWindow->property("couchTextEntryOpen").toBool();
+                }, 2000);
                 if(!quickWindow->property("couchTextEntryOpen").toBool()) {
                   qCritical()<<"Launch setup field did not open controller text entry";application.exit(EXIT_FAILURE);return;
                 }
                 QMetaObject::invokeMethod(quickWindow,"closeCouchTextEntry",Q_ARG(QVariant,false));
                 runRenderStage(quickWindow, [quickWindow,field,&application] {
+                  waitForTestCondition([quickWindow, field] {
+                    return !quickWindow->property("couchTextEntryOpen").toBool() && field->hasActiveFocus();
+                  }, 2000);
                   if(quickWindow->property("couchTextEntryOpen").toBool() || !field->hasActiveFocus() || !field->property("text").toString().isEmpty()) {
                     qCritical()<<"Canceling launch setup text entry lost focus or changed the core";application.exit(EXIT_FAILURE);
                   }
@@ -2505,6 +2514,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               if (renderOverlay.startsWith("game-info-hero-")) {
                 auto* hero = quickWindow->findChild<QQuickItem*>("detailsHero");
                 const bool legacy = renderOverlay.endsWith("legacy");
+                if (!legacy && hero) {
+                  waitForTestCondition([hero] { return hero->property("status").toInt() == 1; }, 2000);
+                }
                 if (!hero || (legacy ? !hero->property("source").toUrl().isEmpty()
                                     : hero->property("status").toInt() != 1) ||
                     hero->property("fillMode").toInt() != 1 ||

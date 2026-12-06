@@ -10,7 +10,7 @@ permissions:
 
 env:
   TEST_PACKAGES: >-
-    appstream ccache cmake desktop-file-utils gcc git layer-shell-qt libsecret
+    appstream ccache cmake desktop-file-utils diffutils gcc git layer-shell-qt libsecret
     libzip mold ninja pkgconf python qt6-base qt6-declarative qt6-imageformats
     qt6-svg sdl3 ttf-dejavu wayland wayland-protocols
   PACKAGE_PACKAGES: >-

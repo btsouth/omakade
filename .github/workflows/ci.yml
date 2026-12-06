@@ -76,12 +76,14 @@ jobs:
     # Still builds if change detection fails.
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     timeout-minutes: 30
-    name: Build and test (${{ matrix.check }})
+    name: Test (${{ matrix.check }}, shard ${{ matrix.shard }})
     # Current Arch only warns about newer Qt, so it can't block a merge.
     continue-on-error: ${{ matrix.check == 'x86_64 current Arch' }}
     strategy:
       fail-fast: false
       matrix:
+        check: [x86_64, x86_64 current Arch, aarch64]
+        shard: [1, 2]
         # x86_64 releases build on Omarchy stable, so the required x86_64 check
         # does too. Current Arch catches newer Qt early.
         include:
@@ -118,7 +120,7 @@ jobs:
           grep -q '^ParallelDownloads' /etc/pacman.conf || sed -i '/^\[options\]/a ParallelDownloads = 10' /etc/pacman.conf
           sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/man/* usr/share/info/* usr/share/gtk-doc/*' /etc/pacman.conf
           pacman -Syyuu --disable-sandbox --noconfirm --needed \
-            appstream ccache cmake desktop-file-utils gcc git layer-shell-qt libsecret libzip mold ninja \
+            appstream ccache cmake desktop-file-utils diffutils gcc git layer-shell-qt libsecret libzip mold ninja \
             pkgconf python qt6-base qt6-declarative qt6-imageformats qt6-svg sdl3 \
             ttf-dejavu wayland wayland-protocols \
             ${{ matrix.ffmpeg && 'ffmpeg' || '' }}
@@ -146,30 +148,35 @@ jobs:
           useradd --create-home tester
           chown -R tester:tester "$GITHUB_WORKSPACE"
       - name: Test
+        # Every second test, so the shards together cover the whole suite.
         run: >-
           runuser -u tester --
-          ctest --preset release --parallel "$(nproc)" --output-junit test-results.xml
+          ctest --preset release --parallel "$(nproc)" -I ${{ matrix.shard }},,2 --output-junit test-results.xml
       - name: Require the permission cases
         # ctest counts a QSKIP as a pass, so check that these really ran.
+        if: matrix.shard == 1
         run: |
           runuser -u tester -- python tools/ci/require-qt-cases.py \
             build/release/tests/omakade_guide_button_tests listenerRetriesAControllerItCannotOpenYet
           runuser -u tester -- python tools/ci/require-qt-cases.py \
             build/release/tests/omakade_save_set_tests unreadableFoldersRefuseSnapshotAndRestore
       - name: Require the clip trim case
-        if: matrix.ffmpeg
+        if: matrix.shard == 1 && matrix.ffmpeg
         run: >-
           runuser -u tester -- python tools/ci/require-qt-cases.py
           build/release/tests/omakade_highlight_tests serviceTrimsGuideTime
       - name: Test release tooling
+        if: matrix.shard == 1
         run: |
           python tests/SbomGeneratorTests.py
           python tools/ci/CiToolsTests.py
       - name: Validate metadata
+        if: matrix.shard == 1
         run: |
           desktop-file-validate packaging/io.github.tsouth89.Omakade.desktop
           appstreamcli validate --no-net packaging/io.github.tsouth89.Omakade.metainfo.xml
       - name: Verify staged install
+        if: matrix.shard == 1
         run: |
           cmake --install build/release --prefix "$PWD/stage/usr"
           test -x stage/usr/bin/omakade
@@ -194,6 +201,7 @@ jobs:
         # PR caches stay scoped to refs/pull/<n>/merge and are never readable by main or Release.
         if: >-
           steps.ccache.outputs.cache-hit != 'true' &&
+          matrix.shard == 1 &&
           ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
            github.event_name == 'pull_request')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -204,7 +212,23 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tests-${{ github.job }}-${{ matrix.packages }}-${{ runner.arch }}
+          name: tests-${{ github.job }}-${{ matrix.packages }}-${{ runner.arch }}-${{ matrix.shard }}
           path: '**/test-results.xml'
           if-no-files-found: ignore
           retention-days: 7
+
+  build-and-test-result:
+    # Reports the required check names, so branch protection doesn't depend on the shards.
+    name: Build and test (${{ matrix.check }})
+    needs: [changes, build-and-test]
+    if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
+    strategy:
+      matrix:
+        check: [x86_64, aarch64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard
+        env:
+          RESULT: ${{ needs.build-and-test.result }}
+        run: test "$RESULT" = success
