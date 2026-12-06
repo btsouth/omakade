@@ -101,7 +101,11 @@ public:
                      GameModeNotifications* notifications, const QString& statePath,
                      Sleep sleep = {}, OwnerAlive ownerAlive = {});
 
-  void setTimings(Timings timings) { m_timings = timings; }
+  void setTimings(Timings timings) {
+    if (timings.pollStepMs < 1) timings.pollStepMs = 1;
+    if (timings.placeholderStepMs < 1) timings.placeholderStepMs = 1;
+    m_timings = timings;
+  }
 
   // Without one, the window is moved to Game Mode and back and the compositor decides
   // where it lands on return.

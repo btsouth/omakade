@@ -323,6 +323,6 @@ inline auto redirectVariable(const char* name, const QByteArray& value) {
 // Keep the fixture alive until the test has observed it. The directory also
 // lets it exit after an assertion failure and temporary directory cleanup.
 inline constexpr auto kWaitForGameRelease =
-    "while [ ! -e release-game ] && [ -d \"$PWD\" ]; do sleep .02; done\n";
+    "i=0; while [ ! -e release-game ] && [ -d \"$PWD\" ] && [ \"$i\" -lt 1500 ]; do sleep .02; i=$((i + 1)); done\n";
 
 } // namespace CoreTestSupport
