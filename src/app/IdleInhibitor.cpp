@@ -44,14 +44,6 @@ IdleInhibitor::~IdleInhibitor() {
 #endif
 }
 
-bool IdleInhibitor::isSupported() const {
-  return m_manager != nullptr;
-}
-
-bool IdleInhibitor::isInhibiting() const {
-  return m_inhibitor != nullptr;
-}
-
 void IdleInhibitor::setInhibited(bool inhibited) {
   if (m_wanted == inhibited) {
     return;

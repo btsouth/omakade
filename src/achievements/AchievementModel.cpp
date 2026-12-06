@@ -104,8 +104,6 @@ int AchievementModel::unlocked() const { return m_unlocked; }
 
 int AchievementModel::total() const { return m_total; }
 
-int AchievementModel::knownCount() const { return static_cast<int>(m_achievements.size()); }
-
 QString AchievementModel::statusText() const { return m_statusText; }
 
 qint64 AchievementModel::cacheBytes() const { return m_cacheBytes; }

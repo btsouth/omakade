@@ -56,7 +56,6 @@ public:
   Q_INVOKABLE void add();
   Q_INVOKABLE void remove();
 
-  [[nodiscard]] static QString defaultKey(const Binding& binding = gameMode());
   [[nodiscard]] static QString command(const Binding& binding = gameMode());
   // The `o.bind` line Omakade adds.
   [[nodiscard]] static QString bindingLine(const Binding& binding = gameMode());

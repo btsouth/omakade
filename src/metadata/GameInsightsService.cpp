@@ -146,14 +146,6 @@ int GameInsightsService::normalHours() const { return hoursFor(m_insight.normalS
 int GameInsightsService::completeHours() const { return hoursFor(m_insight.completeSeconds); }
 int GameInsightsService::timeSampleCount() const { return m_insight.timeSampleCount; }
 
-void GameInsightsService::setClientId(const QString& value) {
-  if (m_busy) return;
-  m_accessToken.fill('\0'); m_accessToken.clear(); m_accessTokenExpiry = 0;
-  if (m_settings != nullptr) {
-    m_settings->setIgdbClientId(value);
-  }
-}
-
 void GameInsightsService::storeClientSecret(QString secret) {
   static const QRegularExpression valid(QStringLiteral("^[A-Za-z0-9]{20,128}$"));
   QString normalized = secret.trimmed();

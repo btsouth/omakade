@@ -201,11 +201,6 @@ Item {
     Connections { target: typeof Launcher !== "undefined" ? Launcher : null; function onSetupChanged() { root.setupRevision++ } }
     readonly property bool saveSourceSupported: launchPlan.supported === true
     readonly property string saveGamePath: saveSourceSupported ? (launchPlan.gamePath || selectedInstallation.installPath || selectedInstallation.launchTarget || "") : ""
-    readonly property int saveBackupCount: {
-        if (typeof SaveBackups === "undefined" || !saveGamePath) return 0
-        const revision = SaveBackups.revision
-        return SaveBackups.count(saveGamePath)
-    }
     // Highlight clips omakade-sessiond saved for any of this game's installations.
     readonly property var highlightClips: {
         if (typeof HighlightClips === "undefined" || !HighlightClips) return []

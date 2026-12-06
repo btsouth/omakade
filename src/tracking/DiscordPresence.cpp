@@ -34,14 +34,6 @@ quint32 readLittleEndian32(const QByteArray& bytes) {
   }
   return qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(bytes.constData()));
 }
-
-// Discord only ever shows the app name it has on file, so the client id selects
-// which registered application the presence is published under. It is not a secret.
-QString applicationId() {
-  const QString configured =
-      qEnvironmentVariable("OMAKADE_DISCORD_CLIENT_ID").trimmed();
-  return configured;
-}
 } // namespace
 
 QStringList socketCandidates(const QString& runtimeDirectory) {

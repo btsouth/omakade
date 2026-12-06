@@ -8,7 +8,6 @@ Item {
 
     required property var libraryModel
     property alias currentIndex: grid.currentIndex
-    property alias navigationTarget: grid
     readonly property int count: grid.count
     readonly property int columns: grid.columns
     readonly property bool gridFocused: grid.activeFocus

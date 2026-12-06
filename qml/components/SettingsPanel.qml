@@ -131,13 +131,6 @@ import "Counts.js" as Counts
             chooseSection(1)
             Qt.callLater(function() { host.revealInScrollView(settingsScroll, collectionsHeading) })
         }
-        function focusGameMode() {
-            chooseSection(3)
-            Qt.callLater(function() {
-                gameModeButton.forceActiveFocus()
-                settingsOverlay.reveal(gameModeButton)
-            })
-        }
         // Games that would be left running on a display Game Mode is about to give back.
         readonly property int gameModeLiveGames: GameMode.hasSession && typeof GameStop !== "undefined" && GameStop
             ? GameStop.runningGames.length : 0
