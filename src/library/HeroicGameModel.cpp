@@ -1,5 +1,6 @@
 #include "library/HeroicGameModel.h"
 
+#include "library/CachedGameModel.h"
 #include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
 
@@ -17,19 +18,8 @@
 
 #include <algorithm>
 #include <utility>
-#include <utility>
 
 namespace {
-QColor colorFor(const QString& key, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
-
 QString storeName(const QString& runner) {
   if (runner == QStringLiteral("legendary")) {
     return QStringLiteral("Epic");
@@ -282,8 +272,8 @@ void HeroicGameModel::loadDatabase() {
     loaded.append({.heroic = record,
                    .favorite = query.value(8).toBool(),
                    .hidden = query.value(9).toBool(),
-                   .accentStart = colorFor(record.key, 0),
-                   .accentEnd = colorFor(record.key, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(record.key, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(record.key, 1)});
   }
   beginResetModel();
   m_games = loaded;
@@ -518,9 +508,9 @@ QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::AppId:
     return game.heroic.appId;
   case GameRoles::CoverPath:
-    return localUrl(game.heroic.coverPath);
+    return GameModelUtils::localFileUrl(game.heroic.coverPath);
   case GameRoles::HeroPath:
-    return localUrl(game.heroic.heroPath);
+    return GameModelUtils::localFileUrl(game.heroic.heroPath);
   case GameRoles::LogoPath:
     return QString{};
   case GameRoles::Installed:

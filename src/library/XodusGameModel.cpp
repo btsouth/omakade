@@ -2,6 +2,7 @@
 
 #include "achievements/XodusAchievementsService.h"
 #include "app/AppSettings.h"
+#include "library/CachedGameModel.h"
 #include "library/CoverCachePolicy.h"
 #include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
@@ -25,16 +26,6 @@ namespace {
 constexpr qint64 kMaximumArtworkBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaximumCatalogBytes = 4 * 1024 * 1024;
 constexpr int kMaximumConcurrentArtworkDownloads = 4;
-
-QColor colorFor(const QString& key, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
 
 QString artworkExtension(const QByteArray& contents, const QString& contentType) {
   if (contentType.contains(QStringLiteral("webp")) || contents.startsWith("RIFF")) {
@@ -225,8 +216,8 @@ void XodusGameModel::loadDatabase() {
                    .hidden = query.value(13).toBool(),
                    .achievementsUnlocked = summary.first,
                    .achievementsTotal = summary.second,
-                   .accentStart = colorFor(record.gameId, 0),
-                   .accentEnd = colorFor(record.gameId, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(record.gameId, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
   beginResetModel();
   m_games = loaded;
@@ -559,9 +550,10 @@ QVariant XodusGameModel::valueForRole(const Game& game, int role) const {
     return game.xodus.gameId;
   // The square box art Nexus saved stands in until the portrait poster arrives.
   case GameRoles::CoverPath:
-    return localUrl(game.posterPath.isEmpty() ? game.xodus.coverPath : game.posterPath);
+    return GameModelUtils::localFileUrl(game.posterPath.isEmpty() ? game.xodus.coverPath
+                                                                  : game.posterPath);
   case GameRoles::HeroPath:
-    return localUrl(game.heroPath);
+    return GameModelUtils::localFileUrl(game.heroPath);
   case GameRoles::LogoPath:
     return QString{};
   case GameRoles::InstallPath:

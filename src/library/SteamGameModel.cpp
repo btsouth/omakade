@@ -1,4 +1,5 @@
 #include "library/SteamGameModel.h"
+#include "library/CachedGameModel.h"
 #include "library/ArtworkPersistence.h"
 #include "library/CoverCachePolicy.h"
 
@@ -28,16 +29,6 @@
 namespace {
 constexpr qint64 kMaximumCoverBytes = 8 * 1024 * 1024;
 constexpr int kMaximumConcurrentCoverDownloads = 4;
-
-QColor colorFor(const QString& appId, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(appId.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
 
 bool isLandscapeHeader(const QString& path) {
   return QFileInfo(path).completeBaseName().compare(QStringLiteral("header"),
@@ -341,11 +332,11 @@ QVariant SteamGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::AppId:
     return game.steam.appId;
   case GameRoles::CoverPath:
-    return localUrl(game.steam.coverPath);
+    return GameModelUtils::localFileUrl(game.steam.coverPath);
   case GameRoles::HeroPath:
-    return localUrl(game.steam.heroPath);
+    return GameModelUtils::localFileUrl(game.steam.heroPath);
   case GameRoles::LogoPath:
-    return localUrl(game.steam.logoPath);
+    return GameModelUtils::localFileUrl(game.steam.logoPath);
   case GameRoles::InstallPath:
     if (!game.installed) {
       return QString{};
@@ -555,8 +546,8 @@ void SteamGameModel::loadDatabase() {
                    .installed = query.value(14).toBool(),
                    .libraryUnavailable = query.value(14).toBool() &&
                                          m_unavailableLibraries.contains(steam.libraryPath),
-                   .accentStart = colorFor(steam.appId, 0),
-                   .accentEnd = colorFor(steam.appId, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(steam.appId, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(steam.appId, 1)});
   }
   QHash<QString, int> rowForAppId;
   for (int row = 0; row < loaded.size(); ++row) {
