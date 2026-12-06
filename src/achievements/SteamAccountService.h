@@ -1,6 +1,7 @@
 #pragma once
 
 #include "achievements/SteamAchievementApi.h"
+#include "app/SecretService.h"
 #include "library/SteamOwnedGamesApi.h"
 
 #include <QFutureWatcher>
@@ -11,13 +12,6 @@
 
 class AppSettings;
 class QNetworkReply;
-
-struct SteamSecretResult {
-  bool success = false;
-  bool found = false;
-  QByteArray secret;
-  QString error;
-};
 
 class SteamAccountService final : public QObject {
   Q_OBJECT
@@ -84,7 +78,7 @@ private:
   AppSettings* m_settings = nullptr;
   QSqlDatabase m_database;
   QString m_connectionName;
-  QFutureWatcher<SteamSecretResult> m_secretWatcher;
+  QFutureWatcher<SecretResult> m_secretWatcher;
   SecretAction m_secretAction = SecretAction::Detect;
   QString m_refreshAppId;
   bool m_hasApiKey = false;

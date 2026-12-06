@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/SecretService.h"
 #include "metadata/IgdbApi.h"
 
 #include <QFutureWatcher>
@@ -10,13 +11,6 @@
 
 class AppSettings;
 class QNetworkReply;
-
-struct InsightsSecretResult {
-  bool success = false;
-  bool found = false;
-  QByteArray secret;
-  QString error;
-};
 
 class GameInsightsService final : public QObject {
   Q_OBJECT
@@ -89,7 +83,7 @@ private:
   AppSettings* m_settings = nullptr;
   QSqlDatabase m_database;
   QString m_connectionName;
-  QFutureWatcher<InsightsSecretResult> m_secretWatcher;
+  QFutureWatcher<SecretResult> m_secretWatcher;
   SecretAction m_secretAction = SecretAction::Detect;
   QNetworkAccessManager m_network;
   QHash<QNetworkReply*, QByteArray> m_buffers;

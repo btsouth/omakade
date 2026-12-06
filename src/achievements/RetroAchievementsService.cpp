@@ -1,5 +1,3 @@
-#include "app/SecretService.h"
-#include <QMutexLocker>
 #include "achievements/RetroAchievementsService.h"
 
 #include "app/AppSettings.h"
@@ -14,47 +12,13 @@
 #include <QTimer>
 #include <QtConcurrent>
 
-#pragma push_macro("signals")
-#undef signals
-#include <libsecret/secret.h>
-#pragma pop_macro("signals")
-
 namespace {
-const SecretSchema* retroAchievementsSchema() {
-  static const SecretSchema* schema =
-      secret_schema_new("io.github.tsouth89.Omakade.RetroAchievements", SECRET_SCHEMA_NONE,
-                        "service", SECRET_SCHEMA_ATTRIBUTE_STRING, nullptr);
-  return schema;
-}
-
+constexpr auto kSecretSchema = "io.github.tsouth89.Omakade.RetroAchievements";
 constexpr auto kSecretService = "retroachievements-web-api";
 constexpr qsizetype kMaximumResponseBytes = 8 * 1024 * 1024;
 constexpr qint64 kAchievementRefreshSeconds = 15 * 60;
 constexpr qint64 kConsoleCacheLifetimeSeconds = 30LL * 24 * 60 * 60;
 constexpr qint64 kHashListCacheLifetimeSeconds = 7LL * 24 * 60 * 60;
-
-RetroAchievementsSecretResult lookupSecret(bool includeSecret) {
-  // libsecret builds its GObject types on first use and cannot take two threads at once.
-  QMutexLocker keyring(&secretServiceLock());
-  GError* error = nullptr;
-  gchar* password = secret_password_lookup_sync(retroAchievementsSchema(), nullptr, &error,
-                                                "service", kSecretService, nullptr);
-  RetroAchievementsSecretResult result;
-  if (error != nullptr) {
-    result.error = QString::fromUtf8(error->message);
-    g_error_free(error);
-  } else {
-    result.success = true;
-    if (password != nullptr) {
-      result.found = true;
-      if (includeSecret) {
-        result.secret = QByteArray(password);
-      }
-      secret_password_free(password);
-    }
-  }
-  return result;
-}
 
 QString apiStateName(RetroAchievementsApiState state) {
   switch (state) {
@@ -109,7 +73,7 @@ RetroAchievementsService::RetroAchievementsService(const QString& databasePath,
     query.exec(QStringLiteral("CREATE TABLE IF NOT EXISTS retroachievements_hash_refresh ("
                               "console_id INTEGER PRIMARY KEY, updated_at INTEGER NOT NULL)"));
   }
-  connect(&m_secretWatcher, &QFutureWatcher<RetroAchievementsSecretResult>::finished, this,
+  connect(&m_secretWatcher, &QFutureWatcher<SecretResult>::finished, this,
           &RetroAchievementsService::finishSecretOperation);
   connect(&m_hashWatcher, &QFutureWatcher<std::optional<QByteArray>>::finished, this,
           &RetroAchievementsService::finishHashing);
@@ -256,30 +220,16 @@ void RetroAchievementsService::beginSecretOperation(SecretAction action,
   m_secretAction = action;
   setBusy(true);
   m_secretWatcher.setFuture(QtConcurrent::run([action, secretValue = QByteArray(value)]() mutable {
-    QMutexLocker keyring(&secretServiceLock());
     if (action == SecretAction::Detect || action == SecretAction::LookupForRefresh) {
-      return lookupSecret(action != SecretAction::Detect);
+      return Keyring::lookup(kSecretSchema, "service", kSecretService,
+                                   action != SecretAction::Detect);
     }
-    GError* error = nullptr;
-    bool success = false;
     if (action == SecretAction::Store) {
-      success = secret_password_store_sync(retroAchievementsSchema(), SECRET_COLLECTION_DEFAULT,
-                                           "Omakade RetroAchievements Web API key",
-                                           secretValue.constData(), nullptr, &error, "service",
-                                           kSecretService, nullptr);
-    } else {
-      secret_password_clear_sync(retroAchievementsSchema(), nullptr, &error, "service",
-                                 kSecretService, nullptr);
-      success = error == nullptr;
-    }
-    RetroAchievementsSecretResult result{
-        .success = success, .found = success, .secret = {}, .error = {}};
-    if (error != nullptr) {
-      result.error = QString::fromUtf8(error->message);
-      g_error_free(error);
+      return Keyring::store(kSecretSchema, "Omakade RetroAchievements Web API key", "service",
+                                  kSecretService, std::move(secretValue));
     }
     secretValue.fill('\0');
-    return result;
+    return Keyring::clear(kSecretSchema, "service", kSecretService);
   }));
 }
 
@@ -302,7 +252,7 @@ void RetroAchievementsService::startDetectOnUsernameChanged() {
 }
 
 void RetroAchievementsService::finishSecretOperation() {
-  RetroAchievementsSecretResult result = m_secretWatcher.future().takeResult();
+  SecretResult result = m_secretWatcher.future().takeResult();
   if (!result.success) {
     setBusy(false);
     setStatus(QStringLiteral("secret-service"),

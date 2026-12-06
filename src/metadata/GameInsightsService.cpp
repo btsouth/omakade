@@ -1,5 +1,3 @@
-#include "app/SecretService.h"
-#include <QMutexLocker>
 #include "metadata/GameInsightsService.h"
 
 #include "app/AppSettings.h"
@@ -15,55 +13,23 @@
 #include <QUuid>
 #include <QtConcurrent>
 
-#pragma push_macro("signals")
-#undef signals
-#include <libsecret/secret.h>
-#pragma pop_macro("signals")
-
 namespace {
+constexpr auto kSecretSchema = "io.github.tsouth89.Omakade.IGDB";
 constexpr auto kSecretService = "igdb-client-secret";
 constexpr qsizetype kMaximumResponseBytes = 1024 * 1024;
 constexpr qint64 kCacheLifetimeSeconds = 30 * 24 * 60 * 60;
 
-const SecretSchema* insightsSchema() {
-  static const SecretSchema* schema =
-      secret_schema_new("io.github.tsouth89.Omakade.IGDB", SECRET_SCHEMA_NONE, "service",
-                        SECRET_SCHEMA_ATTRIBUTE_STRING, nullptr);
-  return schema;
-}
-
-InsightsSecretResult secretOperation(int action, QByteArray value) {
-  // libsecret builds its GObject types on first use and cannot take two threads at once.
-  QMutexLocker keyring(&secretServiceLock());
-  GError* error = nullptr;
-  InsightsSecretResult result;
+SecretResult secretOperation(int action, QByteArray value) {
   if (action == 0 || action == 3) {
-    gchar* password = secret_password_lookup_sync(insightsSchema(), nullptr, &error, "service",
-                                                  kSecretService, nullptr);
-    result.success = error == nullptr;
-    result.found = password != nullptr;
-    if (password != nullptr) {
-      if (action == 3) {
-        result.secret = QByteArray(password);
-      }
-      secret_password_free(password);
-    }
-  } else if (action == 1) {
-    result.success = secret_password_store_sync(
-        insightsSchema(), SECRET_COLLECTION_DEFAULT, "Omakade IGDB client secret",
-        value.constData(), nullptr, &error, "service", kSecretService, nullptr);
-    result.found = result.success;
-  } else {
-    secret_password_clear_sync(insightsSchema(), nullptr, &error, "service", kSecretService,
-                               nullptr);
-    result.success = error == nullptr;
+    value.fill('\0');
+    return Keyring::lookup(kSecretSchema, "service", kSecretService, action == 3);
   }
-  if (error != nullptr) {
-    result.error = QString::fromUtf8(error->message);
-    g_error_free(error);
+  if (action == 1) {
+    return Keyring::store(kSecretSchema, "Omakade IGDB client secret", "service",
+                                kSecretService, std::move(value));
   }
   value.fill('\0');
-  return result;
+  return Keyring::clear(kSecretSchema, "service", kSecretService);
 }
 
 // Games outside Steam are already matched to IGDB by the library and arrive as "igdb:<id>".
@@ -90,7 +56,7 @@ GameInsightsService::GameInsightsService(const QString& databasePath, AppSetting
   m_database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
   m_database.setDatabaseName(databasePath);
   m_database.open();
-  connect(&m_secretWatcher, &QFutureWatcher<InsightsSecretResult>::finished, this,
+  connect(&m_secretWatcher, &QFutureWatcher<SecretResult>::finished, this,
           &GameInsightsService::finishSecretOperation);
   if (m_settings != nullptr) {
     connect(m_settings, &AppSettings::igdbClientIdChanged, this, [this] {
@@ -230,7 +196,7 @@ void GameInsightsService::beginSecretOperation(SecretAction action, const QByteA
 }
 
 void GameInsightsService::finishSecretOperation() {
-  InsightsSecretResult result = m_secretWatcher.future().takeResult();
+  SecretResult result = m_secretWatcher.future().takeResult();
   if (!result.success) {
     result.secret.fill('\0');
     fail(result.error.isEmpty() ? QStringLiteral("Secret Service is unavailable") : result.error);

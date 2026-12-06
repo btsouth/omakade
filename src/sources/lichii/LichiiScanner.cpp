@@ -1,5 +1,7 @@
 #include "sources/lichii/LichiiScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include "artwork/SwitchTitleReader.h"
 
 #include <QCryptographicHash>
@@ -162,18 +164,6 @@ QString bundleTitle(const QFileInfo& game, QHash<QString, int>* gameCounts) {
   return gameCounts->value(key) == 1 ? cleanTitle(bundle.dirName()) : QString{};
 }
 
-QString sidecarCover(const QString& gamePath) {
-  const QFileInfo game(gamePath);
-  const QString stem = game.absolutePath() + QLatin1Char('/') + game.completeBaseName();
-  for (const QString& extension :
-       {QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")}) {
-    if (QFileInfo::exists(stem + extension)) {
-      return stem + extension;
-    }
-  }
-  return {};
-}
-
 struct GameDirectory {
   QString path;
   bool deepScan = false;
@@ -305,7 +295,7 @@ void addGame(const QString& filePath, ScanState* state) {
   // keys unlock. Lichii's own keys come first; the Switch 2 package format keeps
   // that data out of reach, so those games are named from their files instead.
   QString embeddedTitle;
-  QString cover = sidecarCover(path);
+  QString cover = ScannerUtils::sidecarCover(path);
   if ((hasSuffix(path, QStringLiteral("nsp")) || hasSuffix(path, QStringLiteral("xci"))) &&
       SwitchTitleReader::keysAvailable(state->keyFiles)) {
     SwitchTitleInfo embedded;

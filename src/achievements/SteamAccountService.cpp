@@ -1,5 +1,3 @@
-#include "app/SecretService.h"
-#include <QMutexLocker>
 #include "achievements/SteamAccountService.h"
 
 #include "app/AppSettings.h"
@@ -8,6 +6,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QMutexLocker>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
@@ -17,54 +16,19 @@
 #include <QUrlQuery>
 #include <QtConcurrent>
 
-#pragma push_macro("signals")
-#undef signals
-#include <libsecret/secret.h>
-#pragma pop_macro("signals")
-
 namespace {
-const SecretSchema* steamSchema() {
-  static const SecretSchema* schema =
-      secret_schema_new("io.github.tsouth89.Omakade.Steam", SECRET_SCHEMA_NONE, "service",
-                        SECRET_SCHEMA_ATTRIBUTE_STRING, nullptr);
-  return schema;
-}
-
-const SecretSchema* legacySteamSchema() {
-  static const SecretSchema* schema =
-      secret_schema_new("io.github.omakade.Steam", SECRET_SCHEMA_NONE, "service",
-                        SECRET_SCHEMA_ATTRIBUTE_STRING, nullptr);
-  return schema;
-}
-
+constexpr auto kSecretSchema = "io.github.tsouth89.Omakade.Steam";
+constexpr auto kLegacySecretSchema = "io.github.omakade.Steam";
 constexpr auto kSecretService = "steam-web-api";
 constexpr qsizetype kMaximumApiResponseBytes = 4 * 1024 * 1024;
 constexpr qsizetype kMaximumOwnedGamesResponseBytes = 16 * 1024 * 1024;
 constexpr qint64 kAchievementRefreshSeconds = 15 * 60;
 
-SteamSecretResult lookupSecret(bool includeSecret) {
-  // libsecret builds its GObject types on first use and cannot take two threads at once.
+SecretResult lookupSteamSecret(bool includeSecret) {
   QMutexLocker keyring(&secretServiceLock());
-  GError* error = nullptr;
-  gchar* password = secret_password_lookup_sync(steamSchema(), nullptr, &error, "service",
-                                                kSecretService, nullptr);
-  if (error == nullptr && password == nullptr) {
-    password = secret_password_lookup_sync(legacySteamSchema(), nullptr, &error, "service",
-                                           kSecretService, nullptr);
-  }
-  SteamSecretResult result;
-  if (error != nullptr) {
-    result.error = QString::fromUtf8(error->message);
-    g_error_free(error);
-  } else {
-    result.success = true;
-    if (password != nullptr) {
-      result.found = true;
-      if (includeSecret) {
-        result.secret = QByteArray(password);
-      }
-      secret_password_free(password);
-    }
+  SecretResult result = Keyring::lookup(kSecretSchema, "service", kSecretService, includeSecret);
+  if (result.success && !result.found) {
+    result = Keyring::lookup(kLegacySecretSchema, "service", kSecretService, includeSecret);
   }
   return result;
 }
@@ -122,7 +86,7 @@ SteamAccountService::SteamAccountService(const QString& databasePath, AppSetting
     }
   }
   loadOwnedGameCount();
-  connect(&m_secretWatcher, &QFutureWatcher<SteamSecretResult>::finished, this,
+  connect(&m_secretWatcher, &QFutureWatcher<SecretResult>::finished, this,
           &SteamAccountService::finishSecretOperation);
   if (steamId().isEmpty()) {
     // Nobody has set up a Steam connection, so leave the keyring alone until they do. On a
@@ -312,38 +276,26 @@ void SteamAccountService::beginSecretOperation(SecretAction action, const QByteA
   m_secretAction = action;
   setBusy(true);
   m_secretWatcher.setFuture(QtConcurrent::run([action, secretValue = QByteArray(value)]() mutable {
-    QMutexLocker keyring(&secretServiceLock());
     if (action == SecretAction::Detect || action == SecretAction::LookupForRefresh ||
         action == SecretAction::LookupForOwnedGames) {
-      return lookupSecret(action != SecretAction::Detect);
+      return lookupSteamSecret(action != SecretAction::Detect);
     }
-    GError* error = nullptr;
-    bool success = false;
     if (action == SecretAction::Store) {
-      success = secret_password_store_sync(steamSchema(), SECRET_COLLECTION_DEFAULT,
-                                           "Omakade Steam Web API key", secretValue.constData(),
-                                           nullptr, &error, "service", kSecretService, nullptr);
-    } else {
-      secret_password_clear_sync(steamSchema(), nullptr, &error, "service", kSecretService,
-                                 nullptr);
-      if (error == nullptr) {
-        secret_password_clear_sync(legacySteamSchema(), nullptr, &error, "service",
-                                   kSecretService, nullptr);
-      }
-      success = error == nullptr;
-    }
-    SteamSecretResult result{.success = success, .found = success, .secret = {}, .error = {}};
-    if (error != nullptr) {
-      result.error = QString::fromUtf8(error->message);
-      g_error_free(error);
+      return Keyring::store(kSecretSchema, "Omakade Steam Web API key", "service",
+                                  kSecretService, std::move(secretValue));
     }
     secretValue.fill('\0');
+    QMutexLocker keyring(&secretServiceLock());
+    SecretResult result = Keyring::clear(kSecretSchema, "service", kSecretService);
+    if (result.success) {
+      result = Keyring::clear(kLegacySecretSchema, "service", kSecretService);
+    }
     return result;
   }));
 }
 
 void SteamAccountService::finishSecretOperation() {
-  SteamSecretResult result = m_secretWatcher.future().takeResult();
+  SecretResult result = m_secretWatcher.future().takeResult();
   if (!result.success) {
     setBusy(false);
     setStatus(QStringLiteral("secret-service"),

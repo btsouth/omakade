@@ -1,5 +1,7 @@
 #include "sources/xenia/XeniaScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -34,21 +36,6 @@ bool looksLikeTitleDirectory(const QDir& directory) {
   return QFileInfo::exists(directory.filePath(QStringLiteral("default.xex")));
 }
 
-QString cleanTitle(const QString& fileName) {
-  static const QRegularExpression bracketed(QStringLiteral("\\[.*?\\]"));
-  static const QRegularExpression parenthesized(QStringLiteral("\\(.*?\\)"));
-  QString name = QFileInfo(fileName).completeBaseName();
-  name.remove(bracketed);
-  name.remove(parenthesized);
-  // "Legend of Zelda, The - ..." reads better with the article in front.
-  static const QRegularExpression trailingArticle(QStringLiteral("^(.+?), (The|A|An)( - .*)?$"));
-  const QRegularExpressionMatch match = trailingArticle.match(name.simplified());
-  if (match.hasMatch()) {
-    name = match.captured(2) + QLatin1Char(' ') + match.captured(1) + match.captured(3);
-  }
-  return name.simplified();
-}
-
 QString titleFromDisc(const QString& isoPath) {
   // XGD discs store the title in the UDF volume label region; the primary
   // volume descriptor sits at sector 16 (offset 0x8000) in both ISO9660 and
@@ -67,18 +54,6 @@ QString titleFromDisc(const QString& isoPath) {
   const QString name = QString::fromLatin1(end < 0 ? label : label.left(end)).simplified();
   if (name.size() >= 3 && name.contains(QLatin1Char(' '))) {
     return name;
-  }
-  return {};
-}
-
-QString sidecarCover(const QString& titlePath) {
-  const QFileInfo title(titlePath);
-  const QString stem = title.absolutePath() + QLatin1Char('/') + title.completeBaseName();
-  for (const QString& extension :
-       {QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")}) {
-    if (QFileInfo::exists(stem + extension)) {
-      return stem + extension;
-    }
   }
   return {};
 }
@@ -207,7 +182,7 @@ void collectGames(const QString& directory, int depth, bool flatpak, const QStri
       result->warnings.append(QStringLiteral("Could not read %1").arg(xex));
       return;
     }
-    QString title = cleanTitle(dir.dirName());
+    QString title = ScannerUtils::cleanFileTitle(dir.dirName());
     if (title.isEmpty()) {
       return;
     }
@@ -218,7 +193,7 @@ void collectGames(const QString& directory, int depth, bool flatpak, const QStri
     result->games.append(XeniaGameRecord{.gameId = gameId,
                                          .title = title,
                                          .path = xex,
-                                         .coverPath = sidecarCover(xex),
+                                         .coverPath = ScannerUtils::sidecarCover(xex),
                                          .flatpak = flatpak,
                                          .flatpakAppId = flatpakAppId});
     seenPaths->insert(xex);
@@ -247,7 +222,7 @@ void collectGames(const QString& directory, int depth, bool flatpak, const QStri
     }
     // ".xex" files that are not named default.xex are standalone titles too.
     if (child.suffix().compare(QStringLiteral("xex"), Qt::CaseInsensitive) == 0) {
-      QString title = cleanTitle(child.completeBaseName());
+      QString title = ScannerUtils::cleanFileTitle(child.completeBaseName());
       const QString gameId = QStringLiteral("path:%1").arg(path);
       if (title.isEmpty() || seenIds->contains(gameId)) {
         continue;
@@ -255,7 +230,7 @@ void collectGames(const QString& directory, int depth, bool flatpak, const QStri
       result->games.append(XeniaGameRecord{.gameId = gameId,
                                            .title = title,
                                            .path = path,
-                                           .coverPath = sidecarCover(path),
+                                           .coverPath = ScannerUtils::sidecarCover(path),
                                            .flatpak = flatpak,
                                            .flatpakAppId = flatpakAppId});
       seenPaths->insert(path);
@@ -265,7 +240,7 @@ void collectGames(const QString& directory, int depth, bool flatpak, const QStri
     // ISO images: prefer the volume label, fall back to the file name.
     QString title = titleFromDisc(path);
     if (title.isEmpty()) {
-      title = cleanTitle(child.completeBaseName());
+      title = ScannerUtils::cleanFileTitle(child.completeBaseName());
     }
     const QString gameId = QStringLiteral("path:%1").arg(path);
     if (title.isEmpty() || seenIds->contains(gameId)) {
@@ -274,7 +249,7 @@ void collectGames(const QString& directory, int depth, bool flatpak, const QStri
     result->games.append(XeniaGameRecord{.gameId = gameId,
                                          .title = title,
                                          .path = path,
-                                         .coverPath = sidecarCover(path),
+                                         .coverPath = ScannerUtils::sidecarCover(path),
                                          .flatpak = flatpak,
                                          .flatpakAppId = flatpakAppId});
     seenPaths->insert(path);
@@ -339,7 +314,7 @@ XeniaScanResult XeniaScanner::scan(const QStringList& roots) {
       }
       QString title = recent.title;
       if (title.isEmpty()) {
-        title = cleanTitle(info.completeBaseName());
+        title = ScannerUtils::cleanFileTitle(info.completeBaseName());
       }
       if (title.isEmpty()) {
         continue;
@@ -347,7 +322,7 @@ XeniaScanResult XeniaScanner::scan(const QStringList& roots) {
       result.games.append(XeniaGameRecord{.gameId = gameId,
                                           .title = title,
                                           .path = recent.path,
-                                          .coverPath = sidecarCover(recent.path),
+                                          .coverPath = ScannerUtils::sidecarCover(recent.path),
                                           .flatpak = false,
                                           .flatpakAppId = QStringLiteral("")});
       seenPaths.insert(recent.path);

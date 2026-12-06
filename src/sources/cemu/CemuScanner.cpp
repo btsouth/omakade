@@ -1,5 +1,7 @@
 #include "sources/cemu/CemuScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include "artwork/TgaImage.h"
 #include "artwork/ZArchiveReader.h"
 
@@ -32,23 +34,6 @@ bool isPackageFile(const QString& fileName) {
     }
   }
   return false;
-}
-
-QString expandPath(QString path) {
-  path = path.trimmed();
-  if (path.startsWith(QStringLiteral("~/"))) {
-    path.replace(0, 1, QDir::homePath());
-  }
-  return path.isEmpty() ? QString{} : QDir::cleanPath(path);
-}
-
-QString cleanTitle(const QString& fileName) {
-  static const QRegularExpression bracketed(QStringLiteral("\\[.*?\\]"));
-  static const QRegularExpression parenthesized(QStringLiteral("\\(.*?\\)"));
-  QString name = QFileInfo(fileName).completeBaseName();
-  name.remove(bracketed);
-  name.remove(parenthesized);
-  return name.simplified();
 }
 
 bool isAddOnTitleId(const QString& titleId) {
@@ -143,7 +128,7 @@ QStringList gamePathsFromSettings(const QString& contents, bool* valid) {
                                  name.compare(QStringLiteral("GamePath"), Qt::CaseInsensitive) ==
                                      0 ||
                                  name.compare(QStringLiteral("Entry"), Qt::CaseInsensitive) == 0)) {
-        const QString path = expandPath(xml.readElementText().trimmed());
+        const QString path = ScannerUtils::expandHomePath(xml.readElementText().trimmed());
         if (!path.isEmpty()) {
           paths.append(path);
         }
@@ -257,7 +242,7 @@ QHash<QString, CachedPackage> loadTitleListCache(const QString& root) {
         if (xml.name().compare(QStringLiteral("name"), Qt::CaseInsensitive) == 0) {
           name = xml.readElementText().trimmed();
         } else if (xml.name().compare(QStringLiteral("path"), Qt::CaseInsensitive) == 0) {
-          packagePath = expandPath(xml.readElementText());
+          packagePath = ScannerUtils::expandHomePath(xml.readElementText());
         }
       }
     }
@@ -296,7 +281,7 @@ void importPackage(const QString& filePath, bool flatpak, const CachedPackage& c
     }
   }
   if (title.isEmpty()) {
-    title = cleanTitle(QFileInfo(cleaned).fileName());
+    title = ScannerUtils::cleanFileTitle(QFileInfo(cleaned).fileName(), false);
   }
   if (title.isEmpty()) {
     return;

@@ -201,7 +201,7 @@ private:
   qint64 m_cacheLimitBytes = 1024LL * 1024 * 1024;
   QHash<QString, QVariantMap> m_entries;
   QNetworkAccessManager* m_network;
-  QFutureWatcher<InsightsSecretResult> m_secrets;
+  QFutureWatcher<SecretResult> m_secrets;
   QByteArray m_gridKey;
   // Each provider is paced on its own, so the queue does not need a blanket pause between games.
   QElapsedTimer m_sinceGridRequest;

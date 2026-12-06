@@ -1,5 +1,7 @@
 #include "sources/dolphin/DolphinScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include "library/ConsoleCatalog.h"
 #include "sources/FlatpakInstall.h"
 
@@ -34,29 +36,6 @@ bool isDiscFile(const QString& fileName) {
   return false;
 }
 
-QString expandPath(QString path) {
-  path = path.trimmed();
-  if (path.startsWith(QStringLiteral("~/"))) {
-    path.replace(0, 1, QDir::homePath());
-  }
-  return path.isEmpty() ? QString{} : QDir::cleanPath(path);
-}
-
-QString cleanTitle(const QString& fileName) {
-  static const QRegularExpression bracketed(QStringLiteral("\\[.*?\\]"));
-  static const QRegularExpression parenthesized(QStringLiteral("\\(.*?\\)"));
-  QString name = QFileInfo(fileName).completeBaseName();
-  name.remove(bracketed);
-  name.remove(parenthesized);
-  // "Legend of Zelda, The - The Wind Waker" reads better with the article in front.
-  static const QRegularExpression trailingArticle(QStringLiteral("^(.+?), (The|A|An)( - .*)?$"));
-  const QRegularExpressionMatch match = trailingArticle.match(name.simplified());
-  if (match.hasMatch()) {
-    name = match.captured(2) + QLatin1Char(' ') + match.captured(1) + match.captured(3);
-  }
-  return name.simplified();
-}
-
 DolphinDiscHeader parseDiscHeader(const QByteArray& header, const QString& platformHint) {
   DolphinDiscHeader parsed;
   if (header.size() < 0x60) {
@@ -81,17 +60,6 @@ DolphinDiscHeader parseDiscHeader(const QByteArray& header, const QString& platf
   return parsed;
 }
 
-QString sidecarCover(const QString& discPath) {
-  const QFileInfo disc(discPath);
-  const QString stem = disc.absolutePath() + QLatin1Char('/') + disc.completeBaseName();
-  for (const QString& extension : {QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")}) {
-    if (QFileInfo::exists(stem + extension)) {
-      return stem + extension;
-    }
-  }
-  return {};
-}
-
 QStringList iniGameFolders(const QString& root, bool* readable) {
   QStringList folders;
   QFile file(root + QStringLiteral("/Dolphin.ini"));
@@ -104,7 +72,7 @@ QStringList iniGameFolders(const QString& root, bool* readable) {
     const QString line = QString::fromUtf8(file.readLine()).trimmed();
     const QRegularExpressionMatch match = isoPath.match(line);
     if (match.hasMatch()) {
-      const QString folder = expandPath(match.captured(1));
+      const QString folder = ScannerUtils::expandHomePath(match.captured(1));
       if (!folder.isEmpty()) {
         folders.append(folder);
       }
@@ -253,14 +221,14 @@ DolphinScanResult DolphinScanner::scan(const QStringList& roots, const QStringLi
       }
       // Disc headers keep short internal names ("ZELDA WIND WAKER"); the file
       // name is usually the fuller title, so prefer it when there is one.
-      QString title = cleanTitle(fileInfo.fileName());
+      QString title = ScannerUtils::cleanFileTitle(fileInfo.fileName());
       if (title.isEmpty()) {
         title = header.title;
       }
       if (title.isEmpty()) {
         continue;
       }
-      QString cover = sidecarCover(path);
+      QString cover = ScannerUtils::sidecarCover(path);
       if (cover.isEmpty()) {
         cover = coverFromDolphinCache(header.discId);
       }

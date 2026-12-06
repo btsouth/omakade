@@ -1,5 +1,7 @@
 #include "sources/faugus/FaugusScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -31,14 +33,6 @@ QString artworkPath(const QString& root, const QString& directory, const QString
   return {};
 }
 
-QString expandedPath(QString path) {
-  if (path.startsWith(QStringLiteral("~/"))) {
-    path.replace(0, 1, QDir::homePath());
-  } else if (path.startsWith(QStringLiteral("$HOME/"))) {
-    path.replace(0, 5, QDir::homePath());
-  }
-  return QDir::cleanPath(path);
-}
 } // namespace
 
 QStringList FaugusScanner::discoverRoots() {
@@ -97,7 +91,7 @@ FaugusScanResult FaugusScanner::scan(const QStringList& roots) {
       result.games.append(
           {.gameId = gameId,
            .title = title,
-           .executablePath = expandedPath(path),
+           .executablePath = ScannerUtils::expandHomePath(path, true),
            .runner = game.value(QStringLiteral("runner")).toString(),
            .coverPath = cover,
            .heroPath = artworkPath(root, QStringLiteral("banners"), gameId),
