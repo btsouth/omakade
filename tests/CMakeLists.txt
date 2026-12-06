@@ -1431,14 +1431,8 @@ foreach(omakade_test_suite IN LISTS omakade_test_suites)
   include(${omakade_test_suite})
 endforeach()
 
-# CI runs ctest with 8 slots on 4 vCPU runners. Navigation sweeps and contracts are
-# nearly all fixed settling time (93 s of wall time for 4 s of CPU), so they take one
-# slot each. Everything else takes two, which keeps CPU-heavy tests at 4 at a time.
 get_property(omakade_all_tests DIRECTORY PROPERTY TESTS)
 foreach(omakade_test IN LISTS omakade_all_tests)
-  if(NOT omakade_test MATCHES "_navigation_(sweep|contract)_")
-    set_tests_properties(${omakade_test} PROPERTIES PROCESSORS 2)
-  endif()
   # A QML runtime error fails the test even when the app exits 0. See OMAKADE_TEST_QML_ERRORS.
   get_test_property(${omakade_test} WILL_FAIL omakade_test_will_fail)
   if(NOT omakade_test_will_fail)

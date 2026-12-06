@@ -9,17 +9,12 @@ permissions:
   contents: read
 
 env:
-  # Compiler output is validated against source/dependencies and compiler
-  # content by ccache; package builds stay clean and all tests still run.
-  CCACHE_DIR: ${{ github.workspace }}/.ccache
-  # CCACHE_BASEDIR stays unset, as in CI, so the outputs CI saves on main are hits
-  # here and the source-inspection tests keep their absolute __FILE__ paths.
-  CCACHE_COMPILERCHECK: content
-  CCACHE_MAXSIZE: 500M
-  CMAKE_C_COMPILER_LAUNCHER: ccache
-  CMAKE_CXX_COMPILER_LAUNCHER: ccache
-  ARCH_PACKAGES: >-
-    appstream arch-audit base-devel ccache cmake desktop-file-utils git github-cli
+  TEST_PACKAGES: >-
+    appstream ccache cmake desktop-file-utils gcc git layer-shell-qt libsecret
+    libzip mold ninja pkgconf python qt6-base qt6-declarative qt6-imageformats
+    qt6-svg sdl3 ttf-dejavu wayland wayland-protocols
+  PACKAGE_PACKAGES: >-
+    appstream arch-audit base-devel cmake desktop-file-utils git github-cli
     jq layer-shell-qt libsecret libzip ninja pacman-contrib pkgconf python qt6-base
     qt6-declarative qt6-imageformats qt6-svg qt6-wayland sdl3 ttf-dejavu
     wayland wayland-protocols
@@ -42,6 +37,16 @@ jobs:
     name: Test (${{ matrix.check }})
     # As in CI, current Arch only warns about newer Qt, so it can't block a release.
     continue-on-error: ${{ matrix.check == 'x86_64 current Arch' }}
+    env:
+      # Compiler output is validated against source/dependencies and compiler
+      # content by ccache; package builds stay clean and uncached.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      # CCACHE_BASEDIR stays unset, as in CI, so the outputs CI saves on main are hits
+      # here and the source-inspection tests keep their absolute __FILE__ paths.
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 500M
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
     strategy:
       fail-fast: false
       matrix:
@@ -72,8 +77,11 @@ jobs:
           echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
       - name: Install dependencies
         run: |
+          sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
+          grep -q '^ParallelDownloads' /etc/pacman.conf || sed -i '/^\[options\]/a ParallelDownloads = 10' /etc/pacman.conf
+          sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/man/* usr/share/info/* usr/share/gtk-doc/*' /etc/pacman.conf
           # shellcheck disable=SC2086 # The package list splits into words on purpose.
-          pacman -Syyuu --disable-sandbox --noconfirm --needed $ARCH_PACKAGES
+          pacman -Syyuu --disable-sandbox --noconfirm --needed $TEST_PACKAGES
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -82,14 +90,16 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-v2-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: ccache-v2-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-
+          key: ccache-v3-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: ccache-v3-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Verify architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Build
         run: |
-          cmake --preset release
+          mkdir -p "$CCACHE_DIR"
+          ccache --zero-stats
+          cmake --preset release -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold"
           cmake --build --preset release
       - name: Add an unprivileged test user
         # As root, the cases that check unreadable files and device nodes would skip.
@@ -98,7 +108,7 @@ jobs:
           chown -R tester:tester "$GITHUB_WORKSPACE"
       - name: Test
         run: |
-          runuser -u tester -- ctest --preset release --parallel 8 --output-junit test-results.xml
+          runuser -u tester -- ctest --preset release --parallel "$(nproc)" --output-junit test-results.xml
           # ctest counts a QSKIP as a pass, so check that these really ran.
           runuser -u tester -- python tools/ci/require-qt-cases.py \
             build/release/tests/omakade_guide_button_tests listenerRetriesAControllerItCannotOpenYet
@@ -152,21 +162,14 @@ jobs:
           echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
       - name: Install dependencies
         run: |
+          sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
+          grep -q '^ParallelDownloads' /etc/pacman.conf || sed -i '/^\[options\]/a ParallelDownloads = 10' /etc/pacman.conf
           # shellcheck disable=SC2086 # The package list splits into words on purpose.
-          pacman -Syyuu --disable-sandbox --noconfirm --needed $ARCH_PACKAGES
+          pacman -Syyuu --disable-sandbox --noconfirm --needed $PACKAGE_PACKAGES
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Cache compiler outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ccache
-          # makepkg's flags and paths differ from the test builds, so its outputs
-          # are kept apart from the ones CI saves.
-          key: ccache-v2-package-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: ccache-v2-package-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-
-
       - name: Check release version and architecture
         run: |
           project_version="$(sed -n 's/^project(Omakade VERSION \([^ ]*\).*/\1/p' CMakeLists.txt)"
@@ -318,9 +321,6 @@ jobs:
           name: release-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
-      - name: Compiler cache statistics
-        if: always()
-        run: ccache --show-stats
 
   publish:
     timeout-minutes: 10
