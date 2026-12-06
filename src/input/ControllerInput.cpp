@@ -138,6 +138,10 @@ void ControllerInput::setInputEnabled(bool enabled) {
   }
 }
 
+void ControllerInput::pollNow() {
+  if (m_sdlReady) pollEvents();
+}
+
 void ControllerInput::pollEvents() {
   SDL_Event event;
   while (SDL_PollEvent(&event)) {

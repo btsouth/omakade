@@ -61,7 +61,8 @@ public:
   // `statePath` the record of what a running session changed.
   GameModeSession(GameModeCompositor* compositor, GameModeAudio* audio,
                   GameModeNotifications* notifications, const QString& settingsPath,
-                  const QString& statePath, QObject* parent = nullptr);
+                  const QString& statePath, QObject* parent = nullptr,
+                  GameModeController::Timings timings = {});
   ~GameModeSession() override;
 
   [[nodiscard]] bool active() const { return m_active; }

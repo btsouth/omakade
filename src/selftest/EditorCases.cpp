@@ -11,8 +11,6 @@
 #include <QColor>
 #include <QDebug>
 #include <QDir>
-#include <QElapsedTimer>
-#include <QEventLoop>
 #include <QGuiApplication>
 #include <QImage>
 #include <QQuickItem>
@@ -35,12 +33,15 @@ void driveBackupEditor(Harness& harness, AppContext& app) {
   QWindow*& rootWindow = *app.rootWindow;
   QTemporaryDir& artworkFixture = harness.fixtures.artworkFixture;
   QString& backupFixturePath = harness.fixtures.backupFixturePath;
-  auto* timer = new QTimer(rootWindow);
-  timer->setInterval(80);
+  auto* window = app.quickWindow;
+  auto* timer = new QTimer(window);
+  timer->setSingleShot(true);
   auto step = std::make_shared<int>(0);
   const QString exportPath = artworkFixture.filePath("export.omakade-backup");
-  QObject::connect(timer, &QTimer::timeout, rootWindow,
-      [&, timer, step, exportPath] {
+  QObject::connect(window, &QQuickWindow::frameSwapped, timer,
+      [&, window, timer, step, exportPath] {
+    if (!timer->isActive()) return;
+    window->update();
     const auto fail = [&](const QString& message) { timer->stop(); qCritical().noquote() << message; application.exit(EXIT_FAILURE); };
     auto* editor = rootWindow->findChild<QQuickItem*>("backupEditor");
     auto* field = rootWindow->findChild<QQuickItem*>("backupPathField");
@@ -128,9 +129,13 @@ void driveBackupEditor(Harness& harness, AppContext& app) {
       if (!close->hasActiveFocus()) return;
       timer->stop(); application.quit();
     }
+  }, Qt::QueuedConnection);
+  QObject::connect(timer, &QTimer::timeout, &application, [&application] {
+    qCritical() << "Backup editor fixture timed out";
+    application.exit(EXIT_FAILURE);
   });
-  QTimer::singleShot(150, timer, [timer] { timer->start(); });
-  QTimer::singleShot(10000, timer, [&application] { qCritical() << "Backup editor fixture timed out"; application.exit(EXIT_FAILURE); });
+  timer->start(10000);
+  window->update();
 }
 
 void driveBulkEditor(Harness&, AppContext& app) {
@@ -138,7 +143,7 @@ void driveBulkEditor(Harness&, AppContext& app) {
   ControllerInput& controller = *app.controller;
   LibraryFilterModel& library = *app.library;
   QWindow*& rootWindow = *app.rootWindow;
-  QTimer::singleShot(150, &application, [&application, rootWindow, &library, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &library, &controller] {
     const auto fail = [&application](const QString& message) { qCritical() << message; application.exit(EXIT_FAILURE); };
     QMetaObject::invokeMethod(rootWindow, "openBulkOrganization");
     auto* editor = rootWindow->findChild<QQuickItem*>(QStringLiteral("bulkOrganizationEditor"));
@@ -159,7 +164,7 @@ void driveBulkEditor(Harness&, AppContext& app) {
         fail("Cannot return from stacked actions to the game list"); return;
       }
     }
-    QTimer::singleShot(100, &application, [&application, rootWindow, editor, &library, &controller, fail] {
+    afterTestFrame(rootWindow, [&application, rootWindow, editor, &library, &controller, fail] {
       const QString fieldError = verifyEditorTextFields(qobject_cast<QQuickWindow*>(rootWindow), editor, controller);
       if (!fieldError.isEmpty()) { fail(fieldError); return; }
       if (rootWindow->property("couchMode").toBool()) {
@@ -190,7 +195,7 @@ void driveArtworkEditor(Harness& harness, AppContext& app) {
   ControllerInput& controller = *app.controller;
   QWindow*& rootWindow = *app.rootWindow;
   QTemporaryDir& artworkFixture = harness.fixtures.artworkFixture;
-  QTimer::singleShot(150, &application, [&application, rootWindow, &artworkFixture, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &artworkFixture, &controller] {
     const auto fail = [&application](const QString& message) { qCritical() << message; application.exit(EXIT_FAILURE); };
     QMetaObject::invokeMethod(rootWindow, "openGame", Q_ARG(QVariant, 0));
     QMetaObject::invokeMethod(rootWindow, "editArtwork");
@@ -210,14 +215,8 @@ void driveArtworkEditor(Harness& harness, AppContext& app) {
     const QString imageUrl = QUrl::fromLocalFile(path).toString();
     const auto waitForImageStatus = [](QQuickItem* image, int status) {
       if (!image) return false;
-      QElapsedTimer timer;
-      timer.start();
-      while (image->property("status").toInt() != status && timer.elapsed() < 1500) {
-        QEventLoop events;
-        QTimer::singleShot(10, &events, &QEventLoop::quit);
-        events.exec();
-      }
-      return image->property("status").toInt() == status;
+      return waitForTestCondition([=] { return image->property("status").toInt() == status; },
+                                  1500);
     };
     for (const QString& kind : {QStringLiteral("cover"), QStringLiteral("hero"), QStringLiteral("logo")}) {
       auto* field = findVisualItem(qobject_cast<QQuickWindow*>(rootWindow)->contentItem(), QStringLiteral("artworkPath_") + kind);
@@ -255,7 +254,7 @@ void driveArtworkEditor(Harness& harness, AppContext& app) {
     if (reset.value("customHero").toBool() || !reset.value("customCover").toBool() || !reset.value("customLogo").toBool()) {
       fail("Artwork reset changed other slots"); return;
     }
-    QTimer::singleShot(100, &application, [&application, rootWindow, &controller, fail] {
+    afterTestFrame(rootWindow, [&application, rootWindow, &controller, fail] {
       if (rootWindow->property("couchMode").toBool()) {
         const auto findVisual = [](auto&& self, QQuickItem* item) -> QQuickItem* {
           if (!item) return nullptr;
@@ -304,7 +303,7 @@ void driveManualEditor(Harness&, AppContext& app) {
   ControllerInput& controller = *app.controller;
   ManualGameModel& manualGames = *app.manualGames;
   QWindow*& rootWindow = *app.rootWindow;
-  QTimer::singleShot(150, &application, [&application, rootWindow, &manualGames, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &manualGames, &controller] {
     const auto fail = [&application](const QString& message) { qCritical() << message; application.exit(EXIT_FAILURE); };
     if (!rootWindow) { fail("Manual editor has no window"); return; }
     QMetaObject::invokeMethod(rootWindow, "editManualGame", Q_ARG(QVariant, QString{}));
@@ -316,7 +315,7 @@ void driveManualEditor(Harness&, AppContext& app) {
                             {"directory", QDir::tempPath()},
                             {"arguments", QStringList{"two words", ""}}};
     QMetaObject::invokeMethod(editor, "loadDraft", Q_ARG(QVariant, draft));
-    QTimer::singleShot(100, &application, [&application, rootWindow, editor, title, &manualGames, &controller, fail] {
+    afterTestFrame(rootWindow, [&application, rootWindow, editor, title, &manualGames, &controller, fail] {
       const QString fieldError = verifyEditorTextFields(qobject_cast<QQuickWindow*>(rootWindow), editor, controller);
       if (!fieldError.isEmpty()) { fail(fieldError); return; }
       if (rootWindow->property("couchMode").toBool()) {

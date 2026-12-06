@@ -21,10 +21,18 @@
 #include <stdexcept>
 
 namespace {
-void settle(int ms = 20) {
+void settle(int ms) {
   QEventLoop loop;
-  QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+  QTimer::singleShot(ms, Qt::PreciseTimer, &loop, &QEventLoop::quit);
   loop.exec();
+}
+
+void flushEvents() {
+  // Process QML callLater callbacks and events they post, including deferred deletes.
+  for (int pass = 0; pass < 2; ++pass) {
+    QCoreApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  }
 }
 
 void require(bool condition, const QString& message) {
@@ -34,8 +42,25 @@ void require(bool condition, const QString& message) {
 bool until(const std::function<bool()>& ready, int timeout = 2000) {
   QElapsedTimer timer;
   timer.start();
-  while (!ready() && timer.elapsed() < timeout) settle();
-  return ready();
+  while (!ready()) {
+    const auto remaining = timeout - timer.elapsed();
+    if (remaining <= 0) return false;
+    settle(static_cast<int>(std::min<qint64>(3, remaining)));
+  }
+  return true;
+}
+
+void syncLayout(QQuickWindow* window) {
+  // Deferred focus and model changes can schedule polish on GridView and Qt Quick Layouts.
+  // Wait for a frame that has run polish before capturing positions or enumerating controls.
+  flushEvents();
+  bool synchronized = false;
+  QObject frameContext;
+  QObject::connect(window, &QQuickWindow::afterSynchronizing, &frameContext,
+                   [&] { synchronized = true; }, Qt::QueuedConnection);
+  window->update();
+  require(until([&] { return synchronized; }), QStringLiteral("Qt Quick did not synchronize navigation layout"));
+  flushEvents();
 }
 
 QString name(QQuickItem* item) {
@@ -68,7 +93,8 @@ class VirtualPad {
 public:
   explicit VirtualPad(ControllerInput& controller, bool startController = true,
                       Uint16 vendor = 0xffff, Uint16 product = 0xffff,
-                      const char* padName = "Omakade navigation regression controller") {
+                      const char* padName = "Omakade navigation regression controller")
+      : m_controller(controller) {
     const int previousCount = controller.controllerCount();
     if (startController) controller.start();
     require(until([] { return SDL_WasInit(SDL_INIT_GAMEPAD) != 0; }),
@@ -88,8 +114,10 @@ public:
     require(id != 0, QString::fromUtf8(SDL_GetError()));
     joystick = SDL_OpenJoystick(id);
     require(joystick != nullptr, QString::fromUtf8(SDL_GetError()));
-    require(until([&controller, previousCount] { return controller.controllerCount() == previousCount + 1; }),
-            QStringLiteral("Production ControllerInput did not discover the virtual gamepad"));
+    require(until([&] {
+      m_controller.pollNow();
+      return m_controller.controllerCount() == previousCount + 1;
+    }), QStringLiteral("Production ControllerInput did not discover the virtual gamepad"));
   }
   ~VirtualPad() {
     if (joystick) SDL_CloseJoystick(joystick);
@@ -98,11 +126,10 @@ public:
   void button(SDL_GamepadButton button, int holdMs = 20) {
     PadKeyGuard keys;
     setButton(button, true);
-    SDL_UpdateJoysticks();
-    settle(holdMs);
+    poll();
+    if (holdMs > 20) settle(holdMs);
     setButton(button, false);
-    SDL_UpdateJoysticks();
-    settle();
+    poll();
     keys.verify();
   }
   void direction(int key, bool analog) {
@@ -117,16 +144,20 @@ public:
                          ? SDL_GAMEPAD_AXIS_LEFTX : SDL_GAMEPAD_AXIS_LEFTY;
     const Sint16 value = key == Qt::Key_Left || key == Qt::Key_Up ? -30000 : 30000;
     setAxis(axis, value);
-    SDL_UpdateJoysticks();
-    settle();
+    poll();
     setAxis(axis, 0);
-    SDL_UpdateJoysticks();
-    settle();
+    poll();
     keys.verify();
   }
   // A pad that repeats every press of this one, as Steam Input's virtual pad does.
   VirtualPad* echo = nullptr;
 private:
+  void poll() {
+    SDL_UpdateJoysticks();
+    m_controller.pollNow();
+    flushEvents();
+  }
+
   void setButton(SDL_GamepadButton button, bool down) {
     require(SDL_SetJoystickVirtualButton(joystick, button, down), QString::fromUtf8(SDL_GetError()));
     if (echo) echo->setButton(button, down);
@@ -135,13 +166,14 @@ private:
     require(SDL_SetJoystickVirtualAxis(joystick, axis, value), QString::fromUtf8(SDL_GetError()));
     if (echo) echo->setAxis(axis, value);
   }
+  ControllerInput& m_controller;
   SDL_JoystickID id = 0;
   SDL_Joystick* joystick = nullptr;
 };
 
 void keyboard(QQuickWindow* window, int key, Qt::KeyboardModifiers mods = Qt::NoModifier) {
   deliverKeyboardTestKey(window, key, mods);
-  settle();
+  flushEvents();
 }
 } // namespace
 
@@ -192,7 +224,7 @@ bool runStartupNavigationContract(QQuickWindow* window, ControllerInput& control
     if (arguments.contains("--startup-delayed") && couch) {
       QObject* library = qmlContext(window)->contextProperty("Library").value<QObject*>();
       library->setProperty("searchText", QString());
-      settle();
+      syncLayout(window);
       require(name(window->activeFocusItem()) == "couchStatsButton",
               QStringLiteral("Delayed results stole the first-input destination"));
       auto* home = window->activeFocusItem();
@@ -254,7 +286,7 @@ bool runCouchNavigationContract(QQuickWindow* window, ControllerInput& controlle
       auto* source = item("couchSourceButton");
       source->forceActiveFocus();
       VirtualPad secondPad(controller);
-      settle();
+      flushEvents();
       require(source->hasActiveFocus(), QStringLiteral("Controller discovery stole toolbar focus"));
       secondPad.direction(Qt::Key_Up, false);
       require(headers.contains(window->activeFocusItem()), QStringLiteral("Controller switching undid navigation"));
@@ -272,14 +304,14 @@ bool runCouchNavigationContract(QQuickWindow* window, ControllerInput& controlle
       library->setProperty("expandConsoles", true);
       library->setProperty("mode", 0);
       library->setProperty("sourceFilter", QString());
-      settle();
+      flushEvents();
       auto* games = layout == "grid" ? grid : strip;
       for (int state = 0; state < 3; ++state) {
         library->setProperty("mode", state);
         library->setProperty("sourceFilter", state == 1 ? QStringLiteral("Demo") : QString());
         library->setProperty("consoleFilter", state == 1 ? QStringLiteral("nes") : QString());
         library->setProperty("searchText", state == 2 ? QStringLiteral("no-matching-navigation-contract-game") : QString());
-        settle(50);
+        syncLayout(window);
         require(filters.first()->isVisible() == (state == 1), QStringLiteral("Console-return fixture is missing"));
         require((games->property("count").toInt() == 0) == (state == 2), QStringLiteral("Unexpected fixture game count"));
         // Group the actual rendered controls into rows, then independently check every
@@ -388,24 +420,24 @@ bool runCouchNavigationContract(QQuickWindow* window, ControllerInput& controlle
       library->setProperty("mode", 0);
       library->setProperty("sourceFilter", QString());
       library->setProperty("searchText", QString());
-      settle(50);
+      syncLayout(window);
       for (auto* start : {games, actions.first()}) {
         if (!start->isVisible() || !start->isEnabled()) continue;
         start->forceActiveFocus();
         library->setProperty("searchText", QStringLiteral("no-matching-navigation-contract-game"));
-        settle(50);
+        syncLayout(window);
         auto* focus = window->activeFocusItem();
         require(focus && focus->isVisible() && focus->isEnabled() && (headers.contains(focus) || filters.contains(focus)),
                 QStringLiteral("Empty results stranded focus on %1").arg(name(focus)));
         library->setProperty("searchText", QString());
-        settle(50);
+        syncLayout(window);
       }
     }
     library->setProperty("searchText", QString());
     library->setProperty("consoleFilter", QString());
     library->setProperty("sourceFilter", QString());
     library->setProperty("mode", 0);
-    settle(50);
+    syncLayout(window);
     // Confirm/back also go through SDL. Dialogs must retain focus and restore their opener.
     for (const auto& entry : {std::pair{"couchSearchButton", "searchOpen"},
                              std::pair{"couchFiltersButton", "browseOpen"}}) {
@@ -422,7 +454,7 @@ bool runCouchNavigationContract(QQuickWindow* window, ControllerInput& controlle
       {
         auto* beforeConnection = window->activeFocusItem();
         VirtualPad secondPad(controller);
-        settle();
+        flushEvents();
         require(window->activeFocusItem() == beforeConnection, QStringLiteral("Controller connection stole dialog focus"));
       }
       require(until([&] { return controller.controllerCount() == 1; }), QStringLiteral("Dialog controller disconnect was not handled"));
@@ -464,6 +496,7 @@ bool runCouchNavigationContract(QQuickWindow* window, ControllerInput& controlle
     pad.button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 370);
     require(grid->property("currentIndex").toInt() >= 2, QStringLiteral("Held D-pad did not repeat"));
     const int releasedIndex = grid->property("currentIndex").toInt();
+    // Wait beyond a repeat interval to detect any repeat that escaped release.
     settle(150);
     require(grid->property("currentIndex").toInt() == releasedIndex, QStringLiteral("D-pad repeated after release"));
     pad.button(SDL_GAMEPAD_BUTTON_NORTH);
@@ -612,7 +645,7 @@ struct Sweep {
   void press(int key) { pad.direction(key, false); }
 
   void surface(const QString& name, QQuickItem* container) {
-    settle(60);
+    syncLayout(window);
     if (!container || !shown(container)) { failures << QStringLiteral("%1: not shown").arg(name); return; }
     auto items = focusables(container);
     if (items.isEmpty()) { failures << QStringLiteral("%1: nothing to focus").arg(name); return; }
@@ -634,7 +667,7 @@ struct Sweep {
         QMetaObject::invokeMethod(window, "revealNavigationItem",
                                   Q_ARG(QVariant, QVariant::fromValue<QObject*>(container)),
                                   Q_ARG(QVariant, QVariant::fromValue<QObject*>(source)));
-        settle(5);
+        flushEvents();
         if (!within(window->activeFocusItem(), source)) break;  // Not focusable after all.
         auto* scroll = scrollAncestor(source);
         press(key);
@@ -711,7 +744,7 @@ struct Sweep {
   // the page. The checks above only see a skip when the skipped control sits in line, and Up
   // from a button at the left passed every row whose button sits at the right.
   void rows(const QString& name, QQuickItem* container, QQuickItem* content) {
-    settle(60);
+    flushEvents();
     QList<QQuickItem*> items;
     for (auto* item : focusables(container))
       if (within(item, content)) items.append(item);
@@ -745,7 +778,7 @@ struct Sweep {
       QMetaObject::invokeMethod(window, "revealNavigationItem",
                                 Q_ARG(QVariant, QVariant::fromValue<QObject*>(container)),
                                 Q_ARG(QVariant, QVariant::fromValue<QObject*>(item)));
-      settle(5);
+      flushEvents();
     };
     for (int key : {Qt::Key_Down, Qt::Key_Up}) {
       const int step = key == Qt::Key_Down ? 1 : -1;
@@ -783,11 +816,11 @@ bool runCouchNavigationSweep(QQuickWindow* window, ControllerInput& controller) 
     Sweep sweep{window, pad, {}};
     const auto open = [&](const char* property, bool value) {
       window->setProperty(property, value);
-      settle(80);
+      flushEvents();
     };
     const auto back = [&](const QString& what, const std::function<bool()>& expected) {
       pad.button(SDL_GAMEPAD_BUTTON_EAST);
-      settle(80);
+      flushEvents();
       if (!expected())
         sweep.failures << QStringLiteral("Back from %1 went to the wrong place: home=%2 settings=%3 stats=%4 details=%5 focus=%6")
                               .arg(what).arg(window->property("homeOpen").toBool())
@@ -827,7 +860,7 @@ bool runCouchNavigationSweep(QQuickWindow* window, ControllerInput& controller) 
       for (const char* status : {"gameModeShortcutStatus", "gameModeGuideButtonStatus",
                                  "homeButtonOpensGuideStatus"})
         item(status)->setVisible(true);
-      settle(40);
+      flushEvents();
     };
     // Highlights hides its length and shortcut rows while highlights are off or Hyprland is
     // missing, and Streaming turns its rows off without Sunshine. Shown, they are walked too.
@@ -846,7 +879,7 @@ bool runCouchNavigationSweep(QQuickWindow* window, ControllerInput& controller) 
       shortcut->setEnabled(true);
       shortcut->parentItem()->setVisible(true);
       item("clipShortcutStatus")->setVisible(true);
-      settle(40);
+      flushEvents();
     };
     const auto showStreamingRows = [&] {
       for (const char* button : {"sunshineOmakadeButton", "sunshineGamesButton"})
@@ -854,19 +887,19 @@ bool runCouchNavigationSweep(QQuickWindow* window, ControllerInput& controller) 
       auto* update = item("sunshineUpdateButton");
       update->setEnabled(true);
       update->parentItem()->setVisible(true);
-      settle(40);
+      flushEvents();
     };
     const auto openSubpage = [&](const char* property, const QVariant& value) {
       settings->setProperty(property, value);
       QMetaObject::invokeMethod(settings, "pageChanged");
-      settle(80);
+      syncLayout(window);
     };
     const QVariantList sections = settings->property("sections").toList();
     for (const QVariant& entry : sections) {
       const auto page = entry.toMap();
       const QString name = QStringLiteral("Settings > %1").arg(page.value("label").toString());
       QMetaObject::invokeMethod(settings, "chooseSection", Q_ARG(QVariant, page.value("section")));
-      settle(80);
+      flushEvents();
       const int section = page.value("section").toInt();
       if (section == 3) showGameModeRows();
       if (section == 8) showHighlightRows();
@@ -934,15 +967,15 @@ bool runCouchNavigationSweep(QQuickWindow* window, ControllerInput& controller) 
         require(until([&] { return window->property("diagnosticsOpen").toBool(); }),
                 QStringLiteral("Home SETTINGS did not open Settings"));
         QMetaObject::invokeMethod(settings, "chooseSection", Q_ARG(QVariant, page.value("section")));
-        settle(80);
+        syncLayout(window);
         const auto controls = focusables(settings);
         if (index >= controls.size()) {
           window->setProperty("diagnosticsOpen", false);
-          settle(80);
+          flushEvents();
           break;
         }
         controls[index]->forceActiveFocus(Qt::TabFocusReason);
-        settle(10);
+        flushEvents();
         const QString from = describe(window->activeFocusItem());
         back(QStringLiteral("Settings > %1 at %2, opened from Home").arg(page.value("label").toString(), from), [&] {
           return !window->property("diagnosticsOpen").toBool() && window->property("homeOpen").toBool();
@@ -955,7 +988,7 @@ bool runCouchNavigationSweep(QQuickWindow* window, ControllerInput& controller) 
           window->setProperty("diagnosticsOpen", false);
         }
         window->setProperty("homeOpen", true);
-        settle(40);
+        flushEvents();
       }
     }
     QMetaObject::invokeMethod(home, "focusHome");

@@ -8,6 +8,12 @@ add_test(NAME omakade_tv_game_launcher
 
 qt_add_executable(omakade_core_tests
   CoreTests.cpp
+  CoreTests.h
+  CoreTestsArtwork.cpp
+  CoreTestsEmulators.cpp
+  CoreTestsLaunchers.cpp
+  CoreTestsLibrary.cpp
+  CoreTestsSessions.cpp
 )
 target_compile_definitions(omakade_core_tests PRIVATE
   OMAKADE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
@@ -128,10 +134,12 @@ target_link_libraries(omakade_core_tests PRIVATE
 )
 
 add_dependencies(omakade_core_tests omakade-sessiond omakade-uitest)
-add_test(NAME omakade_core_tests COMMAND omakade_core_tests)
-set_tests_properties(omakade_core_tests PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-)
+foreach(shard RANGE 0 4)
+  add_test(NAME omakade_core_tests_${shard}
+    COMMAND omakade_core_tests --test-shard=${shard})
+  set_tests_properties(omakade_core_tests_${shard} PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
 
 add_test(NAME omakade_qml_smoke COMMAND omakade --smoke-test)
 set_tests_properties(omakade_qml_smoke PROPERTIES

@@ -75,6 +75,19 @@ public:
     // Recovery could not read its record and set it aside instead of undoing a session.
     bool setAside = false;
   };
+  struct Timings {
+    int pollStepMs = 250;
+    // Omakade's placeholder maps within a frame or two.
+    int placeholderWaitMs = 1500;
+    int placeholderStepMs = 40;
+    // Cold starts can request Game Mode before the compositor has mapped the window.
+    int windowWaitMs = 3000;
+    // Televisions can take several seconds to accept a mode once enabled.
+    int outputWaitMs = 10000;
+    // An HDMI sink only appears once its display is live.
+    int sinkWaitMs = 8000;
+  };
+
   using Sleep = std::function<void(int milliseconds)>;
   using OwnerAlive = std::function<bool(qint64 pid)>;
   // Shows or hides the placeholder window. Called from the worker thread, so it must not
@@ -87,6 +100,8 @@ public:
   GameModeController(GameModeCompositor* compositor, GameModeAudio* audio,
                      GameModeNotifications* notifications, const QString& statePath,
                      Sleep sleep = {}, OwnerAlive ownerAlive = {});
+
+  void setTimings(Timings timings) { m_timings = timings; }
 
   // Without one, the window is moved to Game Mode and back and the compositor decides
   // where it lands on return.
@@ -152,7 +167,7 @@ private:
   void visibility(bool visible) const;
 
   [[nodiscard]] bool waitFor(const std::function<bool()>& ready, int timeoutMs,
-                             int stepMs = 250) const;
+                             int stepMs) const;
   void showPlaceholder(bool visible) const;
 
   GameModeCompositor* m_compositor = nullptr;
@@ -161,6 +176,7 @@ private:
   QString m_statePath;
   Sleep m_sleep;
   OwnerAlive m_ownerAlive;
+  Timings m_timings;
   Placeholder m_placeholder;
   GameModeState m_state;
   GameModeSettings m_sessionSettings;

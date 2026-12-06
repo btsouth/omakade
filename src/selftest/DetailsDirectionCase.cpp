@@ -7,7 +7,6 @@
 
 #include <QCoreApplication>
 #include <QDebug>
-#include <QEventLoop>
 #include <QFont>
 #include <QGuiApplication>
 #include <QQmlContext>
@@ -38,7 +37,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
   // up off "SEARCH IGDB" on the BACK button at the top of the page, because the spatial
   // search took any candidate in the half plane over no candidate at all. Staying put is
   // the right answer when nothing is really in that direction.
-  QTimer::singleShot(300, &application, [&application, rootWindow, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &controller] {
     QMetaObject::invokeMethod(rootWindow, "openGame", Q_ARG(QVariant, 0));
     // Wait for the section to be laid out rather than guessing at a delay. Fixed timers
     // pass alone and fail when the suite runs everything at once.
@@ -223,7 +222,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
         }
         // Closing the on-screen keyboard and popup schedules layout polish. Check the
         // underlying page after that polish, not its intermediate row positions.
-        QTimer::singleShot(50, &application, [rootWindow, &application, item] {
+        afterTestFrame(rootWindow, [rootWindow, &application, item] {
         auto* statusLayout = item("statusLayout");
         if (statusLayout && statusLayout->property("columns").toInt() == 5) {
           qreal rowY = -1;
@@ -344,11 +343,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
           application.exit(EXIT_FAILURE);
           return;
         }
-        {
-          QEventLoop actionLayout;
-          QTimer::singleShot(50, &actionLayout, &QEventLoop::quit);
-          actionLayout.exec();
-        }
+        waitForTestFrame(qobject_cast<QQuickWindow*>(rootWindow));
         if (const QString clipped = clippedDetailAction(content, actionGrid); !clipped.isEmpty()) {
           qCritical() << "The five-button action layout clipped" << clipped
                       << "at width" << content->width() << "scale" << details->property("uiScale")

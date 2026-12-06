@@ -2,11 +2,20 @@
 
 #include <QString>
 
+#include <functional>
+
 class ControllerInput;
 class QQuickItem;
 class QQuickWindow;
+class QWindow;
 
 // Helpers the self-tests and navigation checks share.
+
+// Run after Qt Quick has polished and presented the window. The queued callback
+// can safely drive QML or grab the window. A missing frame fails the fixture.
+void afterTestFrame(QWindow* window, std::function<void()> action);
+void waitForTestFrame(QQuickWindow* window);
+bool waitForTestCondition(const std::function<bool()>& ready, int timeoutMs);
 
 // Adapter for table-driven pad self-tests. Keyboard checks use KeyboardTestInput directly.
 void requestControllerCommand(ControllerInput& controller, int key);

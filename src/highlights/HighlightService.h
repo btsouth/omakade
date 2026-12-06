@@ -38,6 +38,8 @@ public:
     std::function<qint64()> now = [] { return QDateTime::currentSecsSinceEpoch(); };
     // Where the Steam client keeps achievement stats, watched for unlocks during play.
     QStringList steamStatsDirectories;
+    int retryBaseMs = 5000;
+    std::function<qint64()> nowMs = [] { return QDateTime::currentMSecsSinceEpoch(); };
   };
 
   struct Game {

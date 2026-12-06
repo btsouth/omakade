@@ -75,6 +75,7 @@ public:
   // Asks the recorded process to exit, then reports it as stopping until the
   // session closes. forceStopSession is the escalation for a game that ignores
   // the polite request. Both verify the recorded process identity first.
+  void setStopGraceMs(int milliseconds) { m_stopGraceMs = milliseconds; }
   Q_INVOKABLE bool stopSession(qint64 pid, qint64 procStart);
   Q_INVOKABLE bool forceStopSession(qint64 pid, qint64 procStart);
   static bool recorderOwnsDatabase(const QString& databasePath);
@@ -114,6 +115,8 @@ signals:
 
 private:
   QElapsedTimer m_stopClock;
+  // Time a game gets to act on a graceful stop before the view offers force.
+  int m_stopGraceMs = 8000;
   struct StopAttempt {
     qint64 procStart = -1;
     qint64 deadline = 0;

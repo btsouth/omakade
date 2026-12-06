@@ -135,6 +135,7 @@ private:
   QString m_grabWarning;
   GuidePlugin::Paths m_pluginPaths;
   bool m_forceReady = false;
+  int m_quitPollMs = 200;
   QLocalServer m_server;
   QTimer m_poll;
   struct Command { QStringList arguments; std::function<void(bool, QByteArray)> done; };

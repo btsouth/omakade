@@ -52,8 +52,54 @@
 #include <csignal>
 #include <functional>
 #include <memory>
+#include <utility>
 
 namespace SelfTest {
+
+namespace {
+
+constexpr char pendingStages[] = "pendingRenderStages";
+
+std::function<void()> trackRenderStage(QQuickWindow* window, std::function<void()> action) {
+  window->setProperty(pendingStages, window->property(pendingStages).toInt() + 1);
+  return [window, action = std::move(action)] {
+    action();
+    window->setProperty(pendingStages, window->property(pendingStages).toInt() - 1);
+  };
+}
+
+void runRenderStage(int delay, QQuickWindow* window, std::function<void()> action) {
+  QTimer::singleShot(delay, window, trackRenderStage(window, std::move(action)));
+}
+
+void runRenderStage(QQuickWindow* window, std::function<void()> action) {
+  afterTestFrame(window, trackRenderStage(window, std::move(action)));
+}
+
+struct RenderLayoutItem {
+  const QQuickItem* item;
+  QRectF bounds;
+  qreal opacity;
+  qreal scale;
+  bool operator==(const RenderLayoutItem&) const = default;
+};
+
+void recordRenderLayout(QQuickItem* item, bool continuousMotion,
+                        QList<RenderLayoutItem>& layout, bool& imageLoading) {
+  const bool visible = item->isVisible();
+  // Details paints this hidden source into its Canvas.
+  if ((visible || item->objectName() == QStringLiteral("detailsHero")) &&
+      item->inherits("QQuickImageBase") && item->property("status").toInt() == 2)
+    imageLoading = true; // Image.Loading
+  if (!visible) return;
+
+  layout.append({item, QRectF(continuousMotion ? QPointF{} : item->position(), item->size()),
+                 item->opacity(), continuousMotion ? 1.0 : item->scale()});
+  for (auto* child : item->childItems())
+    recordRenderLayout(child, continuousMotion, layout, imageLoading);
+}
+
+} // namespace
 
 std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   QGuiApplication& application = *app.application;
@@ -173,7 +219,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     }
     if (renderOverlay.startsWith(QStringLiteral("stop-game"))) {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
-      QTimer::singleShot(160, quickWindow, [quickWindow, renderOverlay, &application, &gameStop] {
+      runRenderStage(quickWindow, [quickWindow, renderOverlay, &application, &gameStop] {
         auto* details = quickWindow->findChild<QObject*>(QStringLiteral("gameDetails"));
         auto* button = quickWindow->findChild<QQuickItem*>(QStringLiteral("stopGameButton"));
         if (!details || !button) {
@@ -196,7 +242,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           return;
         }
         QMetaObject::invokeMethod(button, "clicked");
-        QTimer::singleShot(140, quickWindow, [quickWindow, renderOverlay, &application, &gameStop] {
+        runRenderStage(quickWindow, [quickWindow, renderOverlay, &application, &gameStop] {
           auto* panel = quickWindow->findChild<QObject*>(QStringLiteral("detailgameStopPanel"));
           auto* cancel =
               quickWindow->findChild<QQuickItem*>(QStringLiteral("detailcancelStop"));
@@ -227,8 +273,10 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           QMetaObject::invokeMethod(confirm, "clicked");
-          QTimer::singleShot(220, quickWindow, [quickWindow, &application] {
-            auto* panel = quickWindow->findChild<QObject*>(QStringLiteral("detailgameStopPanel"));
+          runRenderStage(quickWindow, [quickWindow, panel, &application] {
+            waitForTestCondition([panel] {
+              return !panel->property("resultMessage").toString().isEmpty();
+            }, 220);
             if (!panel || panel->property("resultMessage").toString().isEmpty()) {
               qCritical() << "Stopping a game reported no result";
               application.exit(EXIT_FAILURE);
@@ -252,7 +300,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       });
     }
     if (renderOverlay.startsWith(QStringLiteral("stop-all"))) {
-      QTimer::singleShot(160, quickWindow, [quickWindow, &application] {
+      runRenderStage(quickWindow, [quickWindow, &application] {
         // The entry lives in the library actions popup, which is created when it
         // is first opened, so the entry is checked after opening it.
         auto* more = quickWindow->findChild<QQuickItem*>(QStringLiteral("libraryMoreButton"));
@@ -262,7 +310,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           return;
         }
         QMetaObject::invokeMethod(more, "clicked");
-        QTimer::singleShot(140, quickWindow, [quickWindow, &application] {
+        runRenderStage(quickWindow, [quickWindow, &application] {
           auto* menu = quickWindow->findChild<QObject*>(QStringLiteral("libraryActions"));
           auto* entry = quickWindow->findChild<QObject*>(QStringLiteral("stopAllGamesButton"));
           if (!menu || !entry || !menu->property("opened").toBool() ||
@@ -272,7 +320,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           QMetaObject::invokeMethod(entry, "clicked");
-          QTimer::singleShot(160, quickWindow, [quickWindow, &application] {
+          runRenderStage(quickWindow, [quickWindow, &application] {
             auto* panel = quickWindow->findChild<QObject*>(QStringLiteral("allgameStopPanel"));
             auto* cancel = quickWindow->findChild<QQuickItem*>(QStringLiteral("allcancelStop"));
             if (!panel || !cancel || !panel->property("opened").toBool() ||
@@ -281,6 +329,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               application.exit(EXIT_FAILURE);
               return;
             }
+            waitForTestCondition([panel] {
+              return panel->property("games").toList().size() >= 2;
+            }, 2000);
             if (panel->property("games").toList().size() < 2) {
               qCritical() << "The stop-all confirmation did not list every running game"
                           << panel->property("games").toList().size();
@@ -291,14 +342,18 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       });
     }
     if (renderOverlay.startsWith(QStringLiteral("library-reflow"))) {
-      auto* timer = new QTimer(quickWindow);
-      timer->setInterval(140);
+      auto* driver = new QObject(quickWindow);
       auto step = std::make_shared<int>(0);
-      QObject::connect(timer, &QTimer::timeout, quickWindow,
-                       [quickWindow, timer, step, renderOverlay, &library, &preferences, &application] {
+      QObject::connect(quickWindow, &QQuickWindow::frameSwapped, driver,
+                       [quickWindow, driver, step, renderOverlay, &library, &preferences, &application] {
+        if (quickWindow->property("libraryReflowComplete").toBool()) return;
+        quickWindow->update();
         auto* grid = quickWindow->findChild<QQuickItem*>("libraryGrid");
         auto* content = grid ? grid->property("contentItem").value<QQuickItem*>() : nullptr;
         if (!grid || !content) { application.exit(EXIT_FAILURE); return; }
+        // The Details transition fades the desktop grid out. Exercise changes
+        // behind it only once it is hidden, and returns only once the grid shows.
+        if (grid->isVisible() == quickWindow->property("detailOpen").toBool()) return;
         // A delegate that has not been positioned by the grid yet sits at the
         // origin, where it would read as an overlap with whatever is already at
         // (0,0). That is a layout that has not happened, not a layout that is
@@ -331,13 +386,13 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               qCritical() << "Library delegates overlap after resize/filter" << *step
                           << placed.at(other).first->property("index") << placed.at(other).second
                           << placed.at(index).second;
-              application.exit(EXIT_FAILURE); timer->stop(); return;
+              application.exit(EXIT_FAILURE); driver->deleteLater(); return;
             }
           }
         }
         if (*step == 48) {
           quickWindow->setProperty("libraryReflowComplete", true);
-          timer->stop(); return;
+          driver->deleteLater(); return;
         }
         const int widths[] = {1255, 2024, 927, 1600, 600, 2039};
         const int n = (*step)++;
@@ -366,7 +421,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             if (!library.recordLaunch(row, game.value("source").toString(),
                                       game.value("runner").toString(), game.value("appId").toString())) {
               qCritical() << "Could not record isolated launch";
-              application.exit(EXIT_FAILURE); timer->stop(); return;
+              application.exit(EXIT_FAILURE); driver->deleteLater(); return;
             }
           } else {
             library.setMode(LibraryFilterModel::Mode::All);
@@ -374,8 +429,8 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
           grid->setProperty("contentY", grid->property("originY"));
         }
-      });
-      timer->start();
+      }, Qt::QueuedConnection);
+      quickWindow->update();
     }
     if (renderOverlay == QStringLiteral("couch-grid-small")) preferences.setCouchCoverSize(60);
     if (renderOverlay == QStringLiteral("couch-grid-large")) preferences.setCouchCoverSize(160);
@@ -415,7 +470,12 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         libraryRepair.setSource(QStringLiteral("Manual"));
         libraryRepair.setReason(runtimeProblem ? QStringLiteral("runtime")
                                                : QStringLiteral("missing-file"));
-        QTimer::singleShot(700, quickWindow, [quickWindow, id, runtimeProblem, &libraryRepair, &application] {
+        runRenderStage(quickWindow, [quickWindow, id, runtimeProblem, &libraryRepair, &application] {
+          waitForTestCondition([&libraryRepair, id, runtimeProblem] {
+            return libraryRepair.current().value(QStringLiteral("appId")).toString() == id &&
+                   libraryRepair.current().value(QStringLiteral("reasons")).toStringList().contains(
+                       runtimeProblem ? QStringLiteral("runtime") : QStringLiteral("missing-file"));
+          }, 4000);
           if (libraryRepair.current().value(QStringLiteral("appId")).toString() != id ||
               !libraryRepair.current().value(QStringLiteral("reasons")).toStringList().contains(
                   runtimeProblem ? QStringLiteral("runtime") : QStringLiteral("missing-file"))) {
@@ -433,7 +493,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           QMetaObject::invokeMethod(edit, "clicked");
-          QTimer::singleShot(100, quickWindow, [quickWindow, id, &application] {
+          runRenderStage(quickWindow, [quickWindow, id, &application] {
             auto* editor = quickWindow->findChild<QObject*>(QStringLiteral("manualGameEditor"));
             if (!editor || !editor->property("visible").toBool() ||
                 editor->property("entryId").toString() != id) {
@@ -476,8 +536,14 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             key = unifiedGames.reviewGame(row).value(QStringLiteral("metadataKey")).toString();
             break;
           }
-        QTimer::singleShot(700, quickWindow, [quickWindow, key, newPath, &libraryRepair,
+        runRenderStage(quickWindow, [quickWindow, key, newPath, &libraryRepair,
                                               &application, &controller] {
+          waitForTestCondition([&libraryRepair, key] {
+            return !key.isEmpty() &&
+                   libraryRepair.current().value(QStringLiteral("metadataKey")).toString() == key &&
+                   libraryRepair.current().value(QStringLiteral("reasons")).toStringList().contains(
+                       QStringLiteral("missing-file"));
+          }, 4000);
           if (key.isEmpty() ||
               libraryRepair.current().value(QStringLiteral("metadataKey")).toString() != key ||
               !libraryRepair.current().value(QStringLiteral("reasons")).toStringList().contains(
@@ -488,7 +554,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
           QMetaObject::invokeMethod(quickWindow, "openRepairRelocation",
                                     Q_ARG(QVariant, key), Q_ARG(QVariant, newPath));
-          QTimer::singleShot(100, quickWindow, [quickWindow, &application, &controller] {
+          runRenderStage(quickWindow, [quickWindow, &application, &controller] {
           QCoreApplication::processEvents();
           const auto item = [quickWindow](const QString& name) {
             return findVisualItem(quickWindow->contentItem(), name);
@@ -545,9 +611,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
           auto* overlay = item(QStringLiteral("libraryRepairRelocationPreview"));
           quickWindow->requestActivate();
-          QEventLoop activation;
-          QTimer::singleShot(40, &activation, &QEventLoop::quit);
-          activation.exec();
+          waitForTestCondition([quickWindow] { return quickWindow->isActive(); }, 40);
           for (bool forward : {true, false}) {
             confirm->forceActiveFocus();
             for (int step = 0; step < 8; ++step) {
@@ -574,8 +638,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       quickWindow->setProperty("repairOpen", true);
       if (renderOverlay == "library-repair-controls") {
         const QString key = libraryRepair.current().value("metadataKey").toString();
-        QTimer::singleShot(100, quickWindow,
-                           [quickWindow, key, &libraryRepair, metadata = gameMetadata.get(),
+        runRenderStage(quickWindow, [quickWindow, key, &libraryRepair, metadata = gameMetadata.get(),
                             &application, &controller, repairNavigationFixture] {
           if (repairNavigationFixture) {
             const QStringList initialReasons =
@@ -661,7 +724,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
           QMetaObject::invokeMethod(quickWindow, "openRepairGame",
                                     Q_ARG(QVariant, QStringLiteral("identity")));
-          QTimer::singleShot(100, quickWindow, [quickWindow, key, &libraryRepair, metadata,
+          runRenderStage(quickWindow, [quickWindow, key, &libraryRepair, metadata,
                                                 &application] {
             auto* panel = quickWindow->findChild<QObject*>(QStringLiteral("identifyGamePanel"));
             if (!panel || !panel->property("opened").toBool() ||
@@ -677,7 +740,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             }
             QMetaObject::invokeMethod(panel, "close");
             QMetaObject::invokeMethod(quickWindow, "closeDetails");
-            QTimer::singleShot(100, quickWindow, [quickWindow, key, &libraryRepair, metadata,
+            runRenderStage(quickWindow, [quickWindow, key, &libraryRepair, metadata,
                                                   &application] {
               if (!quickWindow->property("repairOpen").toBool() ||
                   libraryRepair.current().value("metadataKey").toString() != key ||
@@ -693,7 +756,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     }
     if (renderOverlay.startsWith("launch-setup")) {
       QMetaObject::invokeMethod(quickWindow,"openGame",Q_ARG(QVariant,0));
-      QTimer::singleShot(120,quickWindow,[quickWindow,renderOverlay,&application] {
+      runRenderStage(quickWindow, [quickWindow,renderOverlay,&application] {
         auto* details=quickWindow->findChild<QObject*>("gameDetails");
         auto* setup=quickWindow->findChild<QObject*>("launchSetupPanel");
         auto* launchSetupEntry=quickWindow->findChild<QQuickItem*>("launchSetupMenuButton");
@@ -716,7 +779,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           qCritical() << "Manage did not expose its Launch Setup entry";
           application.exit(EXIT_FAILURE); return;
         }
-        QTimer::singleShot(80, quickWindow, [quickWindow, details, setup, firstControl, save, renderOverlay, &application] {
+        runRenderStage(quickWindow, [quickWindow, details, setup, firstControl, save, renderOverlay, &application] {
             if (!setup->property("expanded").toBool() || !firstControl->hasActiveFocus()) {
               qCritical() << "Manage did not expand Launch Setup and focus its first control";
               application.exit(EXIT_FAILURE); return;
@@ -736,12 +799,12 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               if(!field) {application.exit(EXIT_FAILURE);return;}
               field->forceActiveFocus();
               deliverKeyboardTestKey(quickWindow, Qt::Key_Enter);
-              QTimer::singleShot(80,quickWindow,[quickWindow,field,&application] {
+              runRenderStage(quickWindow, [quickWindow,field,&application] {
                 if(!quickWindow->property("couchTextEntryOpen").toBool()) {
                   qCritical()<<"Launch setup field did not open controller text entry";application.exit(EXIT_FAILURE);return;
                 }
                 QMetaObject::invokeMethod(quickWindow,"closeCouchTextEntry",Q_ARG(QVariant,false));
-                QTimer::singleShot(60,quickWindow,[quickWindow,field,&application] {
+                runRenderStage(quickWindow, [quickWindow,field,&application] {
                   if(quickWindow->property("couchTextEntryOpen").toBool() || !field->hasActiveFocus() || !field->property("text").toString().isEmpty()) {
                     qCritical()<<"Canceling launch setup text entry lost focus or changed the core";application.exit(EXIT_FAILURE);
                   }
@@ -757,7 +820,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       QObject::connect(&launcher, &GameLauncher::gameRunningChanged, quickWindow, [quickWindow] {
         quickWindow->setProperty("heroicOwnedTracked", true);
       });
-      QTimer::singleShot(120, quickWindow, [quickWindow, &application, &launcher, &preferences,
+      runRenderStage(quickWindow, [quickWindow, &application, &launcher, &preferences,
                                            libraryDatabasePath, heroicOwnedDispatchLog,
                                            &heroicOwnedDispatchComplete] {
         auto* play = quickWindow->findChild<QQuickItem*>("playButton");
@@ -822,7 +885,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       });
     }
     if (renderOverlay == QStringLiteral("launch-feedback")) {
-      QTimer::singleShot(120, quickWindow, [quickWindow, &application] {
+      runRenderStage(quickWindow, [quickWindow, &application] {
         QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
         auto* play = quickWindow->findChild<QQuickItem*>("playButton");
         auto* feedback = quickWindow->findChild<QObject*>("launchFeedback");
@@ -834,7 +897,8 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           qCritical() << "Launch feedback was not immediate";
           application.exit(EXIT_FAILURE); return;
         }
-        QTimer::singleShot(150, quickWindow, [quickWindow, feedback, play, &application] {
+        runRenderStage(quickWindow, [quickWindow, feedback, play, &application] {
+          waitForTestCondition([feedback] { return !feedback->property("pending").toBool(); }, 150);
           auto* status = quickWindow->findChild<QQuickItem*>("launchStatusText");
           if (feedback->property("pending").toBool() || !feedback->property("failed").toBool()
               || !status || !status->isVisible() || !status->property("text").toString().contains("Demo games cannot be launched")
@@ -850,7 +914,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       // its log first, and gives focus back to Play when it closes.
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
       // After the details page has put focus on Play itself.
-      QTimer::singleShot(200, quickWindow, [quickWindow, &application, &launcher, &unifiedGames] {
+      runRenderStage(quickWindow, [quickWindow, &application, &launcher, &unifiedGames] {
         auto* play = quickWindow->findChild<QQuickItem*>("playButton");
         auto* feedback = quickWindow->findChild<QObject*>("launchFeedback");
         if (!play || !feedback || quickWindow->activeFocusItem() != play) {
@@ -887,7 +951,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                                {QStringLiteral("appId"), appId},
                                {QStringLiteral("logPath"), GameLauncher::launchLogPath(source, appId)}};
         emit launcher.gameClosedEarly(game);
-        QTimer::singleShot(200, quickWindow, [quickWindow, play, feedback, title, row, lastPlayed,
+        runRenderStage(quickWindow, [quickWindow, play, feedback, title, row, lastPlayed,
                                               &unifiedGames, &application] {
           auto* notice = quickWindow->findChild<QObject*>("launchClosedNotice");
           auto* text = quickWindow->findChild<QQuickItem*>("launchClosedText");
@@ -914,7 +978,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             application.exit(EXIT_FAILURE); return;
           }
           QMetaObject::invokeMethod(notice, "close");
-          QTimer::singleShot(200, quickWindow, [quickWindow, notice, play, &application] {
+          runRenderStage(quickWindow, [quickWindow, notice, play, &application] {
             if (quickWindow->activeFocusItem() != play) {
               qCritical() << "Closing the closed game notice did not return focus to Play";
               application.exit(EXIT_FAILURE); return;
@@ -926,20 +990,20 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     }
     if (renderOverlay == QStringLiteral("session-history-pages")) {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
-      QTimer::singleShot(120, quickWindow, [quickWindow, &application] {
+      runRenderStage(quickWindow, [quickWindow, &application] {
         auto* details = quickWindow->findChild<QObject*>("gameDetails");
         if (!details) { application.exit(EXIT_FAILURE); return; }
         details->setProperty("selectedInstallation", QVariantMap{{"source", "RetroArch"},
                              {"installPath", "/games/demo-0.nes"}, {"appId", "demo-0"}});
-        QTimer::singleShot(100, quickWindow, [quickWindow, details, &application] {
+        runRenderStage(quickWindow, [quickWindow, details, &application] {
           auto* button = findVisualItem(quickWindow->contentItem(), "playHistoryButton");
           if (!button || !button->isVisible()) { application.exit(EXIT_FAILURE); return; }
           QMetaObject::invokeMethod(button, "clicked");
-          QTimer::singleShot(100, quickWindow, [quickWindow, details, &application] {
+          runRenderStage(quickWindow, [quickWindow, details, &application] {
             auto* older = findVisualItem(quickWindow->contentItem(), "nextHistoryPage");
             if (!older || !older->isVisible()) { qCritical() << "Older history is unreachable"; application.exit(EXIT_FAILURE); return; }
             QMetaObject::invokeMethod(older, "clicked");
-            QTimer::singleShot(100, quickWindow, [quickWindow, details, &application] {
+            runRenderStage(quickWindow, [quickWindow, details, &application] {
               auto* newer = findVisualItem(quickWindow->contentItem(), "previousHistoryPage");
               auto* first = findVisualItem(quickWindow->contentItem(), "playHistoryEntry_0");
               auto* done = quickWindow->findChild<QQuickItem*>("playHistoryDoneButton");
@@ -972,9 +1036,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                                          {"launchTarget", "snes9x_libretro.so"}, {"appId", "demo-0"}});
         return true;
       };
-      QTimer::singleShot(120, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+      runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
         if (!useFixtureInstallation()) { application.exit(EXIT_FAILURE); return; }
-        QTimer::singleShot(150, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+        runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
           useFixtureInstallation();
           auto* details = quickWindow->findChild<QObject*>("gameDetails");
           auto* section = findVisualItem(quickWindow->contentItem(), "clipSection");
@@ -1030,13 +1094,13 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                         {"appId", "demo-0"}});
         return details->property("sessionHistoryPaths").toList().size() == 1;
       };
-      QTimer::singleShot(120, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+      runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
         auto* details = quickWindow->findChild<QObject*>("gameDetails");
         if (!details || !useFixtureInstallation()) {
           application.exit(EXIT_FAILURE);
           return;
         }
-        QTimer::singleShot(80, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+        runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
           auto* button = findVisualItem(quickWindow->contentItem(), "playHistoryButton");
           if (!button || !button->isVisible()) {
             qCritical() << "Play history was not available for the selected game";
@@ -1044,7 +1108,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           QMetaObject::invokeMethod(button, "clicked");
-          QTimer::singleShot(80, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+          runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
             auto* menu = quickWindow->findChild<QObject*>("playHistoryMenu");
             auto* done = quickWindow->findChild<QQuickItem*>("playHistoryDoneButton");
             auto* first = findVisualItem(quickWindow->contentItem(), "playHistoryEntry_0");
@@ -1069,7 +1133,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               return;
             }
             QMetaObject::invokeMethod(first, "clicked");
-            QTimer::singleShot(80, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+            runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
               auto* menu = quickWindow->findChild<QObject*>("playHistoryMenu");
               auto* cancel = quickWindow->findChild<QQuickItem*>("cancelHistoryDelete");
               auto* confirm = quickWindow->findChild<QObject*>("confirmHistoryDelete");
@@ -1082,7 +1146,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                 return;
               }
               QMetaObject::invokeMethod(confirm, "clicked");
-              QTimer::singleShot(120, quickWindow, [quickWindow, &application, useFixtureInstallation] {
+              runRenderStage(quickWindow, [quickWindow, &application, useFixtureInstallation] {
                 auto* menu = quickWindow->findChild<QObject*>("playHistoryMenu");
                 if (!useFixtureInstallation() || menu == nullptr ||
                     menu->property("message").toString() != QStringLiteral("Session removed.")) {
@@ -1373,7 +1437,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         // changes nothing: in Game Mode this control is the first thing Down from the
         // toolbar lands on, so two reflex presses must leave the game running.
         QMetaObject::invokeMethod(stop, "clicked");
-        QTimer::singleShot(150, quickWindow, [quickWindow, stopName, &application] {
+        runRenderStage(quickWindow, [quickWindow, stopName, &application] {
           auto* confirm = quickWindow->findChild<QObject*>(QStringLiteral("homeStopConfirm"));
           auto* keep = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeStopConfirmKeep"));
           auto* asked = findVisualItem(quickWindow->contentItem(), stopName);
@@ -1392,7 +1456,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           QMetaObject::invokeMethod(keep, "clicked");
-          QTimer::singleShot(150, quickWindow, [quickWindow, confirm, stopName, &application] {
+          runRenderStage(quickWindow, [quickWindow, confirm, stopName, &application] {
             auto* kept = findVisualItem(quickWindow->contentItem(), stopName);
             if (confirm->property("opened").toBool() || kept == nullptr ||
                 kept->property("text").toString() != QStringLiteral("STOP") || !kept->isEnabled()) {
@@ -1406,7 +1470,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               return;
             }
             QMetaObject::invokeMethod(kept, "clicked");
-            QTimer::singleShot(150, quickWindow, [quickWindow, stopName, &application] {
+            runRenderStage(quickWindow, [quickWindow, stopName, &application] {
               auto* yes = quickWindow->findChild<QQuickItem*>(QStringLiteral("homeStopConfirmStop"));
               if (yes == nullptr || !yes->isVisible()) {
                 qCritical() << "Now Playing STOP did not ask a second time";
@@ -1414,7 +1478,11 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                 return;
               }
               QMetaObject::invokeMethod(yes, "clicked");
-              QTimer::singleShot(150, quickWindow, [quickWindow, stopName, &application] {
+              runRenderStage(quickWindow, [quickWindow, stopName, &application] {
+                waitForTestCondition([quickWindow, &stopName] {
+                  auto* button = findVisualItem(quickWindow->contentItem(), stopName);
+                  return button && button->property("text").toString().startsWith("STOPPING");
+                }, 150);
                 auto* stopping = findVisualItem(quickWindow->contentItem(), stopName);
                 if (stopping == nullptr ||
                     !stopping->property("text").toString().startsWith(QStringLiteral("STOPPING")) ||
@@ -1438,7 +1506,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       // the toolbar. Both go through the store and Home's own recheck timer.
       quickWindow->setProperty("homeOpen", true);
       const QString databasePath = libraryDatabasePath;
-      QTimer::singleShot(0, quickWindow, [quickWindow, nowPlayingFixturePid, databasePath, &application] {
+      runRenderStage(0, quickWindow, [quickWindow, nowPlayingFixturePid, databasePath, &application] {
         const auto fail = [&application](const QString& message) {
           qCritical().noquote() << message;
           application.exit(EXIT_FAILURE);
@@ -1593,19 +1661,19 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     }
     if (renderOverlay.startsWith("save-backups")) {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
-      QTimer::singleShot(120, quickWindow, [quickWindow, renderOverlay, saveFixtureGame, &application] {
+      runRenderStage(quickWindow, [quickWindow, renderOverlay, saveFixtureGame, &application] {
         auto* details = quickWindow->findChild<QObject*>("gameDetails");
         if (!details) { application.exit(EXIT_FAILURE); return; }
         details->setProperty("selectedInstallation", QVariantMap{{"source", "RetroArch"},
             {"installPath", saveFixtureGame}, {"launchTarget", "snes9x_libretro.so"}, {"appId", "fixture"}});
         QMetaObject::invokeMethod(details, "showSaveBackups");
-        QTimer::singleShot(120, quickWindow, [quickWindow, renderOverlay, saveFixtureGame, &application] {
+        runRenderStage(quickWindow, [quickWindow, renderOverlay, saveFixtureGame, &application] {
           auto* menu = quickWindow->findChild<QObject*>("saveBackupsMenu");
           auto* version = findVisualItem(quickWindow->contentItem(), "saveBackupVersion_0");
           if (!menu || !menu->property("opened").toBool() || !version) { qCritical() << "Save backup list did not open with a selectable version"; application.exit(EXIT_FAILURE); return; }
           if (renderOverlay.endsWith("-delete")) {
             QMetaObject::invokeMethod(version, "clicked");
-            QTimer::singleShot(80, quickWindow, [quickWindow, menu, &application] {
+            runRenderStage(quickWindow, [quickWindow, menu, &application] {
               auto* cancel = quickWindow->findChild<QQuickItem*>("cancelSaveRestore");
               auto* remove = quickWindow->findChild<QObject*>("deleteSaveBackup");
               if (!cancel || !cancel->hasActiveFocus() || !remove ||
@@ -1614,7 +1682,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                 application.exit(EXIT_FAILURE); return;
               }
               QMetaObject::invokeMethod(remove, "clicked");
-              QTimer::singleShot(80, quickWindow, [quickWindow, menu, &application] {
+              runRenderStage(quickWindow, [quickWindow, menu, &application] {
                 auto* cancel = quickWindow->findChild<QQuickItem*>("cancelSaveRestore");
                 auto* confirm = quickWindow->findChild<QObject*>("confirmSaveRestore");
                 if (!cancel || !cancel->hasActiveFocus() || !confirm ||
@@ -1626,7 +1694,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             });
           } else if (renderOverlay.endsWith("-confirm")) {
             QMetaObject::invokeMethod(version, "clicked");
-            QTimer::singleShot(80, quickWindow, [quickWindow, menu, saveFixtureGame, renderOverlay, &application] {
+            runRenderStage(quickWindow, [quickWindow, menu, saveFixtureGame, renderOverlay, &application] {
               auto* cancel = quickWindow->findChild<QQuickItem*>("cancelSaveRestore");
               auto* confirm = quickWindow->findChild<QObject*>("confirmSaveRestore");
               if (!cancel || !cancel->hasActiveFocus() || !confirm || menu->property("pendingVersion").toString().isEmpty() || menu->property("pendingShared").toBool()!=renderOverlay.contains("shared")) {
@@ -1639,7 +1707,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                 qCritical() << "Save restore UI did not restore the selected fixture version";
                 application.exit(EXIT_FAILURE); return;
               }
-              QTimer::singleShot(80, quickWindow, [quickWindow] {
+              runRenderStage(quickWindow, [quickWindow] {
                 if (auto* latest = findVisualItem(quickWindow->contentItem(), "saveBackupVersion_0"))
                   QMetaObject::invokeMethod(latest, "clicked");
               });
@@ -1651,7 +1719,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     if (renderOverlay == QStringLiteral("library-empty-review")) {
       unifiedGames.setSourceEnabled("Demo", false);
       quickWindow->setProperty("homeOpen", false);
-      QTimer::singleShot(120, quickWindow, [quickWindow, &library, &application] {
+      runRenderStage(quickWindow, [quickWindow, &library, &application] {
         auto* view = quickWindow->findChild<QObject*>("libraryView");
         if (!view) { application.exit(EXIT_FAILURE); return; }
         library.setSourceFilters({"RetroArch", "Dolphin"});
@@ -1688,7 +1756,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       quickWindow->setProperty("homeOpen", true);
       home.refresh();
       for (int tick = 0; tick < 6; ++tick) {
-        QTimer::singleShot(200 + tick * 60, quickWindow, [quickWindow, &application] {
+        runRenderStage(200 + tick * 60, quickWindow, [quickWindow, &application] {
           auto* scroll = quickWindow->findChild<QQuickItem*>("homeList");
           if (!scroll) { application.exit(EXIT_FAILURE); return; }
           const auto point = scroll->mapToScene(QPointF(8, 8));
@@ -1702,7 +1770,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
         });
       }
-      QTimer::singleShot(1150, quickWindow, [quickWindow, &application] {
+      runRenderStage(1150, quickWindow, [quickWindow, &application] {
         auto* scroll = quickWindow->findChild<QQuickItem*>("homeList");
         const double position = scroll->property("contentY").toDouble();
         const double maximum = scroll->property("maximumScrollY").toDouble();
@@ -1715,7 +1783,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     if (renderOverlay == QStringLiteral("home-wheel")) {
       quickWindow->setProperty("homeOpen", true);
       home.refresh();
-      QTimer::singleShot(200, quickWindow, [quickWindow, &application, &preferences] {
+      runRenderStage(200, quickWindow, [quickWindow, &application, &preferences] {
         auto* scroll = quickWindow->findChild<QQuickItem*>("homeList");
         auto* screen = quickWindow->findChild<QQuickItem*>("homeScreen");
         if (!scroll || !screen) { application.exit(EXIT_FAILURE); return; }
@@ -1733,7 +1801,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           qCritical() << "Home wheel did not accumulate smooth movement";
           application.exit(EXIT_FAILURE); return;
         }
-        QTimer::singleShot(350, quickWindow, [quickWindow, scroll, screen, wheel, target, &application] {
+        runRenderStage(350, quickWindow, [quickWindow, scroll, screen, wheel, target, &application] {
           if (qAbs(scroll->property("contentY").toDouble() - target) > 1) {
             qCritical() << "Home wheel did not settle at its target" << scroll->property("contentY") << target;
             application.exit(EXIT_FAILURE); return;
@@ -1771,7 +1839,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           auto* first = quickWindow->findChild<QQuickItem*>("homeFeaturedOpen");
           QMetaObject::invokeMethod(screen, "reveal", Q_ARG(QVariant, QVariant::fromValue(first)));
           const double revealed = scroll->property("contentY").toDouble();
-          QTimer::singleShot(350, quickWindow, [scroll, revealed, &application] {
+          runRenderStage(350, quickWindow, [scroll, revealed, &application] {
             if (qAbs(scroll->property("contentY").toDouble() - revealed) > 1) {
               qCritical() << "Home wheel fought navigation reveal";
               application.exit(EXIT_FAILURE);
@@ -1782,13 +1850,13 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     }
     if (renderOverlay == QStringLiteral("home-delayed")) {
       const QSize originalSize = quickWindow->size();
-      QTimer::singleShot(250, quickWindow, [quickWindow] { quickWindow->setProperty("homeOpen", true); });
-      QTimer::singleShot(400, quickWindow, [quickWindow, &home] {
+      runRenderStage(250, quickWindow, [quickWindow] { quickWindow->setProperty("homeOpen", true); });
+      runRenderStage(400, quickWindow, [quickWindow, &home] {
         quickWindow->resize(820, 590);
         home.enqueue("Demo", "", "demo-9");
       });
-      QTimer::singleShot(550, quickWindow, [quickWindow] { quickWindow->setProperty("homeOpen", false); });
-      QTimer::singleShot(650, quickWindow, [quickWindow, originalSize] {
+      runRenderStage(550, quickWindow, [quickWindow] { quickWindow->setProperty("homeOpen", false); });
+      runRenderStage(650, quickWindow, [quickWindow, originalSize] {
         quickWindow->resize(originalSize);
         quickWindow->setProperty("homeOpen", true);
       });
@@ -1973,7 +2041,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       library.setSearchText("unmatched-home-original");
       quickWindow->setProperty("homeOpen", true);
       home.refresh();
-      QTimer::singleShot(180, quickWindow, [quickWindow, &home, &library, &application, &controller] {
+      runRenderStage(180, quickWindow, [quickWindow, &home, &library, &application, &controller] {
         auto* screen = quickWindow->findChild<QQuickItem*>("homeScreen");
         if (!screen || !screen->isVisible() || home.recent().isEmpty() ||
             home.queue().size() != 3) {
@@ -2188,7 +2256,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           application.exit(EXIT_FAILURE);
           return;
         }
-        QTimer::singleShot(80, quickWindow, [quickWindow, screen, &home, &application] {
+        runRenderStage(80, quickWindow, [quickWindow, screen, &home, &application] {
           const QVariant firstKey = "queue:" + home.queue().first().toMap().value("queueKey").toString();
           QMetaObject::invokeMethod(screen, "focusIdentity", Q_ARG(QVariant, firstKey));
           QMetaObject::invokeMethod(screen, "focusQueueActions", Q_ARG(QVariant, firstKey));
@@ -2230,7 +2298,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     if (renderOverlay == QStringLiteral("metadata-filters") ||
         renderOverlay == QStringLiteral("review-filters")) {
       const bool review = renderOverlay == QStringLiteral("review-filters");
-      QTimer::singleShot(120, quickWindow, [quickWindow, &application, review] {
+      runRenderStage(quickWindow, [quickWindow, &application, review] {
         auto* button = quickWindow->findChild<QQuickItem*>(review ? "reviewFilterButton" : "decadeFilterButton");
         auto* library = qmlContext(quickWindow)->contextProperty("Library").value<QObject*>();
         if (!button || !library) {
@@ -2242,7 +2310,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         if (filters) QMetaObject::invokeMethod(filters, "clicked");
         button->forceActiveFocus();
         deliverKeyboardTestKey(quickWindow, Qt::Key_Return);
-        QTimer::singleShot(120, quickWindow, [quickWindow, library, button, &application, review] {
+        runRenderStage(quickWindow, [quickWindow, library, button, &application, review] {
           deliverKeyboardTestKey(quickWindow, Qt::Key_Down);
           deliverKeyboardTestKey(quickWindow, Qt::Key_Return);
           if (library->property(review ? "reviewFilter" : "decadeFilter").toString().isEmpty() ||
@@ -2257,7 +2325,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           // Let the picker finish returning focus to the filters menu before reopening it.
-          QTimer::singleShot(120, quickWindow, [button] {
+          runRenderStage(quickWindow, [button] {
             QMetaObject::invokeMethod(button, "clicked");
           });
         });
@@ -2265,7 +2333,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     }
     if (renderOverlay.startsWith(QStringLiteral("game-info"))) {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
-      QTimer::singleShot(120, quickWindow, [quickWindow, renderOverlay, screenshotPath,
+      runRenderStage(quickWindow, [quickWindow, renderOverlay, screenshotPath,
                                            metadata = gameMetadata.get(), &application] {
         auto* section = quickWindow->findChild<QQuickItem*>("gameInfoSection");
         auto* details = quickWindow->findChild<QQuickItem*>("gameDetails");
@@ -2371,8 +2439,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         quickWindow->requestActivate();
         details->setProperty("showOrganizationControls", true);
         section->setProperty("entry", entry);
-        QTimer::singleShot(
-            100, quickWindow, [quickWindow, section, details, renderOverlay, &application] {
+        runRenderStage(quickWindow, [quickWindow, section, details, renderOverlay, &application] {
               auto* toggle = quickWindow->findChild<QQuickItem*>("descriptionToggle");
               auto* description = quickWindow->findChild<QQuickItem*>("gameDescription");
               if (renderOverlay == "game-info-native-port") {
@@ -2470,7 +2537,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                 QMouseEvent move(QEvent::MouseMove, scene, quickWindow->mapToGlobal(scene),
                                  Qt::NoButton, Qt::NoButton, Qt::NoModifier);
                 QCoreApplication::sendEvent(quickWindow, &move);
-                QTimer::singleShot(600, quickWindow, [quickWindow, rating, tooltip, show, missing, &application] {
+                runRenderStage(600, quickWindow, [quickWindow, rating, tooltip, show, missing, &application] {
                   if (tooltip->property("visible").toBool() != show || (missing && rating->isVisible())) {
                     qCritical() << "Rating tooltip hover boundary failed" << show << missing;
                     application.exit(EXIT_FAILURE); return;
@@ -2491,6 +2558,8 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
               }
               if (renderOverlay == "game-info-real") {
                 auto* hero = quickWindow->findChild<QQuickItem*>("detailsHero");
+                if (hero)
+                  waitForTestCondition([hero] { return hero->property("status").toInt() == 1; }, 1500);
                 if (!description || description->property("text").toString().isEmpty()
                     || !hero || hero->property("status").toInt() != 1) {
                   qCritical() << "Real game fixture is missing description or artwork";
@@ -2566,7 +2635,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                   entry["matchStatus"] = "Matched to IGDB";
                   if (!editor) { application.exit(EXIT_FAILURE); return; }
                   QQmlProperty::write(editor, "entry", entry);
-                  QTimer::singleShot(100, quickWindow, [quickWindow, editor, &application] {
+                  runRenderStage(quickWindow, [quickWindow, editor, &application] {
                     auto* titleField = quickWindow->findChild<QQuickItem*>("metadataTitleField");
                     if (editor->property("entry").toMap().value("igdbId").toInt() != 123 ||
                         !titleField || titleField->isVisible()) {
@@ -2578,7 +2647,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                 auto* panel = quickWindow->findChild<QObject*>("identifyGamePanel");
                 if (!panel || !QMetaObject::invokeMethod(panel, "open")) application.exit(EXIT_FAILURE);
                 if (renderOverlay.contains("late")) {
-                  QTimer::singleShot(180, quickWindow, [quickWindow, panel, &application] {
+                  runRenderStage(180, quickWindow, [quickWindow, panel, &application] {
                     auto* editor = quickWindow->findChild<QQuickItem*>("metadataEditor");
                     QVariantList covers;
                     for (int i = 0; i < 18; ++i) {
@@ -2587,9 +2656,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
                       covers.append(QVariantMap{{"id", i + 1}, {"url", "data:image/svg+xml;base64," + svg.toUtf8().toBase64()}});
                     }
                     QQmlProperty::write(editor, "coverChoices", covers);
-                    QTimer::singleShot(120, quickWindow, [quickWindow, panel, &application] {
+                    runRenderStage(120, quickWindow, [quickWindow, panel, &application] {
                       quickWindow->resize(quickWindow->width(), qMin(600, quickWindow->height()));
-                      QTimer::singleShot(80, quickWindow, [quickWindow, panel, &application] {
+                      runRenderStage(80, quickWindow, [quickWindow, panel, &application] {
                         auto* done = quickWindow->findChild<QQuickItem*>("metadataArtworkButton");
                         const qreal bottom = panel->property("y").toReal() + panel->property("height").toReal();
                         if (!done || !done->isVisible() || panel->property("y").toReal() < 23 ||
@@ -2790,7 +2859,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       });
     } else if (renderOverlay == "gog-folders") {
       quickWindow->setProperty("diagnosticsOpen", true);
-      QTimer::singleShot(120, quickWindow, [quickWindow] {
+      runRenderStage(quickWindow, [quickWindow] {
         auto* section = findVisualItem(quickWindow->contentItem(), "gogFoldersSection");
         auto* scroll = quickWindow->findChild<QQuickItem*>("settingsScroll");
         if (section && scroll) QMetaObject::invokeMethod(quickWindow, "revealInScrollView",
@@ -2799,7 +2868,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     } else if (renderOverlay == "linked-preference" ||
                renderOverlay == "linked-preference-missing") {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
-      QTimer::singleShot(120, quickWindow, [quickWindow] {
+      runRenderStage(quickWindow, [quickWindow] {
         auto* manage = findVisualItem(quickWindow->contentItem(), "detailManageButton");
         if (manage) QMetaObject::invokeMethod(manage, "clicked");
         auto* button = findVisualItem(quickWindow->contentItem(), "preferredInstallationButton");
@@ -2808,7 +2877,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       });
     } else if (renderOverlay == QStringLiteral("detail-manage")) {
       QMetaObject::invokeMethod(quickWindow, "openGame", Q_ARG(QVariant, 0));
-      QTimer::singleShot(180, quickWindow, [quickWindow] {
+      runRenderStage(quickWindow, [quickWindow] {
         auto* button = quickWindow->findChild<QQuickItem*>("detailManageButton");
         if (button) QMetaObject::invokeMethod(button, "clicked");
       });
@@ -2825,7 +2894,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       library.saveCurrentFilter(QStringLiteral("Short games for a quiet evening"));
       QMetaObject::invokeMethod(quickWindow, "openSavedFilters");
     } else if (renderOverlay == QStringLiteral("library-actions") || renderOverlay == QStringLiteral("library-sources") || renderOverlay == QStringLiteral("library-filters") || renderOverlay == QStringLiteral("library-view")) {
-      QTimer::singleShot(180, quickWindow, [quickWindow, renderOverlay, &application] {
+      runRenderStage(quickWindow, [quickWindow, renderOverlay, &application] {
         const char* name = renderOverlay == "library-sources" ? "sourcesMenuButton"
             : renderOverlay == "library-filters" ? "filtersMenuButton"
             : renderOverlay == "library-view" ? "viewMenuButton" : "libraryMoreButton";
@@ -2899,7 +2968,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       if (renderOverlay.startsWith("settings-recorder-") ||
           renderOverlay == QStringLiteral("settings") ||
           renderOverlay == QStringLiteral("couch-settings-bottom")) {
-        QTimer::singleShot(400, quickWindow, [quickWindow] {
+        runRenderStage(quickWindow, [quickWindow] {
           // Scroll to the end so the lower sections land in the capture.
           auto* scroll = quickWindow->findChild<QQuickItem*>(QStringLiteral("settingsScroll"));
           QObject* flickable =
@@ -2916,7 +2985,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
     } else if (renderOverlay.startsWith(QStringLiteral("cover-size"))) {
       if (renderOverlay.endsWith("small")) preferences.setCoverSize(60);
       if (renderOverlay.endsWith("large")) preferences.setCoverSize(160);
-      QTimer::singleShot(100, quickWindow, [quickWindow] {
+      runRenderStage(quickWindow, [quickWindow] {
         auto* popup = quickWindow->findChild<QObject*>(QStringLiteral("coverSizePopup"));
         if (popup) QMetaObject::invokeMethod(popup, "open");
       });
@@ -2944,12 +3013,6 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             Q_ARG(QVariant, QStringLiteral("Enter a value")));
       }
     }
-    const int renderDelay = renderOverlay == "home-full-queue" ? 6000
-                            : renderOverlay == "now-playing" ? 2400
-                            : renderOverlay.startsWith("library-reflow") ? 1000
-                            : renderOverlay.startsWith("home-wheel") ? 1300
-                            : renderOverlay == "library-repair-relocate" ? 1600
-                            : renderOverlay == "library-repair-manual" ? 1200 : 900;
     const auto render = [quickWindow, screenshotPath, renderOverlay, &application, &controller,
                          heroicOwnedFixture, &heroicOwnedDispatchComplete] {
       if (renderOverlay == "source-rescan" &&
@@ -3542,32 +3605,72 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       }
       application.quit();
     };
-    if (renderOverlay.startsWith(QStringLiteral("library-reflow")) || heroicOwnedFixture ||
-        renderOverlay.startsWith(QStringLiteral("now-playing"))) {
-      // Render once the fixture reports completion, with a bounded wait for dispatch, the
-      // Now Playing checks or the longer sequence of layout transitions.
-      auto waited = std::make_shared<QElapsedTimer>();
-      waited->start();
-      const char* doneProperty = renderOverlay == QStringLiteral("now-playing") ? "nowPlayingStopChecked"
-                                 : renderOverlay == QStringLiteral("now-playing-end") ? "nowPlayingEndChecked"
-                                                                                      : "libraryReflowComplete";
-      const int bound = heroicOwnedFixture ? 3000
-                        : renderOverlay == QStringLiteral("now-playing") ? 15000 : 30000;
-      auto poll = std::make_shared<std::function<void()>>();
-      *poll = [quickWindow, render, waited, poll, heroicOwnedFixture, &heroicOwnedDispatchComplete,
-               doneProperty, bound] {
-        const bool complete = heroicOwnedFixture ? heroicOwnedDispatchComplete
-                                                 : quickWindow->property(doneProperty).toBool();
-        if (!complete && waited->elapsed() < bound) {
-          QTimer::singleShot(100, quickWindow, *poll);
-          return;
-        }
-        render();
-      };
-      QTimer::singleShot(renderDelay, quickWindow, *poll);
-    } else {
-      QTimer::singleShot(renderDelay, quickWindow, render);
+    const char* doneProperty = nullptr;
+    int fixtureTimeout = 6000;
+    if (renderOverlay.startsWith(QStringLiteral("library-reflow"))) {
+      doneProperty = "libraryReflowComplete";
+      fixtureTimeout = 30000;
+    } else if (renderOverlay == QStringLiteral("now-playing")) {
+      doneProperty = "nowPlayingStopChecked";
+      fixtureTimeout = 15000;
+    } else if (renderOverlay == QStringLiteral("now-playing-end")) {
+      doneProperty = "nowPlayingEndChecked";
+      fixtureTimeout = 30000;
+    } else if (renderOverlay == QStringLiteral("home-full-queue")) {
+      doneProperty = "fullQueueChecked";
+    } else if (renderOverlay == QStringLiteral("source-rescan")) {
+      doneProperty = "sourceRescanComplete";
     }
+    if (heroicOwnedFixture) fixtureTimeout = 3000;
+
+    // Wait for asynchronous fixture work without forcing redraws. Every staged
+    // callback is tracked, including callbacks scheduled by earlier stages.
+    auto* poll = new QTimer(quickWindow);
+    auto fixtureElapsed = std::make_shared<QElapsedTimer>();
+    fixtureElapsed->start();
+    QObject::connect(poll, &QTimer::timeout, quickWindow,
+        [quickWindow, poll, render, renderOverlay, fixtureElapsed, fixtureTimeout,
+         doneProperty, heroicOwnedFixture, &heroicOwnedDispatchComplete, &application] {
+      const bool stagesPending = quickWindow->property(pendingStages).toInt() > 0;
+      const bool fixturePending = (doneProperty && !quickWindow->property(doneProperty).toBool()) ||
+                                  (heroicOwnedFixture && !heroicOwnedDispatchComplete);
+      const bool scanning = quickWindow->property("libraryScanning").toBool();
+      if (stagesPending || fixturePending || scanning) {
+        if (fixtureElapsed->elapsed() < fixtureTimeout) return;
+        poll->stop();
+        if (stagesPending || (scanning && !fixturePending)) {
+          qCritical() << "Render fixture did not settle before capture" << renderOverlay;
+          application.exit(EXIT_FAILURE);
+        } else {
+          render(); // Retain the fixture's specific completion diagnostic.
+        }
+        return;
+      }
+      poll->stop();
+
+      // Compare presented layouts after setup so a screenshot never races QML
+      // polish, a transition or artwork decoding on a loaded CI runner.
+      afterTestFrame(quickWindow, [quickWindow, render, renderOverlay, &application] {
+        QElapsedTimer layoutElapsed;
+        layoutElapsed.start();
+        const bool continuousMotion = renderOverlay == QStringLiteral("launching");
+        QList<RenderLayoutItem> previous;
+        while (layoutElapsed.elapsed() < 5000) {
+          QList<RenderLayoutItem> current;
+          bool imageLoading = false;
+          recordRenderLayout(quickWindow->contentItem(), continuousMotion, current, imageLoading);
+          if (quickWindow->isExposed() && !imageLoading && current == previous) {
+            render();
+            return;
+          }
+          previous = std::move(current);
+          waitForTestFrame(quickWindow);
+        }
+        qCritical() << "Render layout or artwork did not settle" << renderOverlay;
+        application.exit(EXIT_FAILURE);
+      });
+    });
+    poll->start(10);
   return std::nullopt;
 }
 

@@ -533,10 +533,11 @@ void ResidentGuideTests::failedProvisionRetries() {
   QFile::remove(fixture.config + "/omarchy/shell.json");
   const auto log = fixture.root.filePath("ensure.log"), ready = fixture.root.filePath("shell-ready");
   QVERIFY(writeTestFile(fixture.bin + "/hyprctl", "#!/bin/sh\n[ \"$2\" = activewindow ] && echo '{}' || echo '[]'\n", true));
-  QVERIFY(writeTestFile(fixture.bin + "/omarchy-shell", "#!/bin/sh\necho call >> '" + log.toUtf8() + "'\n[ -f '" + ready.toUtf8() + "' ] && echo ok || exit 1\n", true));
+  QVERIFY(writeTestFile(fixture.bin + "/omarchy-shell", "#!/bin/sh\n[ -f '" + ready.toUtf8() + "' ] && { echo ok; exit 0; }\necho failed >> '" + log.toUtf8() + "'\nexit 1\n", true));
   QProcess daemon; daemon.setProcessEnvironment(fixture.environment); daemon.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
   QVERIFY(daemon.waitForStarted()); const auto cleanup = qScopeGuard([&] { daemon.kill(); daemon.waitForFinished(); });
-  QTRY_VERIFY(QFileInfo::exists(log)); QTest::qWait(1800);
+  // The marker is written only once the shell has decided to fail the first attempt.
+  QTRY_VERIFY(QFileInfo(log).size() > 0);
   QVERIFY(writeTestFile(ready, "ready"));
   QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(fixture.root.filePath("state/omakade/guide-plugin-enabled")), 10000);
 }

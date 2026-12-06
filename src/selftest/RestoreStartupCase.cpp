@@ -5,6 +5,7 @@
 #include "backup/BackupSnapshot.h"
 #include "backup/BackupStartup.h"
 #include "library/LibraryFilterModel.h"
+#include "selftest/SelfTestSupport.h"
 #include "theme/OmarchyTheme.h"
 
 #include <QDebug>
@@ -66,7 +67,7 @@ int testRestoreStartup(QGuiApplication& application, OmarchyTheme& theme, const 
           if (recovery->busy() || mode == "success" || handled) return;
           handled = true;
           sawError = recovery->canUndo() && recovery->message().contains("changed");
-          QTimer::singleShot(80, window, [&, window, recovery, fail] {
+          afterTestFrame(window, [&, window, recovery, fail] {
             auto* retry = window->findChild<QQuickItem*>("restoreRetryButton");
             auto* undo = window->findChild<QQuickItem*>("restoreUndoButton");
             if (!sawError || !retry || !undo || !retry->hasActiveFocus()) {
@@ -111,7 +112,7 @@ int testRestoreStartup(QGuiApplication& application, OmarchyTheme& theme, const 
     QQuickWindow nextWindow;
     nextWindow.show();
     bool entered = false;
-    QTimer::singleShot(50, &application, [&] { entered = true; application.quit(); });
+    afterTestFrame(&nextWindow, [&] { entered = true; application.quit(); });
     application.exec();
     if (!entered) return EXIT_FAILURE;
   }

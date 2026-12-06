@@ -561,6 +561,15 @@ private:
   FakeAudio m_audio;
   FakeNotifications m_notifications;
   int m_slept = 0;
+  // GameModeSession runs on a worker and really sleeps between polls.
+  static constexpr GameModeController::Timings kSessionTimings{
+      .pollStepMs = 10,
+      .placeholderWaitMs = 200,
+      .placeholderStepMs = 5,
+      .windowWaitMs = 250,
+      .outputWaitMs = 250,
+      .sinkWaitMs = 250,
+  };
 
   [[nodiscard]] QString statePath() const { return m_directory.filePath("game-mode-state.json"); }
 
@@ -573,6 +582,11 @@ private:
           m_audio.tick();
         },
         [ownerAlive](qint64) { return ownerAlive; });
+  }
+
+  [[nodiscard]] GameModeSession gameModeSession(const QString& settingsPath = {}) {
+    return GameModeSession(&m_compositor, &m_audio, &m_notifications, settingsPath,
+                           statePath(), nullptr, kSessionTimings);
   }
 
   // A desk monitor with Omakade on workspace 3, and a television that is off.
@@ -1074,7 +1088,7 @@ private slots:
 
   void sessionToggleRetainsLibraryAndShutdownEndsIt() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy entering(&session, &GameModeSession::entering);
     QSignalSpy parking(&session, &GameModeSession::parking);
     QSignalSpy parked(&session, &GameModeSession::parkedOnDesktop);
@@ -1111,7 +1125,7 @@ private slots:
 
   void sessionPreparesBeforeDesktopEffectsAndCancelsFailedResume() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     bool prepared = false;
     bool retainNavigation = false;
     bool capturedBeforePrepare = false;
@@ -1161,7 +1175,7 @@ private slots:
 
   void rejectedSessionParkPreservesEntrySnapshot() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy entered(&session, &GameModeSession::entered);
     QSignalSpy restored(&session, &GameModeSession::resumed);
     QSignalSpy leaving(&session, &GameModeSession::leaving);
@@ -1189,7 +1203,7 @@ private slots:
   void explicitEndQueuesAcrossBusySessionChanges() {
     QFETCH(int, change);
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy ended(&session, &GameModeSession::exited);
     if (change != 0) {
       session.enter();
@@ -1230,7 +1244,7 @@ private slots:
       }
     };
     m_compositor.beforeGameScan = [&] { ++gameScans; };
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);
     session.enter();
     QTRY_COMPARE(devices.size(), 2); // Transition plus its device refresh have finished.
@@ -1278,7 +1292,7 @@ private slots:
       }
     };
     m_compositor.beforeWindowFocus = [&] { ++focusCalls; };
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);
     session.enter();
     QTRY_COMPARE(devices.size(), 2);
@@ -1334,7 +1348,7 @@ private slots:
       }
     };
     m_compositor.beforeWindowFocus = [&] { ++focusCalls; };
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);
     session.enter();
     QTRY_COMPARE(devices.size(), 2);
@@ -1379,7 +1393,7 @@ private slots:
 
   void parkedScanPublishesFatalCleanup() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);
     session.enter();
     QTRY_COMPARE(devices.size(), 2);
@@ -1480,7 +1494,7 @@ private slots:
 
   void failedSessionExitDoesNotReplayFullscreenAfterWindowReturn() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);
     QSignalSpy failed(&session, &GameModeSession::failed);
     QSignalSpy resumed(&session, &GameModeSession::resumed);
@@ -2582,7 +2596,7 @@ private slots:
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(QJsonDocument(state.toJson()).toJson());
     file.close();
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QSignalSpy notices(&session, &GameModeSession::notice);
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);
     session.refresh();
@@ -3478,7 +3492,8 @@ private slots:
     LaunchHold hold(&compositor, GameModeController::workspace(),
                     [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; });
     hold.setPollInterval(10);
-    hold.setTimeout(1000);
+    constexpr int timeoutMs = 250;
+    hold.setTimeout(timeoutMs);
     // Held while Steam started in the background, before any launch.
     compositor.open({QStringLiteral("0x50"), 50, QStringLiteral("steam"), QStringLiteral("Sign in to Steam")});
     QSignalSpy released(&hold, &LaunchHold::released);
@@ -3490,14 +3505,14 @@ private slots:
     QElapsedTimer clock;
     clock.start();
     for (int window = 0; window < 3; ++window) {
-      QTest::qWait(600);
+      QTest::qWait(timeoutMs * 3 / 5);
       compositor.open({QStringLiteral("0x6%1").arg(window), 60 + window, QStringLiteral("heroic"),
                        QStringLiteral("Update %1").arg(window)});
       QTRY_COMPARE(hold.windows().size(), 2 + window);
       QVERIFY(released.isEmpty());
     }
     // Listed windows wait, however long a first-run update takes.
-    QTest::qWait(1500);
+    QTest::qWait(timeoutMs * 3 / 2);
     QVERIFY(released.isEmpty());
     QVERIFY(hold.active());
 
@@ -3508,7 +3523,7 @@ private slots:
     QTRY_VERIFY(hold.windows().isEmpty());
     clock.restart();
     QTRY_COMPARE(released.size(), 1);
-    QVERIFY(clock.elapsed() >= 800);
+    QVERIFY(clock.elapsed() >= timeoutMs * 4 / 5);
   }
 
   // Steam's Refresh Sign In window, by the strings in Steam's own files.
@@ -3853,7 +3868,8 @@ private slots:
     LaunchHold hold(&compositor, GameModeController::workspace(),
                     [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; });
     hold.setPollInterval(10);
-    hold.setTimeout(300);
+    constexpr int timeoutMs = 180;
+    hold.setTimeout(timeoutMs);
     QSignalSpy released(&hold, &LaunchHold::released);
     // A launch that opens nothing at all ends on its own.
     QVERIFY(hold.begin({{"source", "Heroic"}, {"appId", "Salt"}, {"title", "Celeste"}}));
@@ -3865,7 +3881,7 @@ private slots:
     QTRY_COMPARE(hold.windows().size(), 1);
     hold.present(QStringLiteral("0x80"));
     QTRY_VERIFY(hold.windows().isEmpty());
-    QTest::qWait(800);
+    QTest::qWait(timeoutMs * 8 / 3);
     QCOMPARE(released.size(), 1);
     QVERIFY(hold.active());
     // Signed in and closed: the time starts again from the return to the list.
@@ -3874,7 +3890,7 @@ private slots:
     clock.start();
     hold.returnToLibrary();
     QTRY_COMPARE(released.size(), 2);
-    QVERIFY(clock.elapsed() >= 250);
+    QVERIFY(clock.elapsed() >= timeoutMs * 5 / 6);
   }
 
   void launchHoldShowsTheGameAndReturnsTheRest() {
@@ -3947,7 +3963,8 @@ private slots:
     LaunchHold hold(&compositor, GameModeController::workspace(),
                     [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; });
     hold.setPollInterval(10);
-    hold.setTimeout(1500);
+    constexpr int timeoutMs = 300;
+    hold.setTimeout(timeoutMs);
     QSignalSpy released(&hold, &LaunchHold::released);
     QVERIFY(hold.begin({{"source", "Heroic"}, {"appId", "Salt"}, {"title", "Celeste"}}));
     compositor.open({QStringLiteral("0x70"), 70, QStringLiteral("heroic"), QStringLiteral("Sign in")});
@@ -3980,7 +3997,7 @@ private slots:
 
     // Listed windows are not given up on; B puts everything back, and focus stays with
     // the library.
-    QTest::qWait(2000);
+    QTest::qWait(timeoutMs * 4 / 3);
     QVERIFY(released.isEmpty());
     QVERIFY(hold.active());
     hold.cancel();
@@ -4408,7 +4425,7 @@ private slots:
     deskAndTv(false);
     m_audio.list.append({kTvSink, QStringLiteral("QBQ90 HDMI")});
     const QString settingsPath = m_directory.filePath("cycle/game-mode.json");
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     QCOMPARE(session.displayChoices(), 1);
     session.refresh();
     QTRY_VERIFY(session.displayManaged() && session.soundManaged());
@@ -4448,7 +4465,7 @@ private slots:
     deskAndTv(false);
     m_audio.list.append({kTvSink, QStringLiteral("QBQ90 HDMI")});
     const QString settingsPath = m_directory.filePath("select/game-mode.json");
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     session.refresh();
     QTRY_COMPARE(session.displayOptions().size(), 3);
     QCOMPARE(session.displayIndex(), 0);
@@ -4487,8 +4504,7 @@ private slots:
         continueDiscovery.tryAcquire(1, 1000);
       }
     };
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications,
-                            m_directory.filePath("responsive-settings.json"), statePath());
+    auto session = gameModeSession(m_directory.filePath("responsive-settings.json"));
     for (bool entering : {true, false}) {
       // Wait until any refresh from the previous transition has settled.
       QSignalSpy devices(&session, &GameModeSession::devicesChanged);
@@ -4515,7 +4531,7 @@ private slots:
     deskAndTv(true);
     const QString settingsPath = m_directory.filePath("order/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings()));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     QStringList order;
     connect(&session, &GameModeSession::entered, this, [&order] { order.append("entered"); });
     connect(&session, &GameModeSession::leaving, this, [&order] { order.append("leaving"); });
@@ -4545,7 +4561,7 @@ private slots:
     deskAndTv(true);
     const QString settingsPath = m_directory.filePath("steam/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings()));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     QVERIFY(!session.steamAvailable());
     int starts = 0;
     auto result = GameModeSession::SteamStart::Started;
@@ -4627,7 +4643,7 @@ private slots:
     m_compositor.window = {kAddress, QStringLiteral("3"), kDesk};
     const QString settingsPath = m_directory.filePath("missing/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings()));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     QSignalSpy failed(&session, &GameModeSession::failed);
     QSignalSpy entered(&session, &GameModeSession::entered);
     session.enter();
@@ -4646,7 +4662,7 @@ private slots:
     m_audio.list.append({kTvSink, QStringLiteral("QBQ90 HDMI")});
     const QString settingsPath = m_directory.filePath("in-place/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings(kTvSink)));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     session.refresh();
     QTRY_VERIFY(session.displayManaged() && session.soundManaged());
     session.enterInPlace();
@@ -4694,7 +4710,7 @@ private slots:
     m_audio.current = stream;
     const QString settingsPath = m_directory.filePath("stream/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings(kTvSink)));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     QSignalSpy failed(&session, &GameModeSession::failed);
     session.enterInPlace();
     QTRY_VERIFY(session.active() && !session.busy());
@@ -4714,7 +4730,7 @@ private slots:
   // the screen awake there; a configured session holds it for the whole session.
   void inPlaceSessionKeepsTheScreenAwakeOnlyWhileAGameRuns() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QVERIFY(!session.keepsScreenAwake(false));
     QVERIFY(session.keepsScreenAwake(true));
     session.enterInPlace();
@@ -4749,7 +4765,7 @@ private slots:
     m_audio.list.append({kTvSink, QStringLiteral("QBQ90 HDMI")});
     const QString settingsPath = m_directory.filePath("no-lua/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings(kTvSink)));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     QSignalSpy failed(&session, &GameModeSession::failed);
     QSignalSpy fallback(&session, &GameModeSession::fullscreenFallback);
     QSignalSpy entered(&session, &GameModeSession::entered);
@@ -4779,7 +4795,7 @@ private slots:
   // toast that says so, instead of leaving the window on a failure.
   void failedInPlaceStartFallsBackToPlainFullscreen() {
     deskAndTv(true);
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, {}, statePath());
+    auto session = gameModeSession();
     QStringList order;
     connect(&session, &GameModeSession::preparationCancelled, this, [&] { order.append("cancelled"); });
     connect(&session, &GameModeSession::fullscreenFallback, this, [&] { order.append("fallback"); });
@@ -4835,7 +4851,7 @@ private slots:
     deskAndTv(true);
     m_audio.list.append({kTvSink, QStringLiteral("QBQ90 HDMI")});
     const QString settingsPath = m_directory.filePath("open/game-mode.json");
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     session.refresh();
     QTRY_VERIFY(session.displayManaged() && session.soundManaged());
     session.enterInPlace();
@@ -4994,7 +5010,7 @@ private slots:
     m_audio.list.append({kTvSink, QStringLiteral("QBQ90 HDMI")});
     const QString settingsPath = m_directory.filePath("shutdown/game-mode.json");
     QVERIFY(GameModeSession::saveSettings(settingsPath, tvSettings(kTvSink)));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     session.enter();
     QTRY_VERIFY(session.active());
     QCOMPARE(m_audio.current, kTvSink);
@@ -5020,7 +5036,7 @@ private slots:
     auto settings = tvSettings();
     settings.warmSteam = true;
     QVERIFY(GameModeSession::saveSettings(settingsPath, settings));
-    GameModeSession session(&m_compositor, &m_audio, &m_notifications, settingsPath, statePath());
+    auto session = gameModeSession(settingsPath);
     int steamStarts = 0;
     session.setSteamStarter([&] { ++steamStarts; return GameModeSession::SteamStart::Started; });
     QSignalSpy devices(&session, &GameModeSession::devicesChanged);

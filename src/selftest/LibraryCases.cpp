@@ -8,7 +8,6 @@
 #include "selftest/KeyboardTestInput.h"
 
 #include <QDebug>
-#include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
 #include <QQmlContext>
@@ -36,11 +35,13 @@ void driveLibraryPreferences(Harness& harness, AppContext& app) {
   QString& linkedManualId = harness.fixtures.linkedManualId;
   const QString& linkedExecutable = harness.fixtures.linkedExecutable;
   if (gogSettingsTest) QMetaObject::invokeMethod(rootWindow, "loadSettingsPanel");
-  auto* timer = new QTimer(rootWindow);
-  timer->setInterval(100);
+  auto* window = app.quickWindow;
+  auto* timer = new QTimer(window);
+  timer->setSingleShot(true);
   auto step = std::make_shared<int>(0);
-  QObject::connect(timer, &QTimer::timeout, rootWindow, [&, timer, step] {
-    auto* window = qobject_cast<QQuickWindow*>(rootWindow);
+  QObject::connect(window, &QQuickWindow::frameSwapped, timer, [&, window, timer, step] {
+    if (!timer->isActive()) return;
+    window->update();
     const auto find = [window](const QString& name) { return findVisualItem(window->contentItem(), name); };
     const auto fail = [&](const QString& message) { timer->stop(); qCritical().noquote() << message; application.exit(EXIT_FAILURE); };
     const auto press = [&](const QString& name) {
@@ -130,9 +131,13 @@ void driveLibraryPreferences(Harness& harness, AppContext& app) {
         timer->stop(); application.quit();
       }
     }
+  }, Qt::QueuedConnection);
+  QObject::connect(timer, &QTimer::timeout, &application, [&application] {
+    qCritical() << "Library preferences fixture timed out";
+    application.exit(EXIT_FAILURE);
   });
-  QTimer::singleShot(180, timer, [timer] { timer->start(); });
-  QTimer::singleShot(10000, timer, [&application] { qCritical() << "Library preferences fixture timed out"; application.exit(EXIT_FAILURE); });
+  timer->start(10000);
+  window->update();
 }
 
 void driveSavedFilter(Harness&, AppContext& app) {
@@ -140,7 +145,7 @@ void driveSavedFilter(Harness&, AppContext& app) {
   ControllerInput& controller = *app.controller;
   LibraryFilterModel& library = *app.library;
   QWindow*& rootWindow = *app.rootWindow;
-  QTimer::singleShot(150, &application, [&application, rootWindow, &library, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &library, &controller] {
     const auto fail = [&application](const QString& message) { qCritical() << message; application.exit(EXIT_FAILURE); };
     library.setSearchText(QStringLiteral("Aster"));
     QMetaObject::invokeMethod(rootWindow, "openSavedFilters");
@@ -158,7 +163,7 @@ void driveSavedFilter(Harness&, AppContext& app) {
       fail("Saved filter clear button did not clear and return focus"); return;
     }
     name->setProperty("text", "Weekend test");
-    QTimer::singleShot(100, &application, [&application, rootWindow, editor, name, &library, &controller, fail] {
+    afterTestFrame(rootWindow, [&application, rootWindow, editor, name, &library, &controller, fail] {
       const QString fieldError = verifyEditorTextFields(qobject_cast<QQuickWindow*>(rootWindow), editor, controller);
       if (!fieldError.isEmpty()) { fail(fieldError); return; }
       if (rootWindow->property("couchMode").toBool()) {
@@ -191,7 +196,7 @@ void driveRandomSelection(Harness&, AppContext& app) {
   QGuiApplication& application = *app.application;
   ControllerInput& controller = *app.controller;
   QWindow*& rootWindow = *app.rootWindow;
-  QTimer::singleShot(150, &application, [&application, rootWindow, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &controller] {
     const auto fail = [&application](const QString& message) { qCritical() << message; application.exit(EXIT_FAILURE); };
     const bool couch = rootWindow->property("couchMode").toBool();
     if (couch) {
@@ -211,7 +216,7 @@ void driveRandomSelection(Harness&, AppContext& app) {
       fail("Random game control did not show a selection"); return;
     }
     const QString first = rootWindow->property("selectedGame").toMap().value("appId").toString();
-    QTimer::singleShot(100, &application, [&application, rootWindow, &controller, first, fail] {
+    afterTestFrame(rootWindow, [&application, rootWindow, &controller, first, fail] {
       auto* another = rootWindow->findChild<QQuickItem*>(QStringLiteral("pickAnotherButton"));
       if (!another || !another->isVisible()) { fail("Pick another is missing"); return; }
       another->forceActiveFocus();
@@ -233,7 +238,7 @@ void driveLaunchingNavigation(Harness&, AppContext& app) {
   QWindow*& rootWindow = *app.rootWindow;
   // While launcher windows are held, the pad only moves through the Starting screen:
   // A opens a window, B lets everything go, and a quick A never lands on Show All.
-  QTimer::singleShot(200, &application, [&application, rootWindow, &controller, &launchHold] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &controller, &launchHold] {
     bool failed = false;
     const auto fail = [&application, &failed](const QString& message) {
       qCritical().noquote() << message;
@@ -241,11 +246,7 @@ void driveLaunchingNavigation(Harness&, AppContext& app) {
       application.exit(EXIT_FAILURE);
     };
     auto* quickWindow = qobject_cast<QQuickWindow*>(rootWindow);
-    const auto settle = [] {
-      QEventLoop events;
-      QTimer::singleShot(60, &events, &QEventLoop::quit);
-      events.exec();
-    };
+    const auto settle = [quickWindow] { waitForTestFrame(quickWindow); };
     const auto item = [quickWindow](const QString& name) {
       return quickWindow ? findVisualItem(quickWindow->contentItem(), name) : nullptr;
     };
@@ -407,7 +408,7 @@ void driveStaleSelection(Harness&, AppContext& app) {
   // Narrowing the library to a single game leaves the grid holding delegates for the hundred
   // that just left. Moving down from the organize row and pressing A must open the game the
   // person can see, not one of those, and never a row that is no longer there.
-  QTimer::singleShot(200, &application, [&application, rootWindow, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &controller] {
     const auto fail = [&application](const QString& message) {
       qCritical().noquote() << message;
       application.exit(EXIT_FAILURE);
@@ -431,7 +432,7 @@ void driveStaleSelection(Harness&, AppContext& app) {
     }
     QVariantMap shown;
     QMetaObject::invokeMethod(library, "get", Q_RETURN_ARG(QVariantMap, shown), Q_ARG(int, 0));
-    QTimer::singleShot(200, &application, [&application, rootWindow, &controller, status, shown,
+    afterTestFrame(rootWindow, [&application, rootWindow, &controller, status, shown,
                                            fail] {
       status->forceActiveFocus();
       auto* grid = rootWindow->findChild<QQuickItem*>(QStringLiteral("libraryGrid"));
@@ -478,7 +479,7 @@ void driveFilterBack(Harness&, AppContext& app) {
   // Back walks out of the library the way you walked in: out of a console, then a search,
   // then a source, then whatever else is still narrowing the view. Levels that are not
   // active are skipped, so RetroArch inside Nintendo 64 is two presses from all sources.
-  QTimer::singleShot(200, &application, [&application, rootWindow, &controller] {
+  afterTestFrame(rootWindow, [&application, rootWindow, &controller] {
     const auto fail = [&application](const QString& message) {
       qCritical().noquote() << message;
       application.exit(EXIT_FAILURE);
