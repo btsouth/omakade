@@ -37,6 +37,7 @@ class GameModeStartupTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(root / "cache"),
             "XDG_RUNTIME_DIR": str(root / "runtime"),
             "QT_QPA_PLATFORM": "offscreen",
+            "OMAKADE_TEST_PARK_POLL_MS": "100",
             "QT_QPA_PLATFORMTHEME": "",
             "QT_STYLE_OVERRIDE": "Fusion",
             "QT_QUICK_BACKEND": "software",

@@ -848,7 +848,7 @@ void InGameGuideTests::trackedQuit() {
   QVERIFY(!store.nowPlaying().first().toMap().value("forceReady").toBool());
   QVERIFY(!guide.m_forceReady);
   guide.message({{"action", "force-quit"}}); QVERIFY(!game.waitForFinished(50));
-  // The existing original-game test waits for the real five-second gate.
+  // The original-game test exercises escalation through the scheduled poll.
   guide.m_forceReady = true;
   guide.message({{"action", "force-quit"}}); QVERIFY(game.waitForFinished());
   store.refreshNowPlaying(); QVERIFY(store.nowPlaying().isEmpty());
@@ -917,6 +917,7 @@ void InGameGuideTests::quitKeepsItsOriginalGame() {
   QVERIFY(game.waitForStarted()); QVERIFY(other.waitForStarted()); QVERIFY(game.waitForReadyRead());
   qint64 start = -1; for (const auto& process : ProcFs::listProcesses()) if (process.pid == game.processId()) start = process.procStart;
   InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  guide.m_quitPollMs = 10;
   guide.m_opened = true; guide.m_token = "test";
   guide.m_session = {{"pid", game.processId()}, {"procStart", start}, {"source", "Manual"}, {"path", "original"}};
   guide.message({{"action", "quit-confirmed"}});

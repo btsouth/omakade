@@ -617,12 +617,12 @@ void InGameGuide::message(const QJsonObject& data) {
     *check = [this, token, waited, check] {
       if (token != m_token) return;
       if (!m_quitTree.alive()) { close(); return; }
-      if (++*waited < 25) { QTimer::singleShot(200, this, *check); return; }
+      if (++*waited < 25) { QTimer::singleShot(m_quitPollMs, this, *check); return; }
       m_forceReady = true;
       send({{"type", "update"}, {"payload", payload()}});
       toast("Game is still running", "Force quit is now available");
     };
-    QTimer::singleShot(200, this, *check);
+    QTimer::singleShot(m_quitPollMs, this, *check);
   }
 }
 

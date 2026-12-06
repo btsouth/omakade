@@ -264,7 +264,12 @@ void HighlightTests::failedStillIsNotRetried() {
     const QVariantList listed = clips.clipsFor(game);
     QCOMPARE(listed.size(), 1);
     QVERIFY(listed.first().toMap().value(QStringLiteral("image")).toString().isEmpty());
-    QTest::qWait(1500);
+    if (round == 0) {
+      // The thumbnail process is deleted after delivering its result.
+      QTRY_VERIFY(!clips.findChild<QProcess*>());
+    } else {
+      QVERIFY(!clips.findChild<QProcess*>());
+    }
     QCOMPARE(clips.revision(), 0);
   }
 }
@@ -569,17 +574,20 @@ void HighlightTests::serviceRefusesWithReason() {
 
 void HighlightTests::serviceRetriesThenReportsOnce() {
   qputenv("FAKE_GSR_MODE", "crash");
-  HighlightService service(environment());
+  auto env = environment();
+  constexpr int retryBaseMs = 150;
+  env.retryBaseMs = retryBaseMs;
+  HighlightService service(env);
   HighlightService::Game game;
   game.pid = 100;
   game.monitor = QStringLiteral("DP-1");
   service.follow(game);
-  // Three attempts, five and ten seconds apart, then one notification and no more tries.
+  // Three attempts with increasing backoff, then one notification and no more tries.
   QTRY_COMPARE_WITH_TIMEOUT(starts(m_log), 3, 20000);
   QTRY_COMPARE(m_notifications.count(), 1);
   QVERIFY(m_notifications.first().startsWith(QStringLiteral("Highlights stopped")));
   service.reconcile();
-  QTest::qWait(300);
+  QTest::qWait(4 * retryBaseMs);
   QCOMPARE(starts(m_log), 3);
   QVERIFY(service.unavailableReason().contains(QStringLiteral("failed to capture monitor")));
 }
@@ -598,7 +606,10 @@ void HighlightTests::serviceTrimsGuideTime() {
   QCOMPARE(make.exitCode(), 0);
   qputenv("FAKE_GSR_VIDEO", video.toUtf8());
 
-  HighlightService service(environment());
+  auto env = environment();
+  qint64 nowMs = 1000;
+  env.nowMs = [&nowMs] { return nowMs; };
+  HighlightService service(env);
   HighlightService::Game game;
   game.pid = 100;
   game.title = QStringLiteral("Test Pattern");
@@ -606,7 +617,7 @@ void HighlightTests::serviceTrimsGuideTime() {
   service.follow(game);
   QTRY_VERIFY(service.running());
   // The buffer has to have recorded the moments before the guide opened.
-  QTest::qWait(4200);
+  nowMs += 4200;
   ClipLibrary::Clip result;
   bool answered = false;
   service.clip(QStringLiteral("button"), {}, [&](const ClipLibrary::Clip& clip, const QString&) {

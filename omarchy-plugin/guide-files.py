@@ -14,6 +14,7 @@ import datetime
 import fcntl
 from contextlib import contextmanager
 import json
+import math
 import os
 import re
 import shutil
@@ -27,6 +28,25 @@ home = Path.home()
 config = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
 state = Path(os.environ.get('XDG_STATE_HOME', home / '.local/state')) / 'omarchy/guide'
 recorder = 'gpu-screen-recorder'
+
+
+def _env_timeout(name, default):
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and 0 < value <= default else default
+
+
+RECORD_START_TIMEOUT = _env_timeout('OMAKADE_GUIDE_START_TIMEOUT', 5)
+RECORD_STOP_TIMEOUT = _env_timeout('OMAKADE_GUIDE_STOP_TIMEOUT', 5)
+RECORD_POLL_INTERVAL = _env_timeout('OMAKADE_GUIDE_RECORD_POLL_INTERVAL', 0.1)
+REPLAY_SAVE_TIMEOUT = 8
+REPLAY_POLL_INTERVAL = 0.2
+REPLAY_SETTLE_INTERVAL = 0.3
 
 
 def xdg(name, default):
@@ -314,9 +334,9 @@ def start_clip(output):
     except OSError:
         notify('Recording failed', 'Install gpu-screen-recorder to record clips')
         return 1
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + RECORD_START_TIMEOUT
     while process.poll() is None and not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.1)
+        time.sleep(RECORD_POLL_INTERVAL)
     if process.poll() is not None or not path.exists():
         terminate_recorder(process)
         notify('Recording failed', 'The recorder could not start')
@@ -348,9 +368,9 @@ def stop_clip(pid):
         return 1
     path = Path(args[args.index('-o') + 1]) if '-o' in args[:-1] else None
     os.kill(pid, signal.SIGINT)
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + RECORD_STOP_TIMEOUT
     while own_recorder(pid) and process_start(pid) == clip['start'] and time.monotonic() < deadline:
-        time.sleep(0.1)
+        time.sleep(RECORD_POLL_INTERVAL)
     if own_recorder(pid) and process_start(pid) == clip['start']:
         notify('Recording still stopping', 'Try stopping the clip again')
         return 1
@@ -370,16 +390,16 @@ def replay_save(pid):
     folder = Path(args[args.index('-o') + 1]) if '-o' in args[:-1] else videos()
     before = {f: f.stat().st_mtime for f in folder.glob('*') if f.is_file()} if folder.is_dir() else {}
     os.kill(pid, signal.SIGUSR1)
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + REPLAY_SAVE_TIMEOUT
     while time.monotonic() < deadline:
-        time.sleep(0.2)
+        time.sleep(REPLAY_POLL_INTERVAL)
         for f in folder.glob('*') if folder.is_dir() else []:
             try:
                 fresh = f.is_file() and f.stat().st_size and f.stat().st_mtime != before.get(f)
             except OSError:
                 fresh = False
             if fresh and f.suffix.lower() in ('.mp4', '.mkv', '.webm', '.flv'):
-                time.sleep(0.3)
+                time.sleep(REPLAY_SETTLE_INTERVAL)
                 notify('Replay saved', f.name)
                 return 0
     notify('Replay could not be saved', 'The replay buffer did not write a file')

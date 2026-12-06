@@ -27,8 +27,6 @@ constexpr int kRefreshIntervalMs = 20000;
 // and the view has to notice a game starting or exiting while it is on screen.
 constexpr int kNowPlayingIdleIntervalMs = 3000;
 constexpr int kNowPlayingActiveIntervalMs = 1000;
-// How long a game gets to act on a graceful stop before the view offers force.
-constexpr qint64 kStopGraceSeconds = 8;
 
 // A running session is identified by its pid together with the procfs start time it
 // was recorded with, never by the pid alone. A relaunch can reuse a pid, and the two
@@ -301,7 +299,7 @@ bool PlaySessionStore::stopSession(qint64 pid, qint64 procStart) {
   if (result == SessionStopper::Result::Signalled) {
     m_pendingStops.insert(
         stopKeyFor(pid, procStart, gamePathFor(pid, procStart)),
-        StopAttempt{procStart, m_stopClock.elapsed() + kStopGraceSeconds * 1000});
+        StopAttempt{procStart, m_stopClock.elapsed() + m_stopGraceMs});
   } else {
     m_pendingStops.remove(stopKeyFor(pid, procStart, gamePathFor(pid, procStart)));
   }

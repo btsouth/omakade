@@ -13,17 +13,6 @@
 #include <limits>
 
 namespace {
-constexpr int kPollStepMs = 250;
-// The placeholder is Omakade's own window, so it maps within a frame or two.
-constexpr int kPlaceholderWaitMs = 1500;
-constexpr int kPlaceholderStepMs = 40;
-// A cold start may ask for Game Mode before the compositor has mapped the window.
-constexpr int kWindowWaitMs = 3000;
-// Televisions take several seconds to accept a mode after the output is enabled.
-constexpr int kOutputWaitMs = 10000;
-// An HDMI sink only appears once its display is live.
-constexpr int kSinkWaitMs = 8000;
-
 bool defaultOwnerAlive(qint64 pid) {
   // An exited child can retain its name in /proc until its parent reaps it.
   // It must not prevent recovery of the desktop it left behind.
@@ -363,7 +352,7 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
           window = m_compositor->windowForPid(windowPid);
           return window.valid();
         },
-        kWindowWaitMs);
+        m_timings.windowWaitMs, m_timings.pollStepMs);
     if (displayChosen && !window.valid()) {
       return fail(QStringLiteral("Could not find Omakade's window on the desktop."));
     }
@@ -429,7 +418,7 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
             }
             return false;
           },
-          kOutputWaitMs);
+          m_timings.outputWaitMs, m_timings.pollStepMs);
       if (!live) {
         return fail(QStringLiteral("%1 did not turn on. Check that it is powered and set to "
                                    "this computer's input.")
@@ -452,7 +441,7 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
           }
           return false;
         },
-        state.enabledOutput ? kSinkWaitMs : 0);
+        state.enabledOutput ? m_timings.sinkWaitMs : 0, m_timings.pollStepMs);
     if (!present) {
       return fail(QStringLiteral("The Game Mode sound output is not available."));
     }
@@ -484,7 +473,7 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
             placeholder = m_compositor->placeholderForPid(windowPid);
             return placeholder.valid();
           },
-          kPlaceholderWaitMs, kPlaceholderStepMs);
+          m_timings.placeholderWaitMs, m_timings.placeholderStepMs);
       if (!placeholder.valid()) {
         showPlaceholder(false);
       }
@@ -927,7 +916,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
                 }
               return false;
             },
-            kOutputWaitMs))
+            m_timings.outputWaitMs, m_timings.pollStepMs))
       return fail(QStringLiteral("The Game Mode display did not turn back on."));
   }
   if (!settings.sinkName.isEmpty()) {
@@ -940,7 +929,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
                 return true;
             return false;
           },
-          m_state.enabledOutput ? kSinkWaitMs : 0);
+          m_state.enabledOutput ? m_timings.sinkWaitMs : 0, m_timings.pollStepMs);
     if (!present)
       return fail(QStringLiteral("The Game Mode sound output is unavailable."));
     const auto previous = m_audio->defaultSink();
@@ -969,7 +958,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
             window = m_compositor->windowForPid(windowPid);
             return window.valid();
           },
-          kWindowWaitMs))
+          m_timings.windowWaitMs, m_timings.pollStepMs))
     return fail(QStringLiteral("Omakade's session window could not be mapped."));
   // The warm window may have moved while parked; this cycle owns its current home.
   if (window.workspace != workspace()) {
@@ -981,7 +970,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
             placeholder = m_compositor->placeholderForPid(windowPid);
             return placeholder.valid();
           },
-          kPlaceholderWaitMs, kPlaceholderStepMs);
+          m_timings.placeholderWaitMs, m_timings.placeholderStepMs);
       if (!placeholder.valid())
         showPlaceholder(false);
     }
@@ -1317,8 +1306,8 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       // would show that workspace empty for a few frames. Hidden, it unmaps off screen.
       if (putFocusBack) (void)focusDesktop(state, nullptr);
       visibility(false);
-      if (!waitFor([&] { return !m_compositor->windowForPid(windowPid).valid(); }, kWindowWaitMs,
-                   kPlaceholderStepMs)) {
+      if (!waitFor([&] { return !m_compositor->windowForPid(windowPid).valid(); }, m_timings.windowWaitMs,
+                   m_timings.placeholderStepMs)) {
         returned = false;
         complete = false;
         note(QStringLiteral(
@@ -1329,7 +1318,7 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       showPlaceholder(false);
       if (!ownerGone &&
           !waitFor([&] { return !m_compositor->placeholderForPid(windowPid).valid(); },
-                   kPlaceholderWaitMs, kPlaceholderStepMs)) {
+                   m_timings.placeholderWaitMs, m_timings.placeholderStepMs)) {
         returned = false;
         complete = false;
         note(QStringLiteral("The layout placeholder did not hide; desktop recovery is pending."));

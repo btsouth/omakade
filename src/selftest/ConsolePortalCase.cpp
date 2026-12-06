@@ -1,6 +1,7 @@
 #include "selftest/SelfTest.h"
 
 #include "library/LibraryFilterModel.h"
+#include "selftest/SelfTestSupport.h"
 
 #include <QAbstractItemModel>
 #include <QCoreApplication>
@@ -104,6 +105,22 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
     }
     return true;
   };
+  const auto waitForSettledCards = [window, visibleCards] {
+    QElapsedTimer deadline;
+    deadline.start();
+    QVector<QPointF> previous;
+    bool havePrevious = false;
+    while (deadline.elapsed() < 2000) {
+      waitForTestFrame(window);
+      const QVector<VisibleCard> cards = visibleCards();
+      QVector<QPointF> positions;
+      positions.reserve(cards.size());
+      for (const VisibleCard& card : cards) positions.append(card.position);
+      if (!positions.isEmpty() && havePrevious && positions == previous) break;
+      previous = std::move(positions);
+      havePrevious = true;
+    }
+  };
   const int firstPortal = portalRow();
   if (firstPortal < 0) {
     fail(QStringLiteral("Console portal test could not find the Super Nintendo portal"));
@@ -114,7 +131,8 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
   QMetaObject::invokeMethod(window, "openGame", Q_ARG(QVariant, QVariant(firstPortal)));
   const qint64 openMs = openTimer.elapsed();
   qInfo().noquote() << QStringLiteral("Opening the console took %1 ms").arg(openMs);
-  QTimer::singleShot(400, window, [=] {
+  afterTestFrame(window, [=] {
+    waitForSettledCards();
     if (openMs > 1000) {
       fail(QStringLiteral("Opening the console blocked the interface for %1 ms").arg(openMs));
       return;
@@ -123,7 +141,8 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
       return;
     }
     QMetaObject::invokeMethod(window, "leaveConsole");
-    QTimer::singleShot(400, window, [=] {
+    afterTestFrame(window, [=] {
+      waitForSettledCards();
       for (const VisibleCard& card : visibleCards()) {
         if (card.title.startsWith(QStringLiteral("SNES Cart"))) {
           fail(QStringLiteral("after leaving: cartridge '%1' is still visible").arg(card.title));
@@ -136,12 +155,13 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
         return;
       }
       QMetaObject::invokeMethod(window, "openGame", Q_ARG(QVariant, QVariant(secondPortal)));
-      QTimer::singleShot(400, window, [=] {
+      afterTestFrame(window, [=] {
+        waitForSettledCards();
         if (!checkConsoleView(QStringLiteral("second open"))) return;
         QMetaObject::invokeMethod(window, "leaveConsole");
         if (application->arguments().contains(QStringLiteral("--expand-scroll-test")))
           library->setProperty("expandConsoles", true);
-        QTimer::singleShot(150, window, [=] {
+        afterTestFrame(window, [=] {
           // Removing the earlier non-emulated rows moves GridView's content origin.
           QMetaObject::invokeMethod(grid, "positionViewAtEnd");
           library->setProperty("sourceFilters", LibraryFilterModel::emulatorSources());
@@ -202,7 +222,7 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
               auto* track = window->findChild<QQuickItem*>(QStringLiteral("libraryScrollTrack"));
               if (last > first + 1 && track) {
                 QMetaObject::invokeMethod(track, "scrollTo", Q_ARG(QVariant, track->height()));
-                QTimer::singleShot(100, window, [=] {
+                afterTestFrame(window, [=] {
                   if (visibleCards().isEmpty() || qAbs(grid->property("contentY").toReal() - last) > 1) {
                     fail(QStringLiteral("Scrollbar after filtering did not reach the visible last row"));
                     return;
@@ -215,7 +235,7 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
             };
             QTimer::singleShot(250, window, *check);
           };
-          QTimer::singleShot(150, window, *settle);
+          afterTestFrame(window, *settle);
         });
       });
     });
@@ -229,7 +249,7 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
 void driveConsolePortal(Harness&, AppContext& app) {
   QQuickWindow* window = app.quickWindow;
   QGuiApplication* application = app.application;
-  QTimer::singleShot(700, window, [window, application] {
+  afterTestFrame(window, [window, application] {
     runConsolePortalTest(window, application);
   });
 }

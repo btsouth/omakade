@@ -3,6 +3,7 @@
 #include "input/ControllerInput.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QPointF>
@@ -10,6 +11,62 @@
 #include <QQuickWindow>
 #include <QSet>
 #include <QTimer>
+
+#include <cstdlib>
+#include <utility>
+
+void afterTestFrame(QWindow* window, std::function<void()> action) {
+  auto* quickWindow = qobject_cast<QQuickWindow*>(window);
+  if (!quickWindow) {
+    // Let the fixture report its own missing-window diagnostic.
+    QTimer::singleShot(0, QCoreApplication::instance(), std::move(action));
+    return;
+  }
+  auto* deadline = new QTimer(quickWindow);
+  deadline->setSingleShot(true);
+  QObject::connect(deadline, &QTimer::timeout, quickWindow, [deadline] {
+    deadline->deleteLater();
+    qCritical("Self-test window did not render a frame");
+    QCoreApplication::exit(EXIT_FAILURE);
+  });
+  QObject::connect(quickWindow, &QQuickWindow::frameSwapped, deadline,
+                   [deadline, action = std::move(action)] {
+                     // SingleShotConnection also disconnects before a callback
+                     // starts a nested event loop to drive another frame.
+                     if (!deadline->isActive()) return;
+                     deadline->stop();
+                     deadline->deleteLater();
+                     action();
+                   }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+  deadline->start(5000);
+  quickWindow->update();
+}
+
+void waitForTestFrame(QQuickWindow* window) {
+  QEventLoop events;
+  // Keep the callback scoped to the local event loop even if an application
+  // watchdog exits that loop before Qt presents the frame.
+  QObject::connect(window, &QQuickWindow::frameSwapped, &events, &QEventLoop::quit,
+                   Qt::QueuedConnection);
+  QTimer deadline;
+  deadline.setSingleShot(true);
+  QObject::connect(&deadline, &QTimer::timeout, &events, &QEventLoop::quit);
+  deadline.start(5000);
+  window->update();
+  events.exec();
+  if (!deadline.isActive()) qFatal("Self-test window did not render a frame");
+}
+
+bool waitForTestCondition(const std::function<bool()>& ready, int timeoutMs) {
+  QElapsedTimer elapsed;
+  elapsed.start();
+  while (!ready() && elapsed.elapsed() < timeoutMs) {
+    QEventLoop events;
+    QTimer::singleShot(10, &events, &QEventLoop::quit);
+    if (events.exec() != 0) return false;
+  }
+  return ready();
+}
 
 void requestControllerCommand(ControllerInput& controller, int key) {
   switch (key) {
@@ -24,14 +81,8 @@ void requestControllerCommand(ControllerInput& controller, int key) {
 QString verifyEditorTextFields(QQuickWindow* window, QQuickItem* container,
                                ControllerInput& controller) {
   const auto waitForFocus = [](QQuickItem* item) {
-    QElapsedTimer timer;
-    timer.start();
-    do {
-      QEventLoop events;
-      QTimer::singleShot(10, &events, &QEventLoop::quit);
-      events.exec();
-    } while (!item->hasActiveFocus() && timer.elapsed() < 250);
-    return item->hasActiveFocus();
+    QCoreApplication::processEvents();
+    return waitForTestCondition([item] { return item->hasActiveFocus(); }, 250);
   };
   const QSize expectedSize = window->property("testRenderSize").toSize();
   if (expectedSize.isValid() && window->size() != expectedSize)

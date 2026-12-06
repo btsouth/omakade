@@ -8,6 +8,12 @@ add_test(NAME omakade_tv_game_launcher
 
 qt_add_executable(omakade_core_tests
   CoreTests.cpp
+  CoreTests.h
+  CoreTestsArtwork.cpp
+  CoreTestsEmulators.cpp
+  CoreTestsLaunchers.cpp
+  CoreTestsLibrary.cpp
+  CoreTestsSessions.cpp
 )
 target_compile_definitions(omakade_core_tests PRIVATE
   OMAKADE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
@@ -128,10 +134,12 @@ target_link_libraries(omakade_core_tests PRIVATE
 )
 
 add_dependencies(omakade_core_tests omakade-sessiond omakade-uitest)
-add_test(NAME omakade_core_tests COMMAND omakade_core_tests)
-set_tests_properties(omakade_core_tests PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-)
+foreach(shard RANGE 0 4)
+  add_test(NAME omakade_core_tests_${shard}
+    COMMAND omakade_core_tests --test-shard=${shard})
+  set_tests_properties(omakade_core_tests_${shard} PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
 
 add_test(NAME omakade_qml_smoke COMMAND omakade --smoke-test)
 set_tests_properties(omakade_qml_smoke PROPERTIES
@@ -1423,14 +1431,8 @@ foreach(omakade_test_suite IN LISTS omakade_test_suites)
   include(${omakade_test_suite})
 endforeach()
 
-# CI runs ctest with 8 slots on 4 vCPU runners. Navigation sweeps and contracts are
-# nearly all fixed settling time (93 s of wall time for 4 s of CPU), so they take one
-# slot each. Everything else takes two, which keeps CPU-heavy tests at 4 at a time.
 get_property(omakade_all_tests DIRECTORY PROPERTY TESTS)
 foreach(omakade_test IN LISTS omakade_all_tests)
-  if(NOT omakade_test MATCHES "_navigation_(sweep|contract)_")
-    set_tests_properties(${omakade_test} PROPERTIES PROCESSORS 2)
-  endif()
   # A QML runtime error fails the test even when the app exits 0. See OMAKADE_TEST_QML_ERRORS.
   get_test_property(${omakade_test} WILL_FAIL omakade_test_will_fail)
   if(NOT omakade_test_will_fail)

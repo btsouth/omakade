@@ -11,7 +11,6 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
-#include <QEventLoop>
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QPointF>
@@ -51,7 +50,7 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
     return;
   }
   QMetaObject::invokeMethod(window, "openGame", Q_ARG(QVariant, QVariant(0)));
-  QTimer::singleShot(80, window, [window, library, application, fail] {
+  afterTestFrame(window, [window, library, application, fail] {
     auto* details = window->findChild<QQuickItem*>(QStringLiteral("gameDetails"));
     if (details == nullptr || !window->property("detailOpen").toBool()) {
       fail(QStringLiteral("Navigation test could not open the filtered game"));
@@ -59,7 +58,12 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
     }
     QMetaObject::invokeMethod(details, "completionStatusRequested",
                               Q_ARG(QString, QStringLiteral("completed")));
-    QTimer::singleShot(100, window, [window, library, application, fail] {
+    afterTestFrame(window, [window, library, application, fail] {
+      waitForTestCondition([window, library] {
+        auto* emptyClear = window->findChild<QQuickItem*>(QStringLiteral("emptyClearButton"));
+        return library->rowCount() == 0 && emptyClear != nullptr && emptyClear->isVisible() &&
+               emptyClear->hasActiveFocus();
+      }, 2000);
       auto* emptyClear = window->findChild<QQuickItem*>(QStringLiteral("emptyClearButton"));
       if (library->rowCount() != 0 || emptyClear == nullptr || !emptyClear->isVisible() ||
           !emptyClear->hasActiveFocus()) {
@@ -153,7 +157,7 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
         fail(QStringLiteral("First-run Set Up Sources did not open Available"));
         return;
       }
-      QTimer::singleShot(80, window, [window, application, fail, settings, preferences] {
+      afterTestFrame(window, [window, application, fail, settings, preferences] {
         const bool demoMode =
             qmlContext(window)->contextProperty(QStringLiteral("DemoMode")).toBool();
         auto* focused = window->activeFocusItem();
@@ -184,7 +188,7 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
 // the keyboard.
 void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& application,
                           ControllerInput& controller) {
-  QTimer::singleShot(150, quickWindow, [quickWindow, &application, &controller] {
+  afterTestFrame(quickWindow, [quickWindow, &application, &controller] {
     const auto fail = [&application](const QString& message) {
       qCritical().noquote() << message;
       application.exit(EXIT_FAILURE);
@@ -259,8 +263,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
     strip->setProperty("currentIndex", 0);
     strip->forceActiveFocus();
     controller.focusDirectionRequested(Qt::Key_Right);
-    QTimer::singleShot(50, quickWindow,
-                       [quickWindow, &application, &controller, couch, couchCursor, strip, grid,
+    afterTestFrame(quickWindow, [quickWindow, &application, &controller, couch, couchCursor, strip, grid,
                         view, show, sourceFilter, sortOrder, layout, favorite, browsePanel,
                         browseCategories, browseOptions, search, settings,
                         keyboard, keyboardGrid, textEntryKeyboard, textEntryGrid, desktopSearch,
@@ -273,11 +276,9 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
         fail(QStringLiteral("Controller navigation did not hide the couch cursor"));
         return;
       }
-      const auto sendKey = [&controller](int key) {
+      const auto sendKey = [quickWindow, &controller](int key) {
         requestControllerCommand(controller, key);
-        QEventLoop eventLoop;
-        QTimer::singleShot(30, &eventLoop, &QEventLoop::quit);
-        eventLoop.exec();
+        waitForTestFrame(quickWindow);
       };
       auto* emptyState = couch->findChild<QQuickItem*>(QStringLiteral("couchEmptyState"));
       QObject* regressionLibrary =
@@ -320,14 +321,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
       // by then, so the check waits for that layout instead of reading the state
       // before it has had a chance to follow.
       const auto waitForEmptyState = [emptyState](bool visible) {
-        QElapsedTimer timer;
-        timer.start();
-        while (emptyState->isVisible() != visible && timer.elapsed() < 1000) {
-          QEventLoop events;
-          QTimer::singleShot(10, &events, &QEventLoop::quit);
-          events.exec();
-        }
-        return emptyState->isVisible() == visible;
+        return waitForTestCondition([=] { return emptyState->isVisible() == visible; }, 1000);
       };
       strip->forceActiveFocus();
       regressionLibrary->setProperty("searchText", QStringLiteral("omakade-no-matching-game-regression"));
@@ -663,9 +657,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
         return;
       }
       {
-        QEventLoop settle;
-        QTimer::singleShot(30, &settle, &QEventLoop::quit);
-        settle.exec();
+        waitForTestFrame(quickWindow);
       }
       if (!search->hasActiveFocus()) {
         fail(QStringLiteral("A search with no match did not return focus to Search"));
@@ -730,9 +722,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
         return;
       }
       desktopSearch->setProperty("text", QString());
-      QEventLoop focusRestoreLoop;
-      QTimer::singleShot(30, &focusRestoreLoop, &QEventLoop::quit);
-      focusRestoreLoop.exec();
+      waitForTestFrame(quickWindow);
       search->forceActiveFocus();
       sendKey(Qt::Key_Right);
       if (!filters->hasActiveFocus()) { fail(QStringLiteral("Search did not reach Filters")); return; }
@@ -753,8 +743,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
         return;
       }
       sendKey(Qt::Key_Return);
-      QTimer::singleShot(80, quickWindow,
-                         [quickWindow, &application, &controller, couch,
+      afterTestFrame(quickWindow, [quickWindow, &application, &controller, couch,
                           fail] {
         if (!quickWindow->property("diagnosticsOpen").toBool()) {
           fail(QStringLiteral("Couch Settings did not open"));
@@ -767,9 +756,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
           return;
         }
                 settingsPage->setProperty("section", 1);
-                QEventLoop settingsLayout;
-                QTimer::singleShot(50, &settingsLayout, &QEventLoop::quit);
-                settingsLayout.exec();
+                waitForTestFrame(quickWindow);
                 QQuickItem* settingsStart = quickWindow->activeFocusItem();
         for (int step = 0; step < 30; ++step) {
           controller.focusDirectionRequested(Qt::Key_Down);
@@ -781,9 +768,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
           return;
         }
         controller.backRequested();
-        QTimer::singleShot(
-            50, quickWindow,
-            [quickWindow, &application, &controller, couch, fail] {
+        afterTestFrame(quickWindow, [quickWindow, &application, &controller, couch, fail] {
           if (quickWindow->property("diagnosticsOpen").toBool()) {
             fail(QStringLiteral("Controller Back did not close couch Settings"));
             return;
@@ -793,8 +778,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
           QMetaObject::invokeMethod(couch, "focusGrid");
           QCoreApplication::processEvents();
           controller.acceptRequested();
-          QTimer::singleShot(80, quickWindow,
-                             [quickWindow, &application, &controller, fail] {
+          afterTestFrame(quickWindow, [quickWindow, &application, &controller, fail] {
             auto* play =
                 quickWindow->findChild<QQuickItem*>(QStringLiteral("playButton"));
             auto* favorite =
@@ -819,11 +803,9 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
             const bool demoMode =
                 qmlContext(quickWindow)->contextProperty(QStringLiteral("DemoMode")).toBool();
             if (!demoMode && newCollection != nullptr && newCollection->isVisible()) {
-              const auto sendDetailKey = [&controller](int key) {
+              const auto sendDetailKey = [quickWindow, &controller](int key) {
                 requestControllerCommand(controller, key);
-                QEventLoop eventLoop;
-                QTimer::singleShot(30, &eventLoop, &QEventLoop::quit);
-                eventLoop.exec();
+                waitForTestFrame(quickWindow);
               };
               auto* details =
                   quickWindow->findChild<QQuickItem*>(QStringLiteral("gameDetails"));
@@ -922,8 +904,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
               }
             }
             controller.backRequested();
-            QTimer::singleShot(50, quickWindow,
-                               [quickWindow, &application, &controller, fail] {
+            afterTestFrame(quickWindow, [quickWindow, &application, &controller, fail] {
               auto* currentStrip = quickWindow->findChild<QQuickItem*>(
                   QStringLiteral("couchGameStrip"));
               auto* currentGrid = quickWindow->findChild<QQuickItem*>(
@@ -939,7 +920,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
                 return;
               }
               controller.startRequested();
-              QTimer::singleShot(50, quickWindow, [quickWindow, &application, fail] {
+              afterTestFrame(quickWindow, [quickWindow, &application, fail] {
                 if (quickWindow->property("couchMode").toBool()) {
                   fail(QStringLiteral("Controller Start did not return to desktop mode"));
                   return;
@@ -958,7 +939,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
 // controller and the keyboard.
 void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& application,
                                ControllerInput& controller, bool ownedLayoutTest) {
-  QTimer::singleShot(150, quickWindow, [quickWindow, &application, &controller, ownedLayoutTest] {
+  afterTestFrame(quickWindow, [quickWindow, &application, &controller, ownedLayoutTest] {
     auto fail = [&application](const QString& message) {
       qCritical().noquote() << message;
       application.exit(EXIT_FAILURE);
@@ -979,8 +960,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
       return quickWindow->isActive() && controller.inputEnabled() &&
              grid->property("count").toInt() > 0;
     };
-    while (!ready() && activation.elapsed() < 3000)
-      QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    waitForTestCondition(ready, 3000);
     while (activation.elapsed() < 3000) {
       grid->setProperty("currentIndex", 0);
       grid->forceActiveFocus();
@@ -994,9 +974,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
       return;
     }
     controller.focusDirectionRequested(Qt::Key_Up);
-    QTimer::singleShot(
-        50, quickWindow,
-        [quickWindow, &application, &controller, grid, search, fail, ownedLayoutTest] {
+    afterTestFrame(quickWindow, [quickWindow, &application, &controller, grid, search, fail, ownedLayoutTest] {
           if (grid->hasActiveFocus() || search->hasActiveFocus()) {
             fail(QStringLiteral("Controller Up did not move from the top row into the filters "
                                 "(focus %1, grid row %2, columns %3)")
@@ -1016,11 +994,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
           const auto item = [quickWindow](const char* name) {
             return quickWindow->findChild<QQuickItem*>(name);
           };
-          const auto settle = [] {
-            QEventLoop loop;
-            QTimer::singleShot(50, &loop, &QEventLoop::quit);
-            loop.exec();
-          };
+          const auto settle = [quickWindow] { waitForTestFrame(quickWindow); };
           const auto activate = [&controller, &settle](QQuickItem* control) {
             if (!control || !control->isVisible() || !control->isEnabled()) return false;
             control->forceActiveFocus();
@@ -1302,9 +1276,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
           settle();
           grid->setProperty("currentIndex", 0);
           if (!activate(settings)) { fail("Settings is unreachable"); return; }
-          QTimer::singleShot(
-              100, quickWindow,
-              [quickWindow, &application, &controller, grid, fail] {
+          afterTestFrame(quickWindow, [quickWindow, &application, &controller, grid, fail] {
                 if (!quickWindow->property("diagnosticsOpen").toBool() ||
                     quickWindow->activeFocusItem() == nullptr) {
                   fail(QStringLiteral("Controller Open did not enter Settings"));
@@ -1318,9 +1290,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                 }
                 // Choosing a section, as its button does, starts on that section's first control.
                 QMetaObject::invokeMethod(settingsPage, "chooseSection", Q_ARG(QVariant, QVariant(1)));
-                QEventLoop settingsLayout;
-                QTimer::singleShot(50, &settingsLayout, &QEventLoop::quit);
-                settingsLayout.exec();
+                waitForTestFrame(quickWindow);
                 QQuickItem* firstControl = settingsScroll->nextItemInFocusChain(true);
                 for (int hops = 0; firstControl && hops < 300 &&
                                    !(settingsScroll->isAncestorOf(firstControl) && firstControl->isVisible() &&
@@ -1343,7 +1313,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                   return;
                 }
                 controller.backRequested();
-                QTimer::singleShot(50, quickWindow, [quickWindow, &application, &controller, grid, fail, settingsPage] {
+                afterTestFrame(quickWindow, [quickWindow, &application, &controller, grid, fail, settingsPage] {
                   if (quickWindow->property("diagnosticsOpen").toBool()) {
                     fail(QStringLiteral("Controller Back did not close Settings"));
                     return;
@@ -1352,9 +1322,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                   // Opening must not step past the section's first control.
                   settingsPage->setProperty("section", 2);
                   quickWindow->setProperty("diagnosticsOpen", true);
-                  QEventLoop connectionsLayout;
-                  QTimer::singleShot(50, &connectionsLayout, &QEventLoop::quit);
-                  connectionsLayout.exec();
+                  waitForTestFrame(quickWindow);
                   QQuickItem* connectionsStart = quickWindow->activeFocusItem();
                   if (connectionsStart == nullptr ||
                       connectionsStart->objectName() != QStringLiteral("rommConnectionToggle")) {
@@ -1363,16 +1331,14 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                     return;
                   }
                   quickWindow->setProperty("diagnosticsOpen", false);
-                  QEventLoop connectionsClosed;
-                  QTimer::singleShot(50, &connectionsClosed, &QEventLoop::quit);
-                  connectionsClosed.exec();
+                  waitForTestFrame(quickWindow);
                   controller.toolbarRequested();
                   if (!grid->hasActiveFocus()) {
                     fail(QStringLiteral("Controller Controls did not return to the game grid"));
                     return;
                   }
                   controller.acceptRequested();
-                  QTimer::singleShot(100, quickWindow, [quickWindow, &application, &controller, fail] {
+                  afterTestFrame(quickWindow, [quickWindow, &application, &controller, fail] {
                     auto* play =
                         quickWindow->findChild<QQuickItem*>(QStringLiteral("playButton"));
                     auto* favorite =
@@ -1398,9 +1364,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                       QCoreApplication::postEvent(
                           quickWindow,
                           new QKeyEvent(QEvent::KeyRelease, key, Qt::NoModifier));
-                      QEventLoop eventLoop;
-                      QTimer::singleShot(30, &eventLoop, &QEventLoop::quit);
-                      eventLoop.exec();
+                      waitForTestFrame(quickWindow);
                     };
                     sendKey(Qt::Key_Right);
                     if (!favorite->hasActiveFocus()) {
@@ -1549,9 +1513,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                         QVariantList{QVariantMap{{QStringLiteral("source"), source},
                                                 {QStringLiteral("path"), path},
                                                 {QStringLiteral("stoppable"), true}}});
-                    QEventLoop actionLayout;
-                    QTimer::singleShot(50, &actionLayout, &QEventLoop::quit);
-                    actionLayout.exec();
+                    waitForTestFrame(quickWindow);
                     const int columns = gameActions->property("columns").toInt();
                     if (!stop->isVisible() || gameActions->property("actionCount").toInt() != 5 ||
                         columns != expectedColumns(true)) {
@@ -1641,8 +1603,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                     if (!manageMenuButton->hasActiveFocus() || !quickWindow->property("detailOpen").toBool()) { fail("Game Manage Back lost detail context"); return; }
                     play->forceActiveFocus();
                     deliverKeyboardTestKey(quickWindow, Qt::Key_Up, Qt::NoModifier);
-                    QTimer::singleShot(
-                        50, quickWindow, [quickWindow, &application, &controller, play, fail] {
+                    afterTestFrame(quickWindow, [quickWindow, &application, &controller, play, fail] {
                           QQuickItem* movedUp = quickWindow->activeFocusItem();
                           if (movedUp == nullptr) {
                             fail(QStringLiteral("Keyboard Up cleared detail focus"));
@@ -1654,9 +1615,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                             return;
                           }
                           deliverKeyboardTestKey(quickWindow, Qt::Key_Down, Qt::NoModifier);
-                          QTimer::singleShot(
-                              50, quickWindow,
-                              [quickWindow, &application, &controller, movedUp, fail] {
+                          afterTestFrame(quickWindow, [quickWindow, &application, &controller, movedUp, fail] {
                                 QQuickItem* movedDown = quickWindow->activeFocusItem();
                                 if (movedDown == nullptr) {
                                   fail(QStringLiteral("Keyboard Down cleared detail focus"));
@@ -1670,9 +1629,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                   return;
                                 }
                                 deliverKeyboardTestKey(quickWindow, Qt::Key_Right, Qt::NoModifier);
-                                QTimer::singleShot(
-                                    50, quickWindow,
-                                    [quickWindow, &application, &controller, down, fail] {
+                                afterTestFrame(quickWindow, [quickWindow, &application, &controller, down, fail] {
                                       QQuickItem* movedRight = quickWindow->activeFocusItem();
                                       if (movedRight == nullptr) {
                                         fail(QStringLiteral(
@@ -1687,9 +1644,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                         return;
                                       }
                                       deliverKeyboardTestKey(quickWindow, Qt::Key_Left, Qt::NoModifier);
-                                      QTimer::singleShot(
-                                          50, quickWindow,
-                                          [quickWindow, &application, &controller, right,
+                                      afterTestFrame(quickWindow, [quickWindow, &application, &controller, right,
                                            fail] {
                                             QQuickItem* movedLeft =
                                                 quickWindow->activeFocusItem();
@@ -1867,9 +1822,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                               return;
                                             }
                                             controller.backRequested();
-                                            QTimer::singleShot(
-                                                50, quickWindow,
-                                                [quickWindow, &application, &controller, fail] {
+                                            afterTestFrame(quickWindow, [quickWindow, &application, &controller, fail] {
                                                   if (quickWindow->property("detailOpen")
                                                           .toBool()) {
                                                     fail(QStringLiteral(
@@ -1878,9 +1831,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                                     return;
                                                   }
                                                   deliverKeyboardTestKey(QGuiApplication::focusWindow(), Qt::Key_F, Qt::ControlModifier);
-                                                  QTimer::singleShot(
-                                                      50, quickWindow,
-                                                      [quickWindow, &application, &controller,
+                                                  afterTestFrame(quickWindow, [quickWindow, &application, &controller,
                                                        fail] {
                                                         auto* search =
                                                             quickWindow->findChild<QQuickItem*>(
@@ -1894,9 +1845,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                                         }
                                                         deliverKeyboardTestKey(quickWindow, Qt::Key_Escape,
                                                                                 Qt::NoModifier);
-                                                        QTimer::singleShot(
-                                                            50, quickWindow,
-                                                            [quickWindow, &application,
+                                                        afterTestFrame(quickWindow, [quickWindow, &application,
                                                              &controller, fail] {
                                                               auto* grid =
                                                                   quickWindow
@@ -1912,9 +1861,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                                                 return;
                                                               }
                                                               deliverKeyboardTestKey(QGuiApplication::focusWindow(), Qt::Key_F6, Qt::NoModifier);
-                                                              QTimer::singleShot(
-                                                                  50, quickWindow,
-                                                                  [quickWindow, &application,
+                                                              afterTestFrame(quickWindow, [quickWindow, &application,
                                                                    &controller, grid, fail] {
                                                                     auto* sort =
                                                                         quickWindow->findChild<
@@ -1930,9 +1877,7 @@ void driveControllerNavigation(QQuickWindow* quickWindow, QGuiApplication& appli
                                                                       return;
                                                                     }
                                                                     deliverKeyboardTestKey(QGuiApplication::focusWindow(), Qt::Key_F6, Qt::NoModifier);
-                                                                    QTimer::singleShot(
-                                                                        50, quickWindow,
-                                                                        [grid, quickWindow, &application, &controller, fail] {
+                                                                    afterTestFrame(quickWindow, [grid, quickWindow, &application, &controller, fail] {
   if (!grid->hasActiveFocus()) {
 fail(QStringLiteral("Keyboard F6 did not return to the library grid"));
 return;
@@ -1951,8 +1896,7 @@ return;
   if (!filtersMenu || !QMetaObject::invokeMethod(filtersMenu, "clicked")) { fail("Filters menu missing"); return; }
   statusFilter->forceActiveFocus();
   controller.acceptRequested();
-  QTimer::singleShot(
-  80, quickWindow, [quickWindow, statusFilter, picker, &application, &controller, fail] {
+  afterTestFrame(quickWindow, [quickWindow, statusFilter, picker, &application, &controller, fail] {
     bool focusInsidePicker = false;
     for (QQuickItem* item = quickWindow->activeFocusItem(); item != nullptr;
          item = item->parentItem()) {
@@ -1964,7 +1908,7 @@ return;
       return;
     }
     controller.backRequested();
-    QTimer::singleShot(80, quickWindow, [quickWindow, statusFilter, &application, fail] {
+    afterTestFrame(quickWindow, [quickWindow, statusFilter, &application, fail] {
       auto* filters = quickWindow->findChild<QObject*>("libraryFilters");
       if (quickWindow->property("filterPickerOpen").toBool() || !filters || !filters->property("opened").toBool()) {
         fail(QStringLiteral("Escape did not return to the Filters menu")); return;
@@ -1998,13 +1942,13 @@ void startNavigation(Harness& harness, AppContext& app) {
   QGuiApplication& application = *app.application;
   ControllerInput& controller = *app.controller;
   if (options.couchNavigationContract) {
-    QTimer::singleShot(150, quickWindow, [quickWindow, &application, &controller] {
+    afterTestFrame(quickWindow, [quickWindow, &application, &controller] {
       application.exit(runCouchNavigationContract(quickWindow, controller) ? EXIT_SUCCESS : EXIT_FAILURE);
     });
   }
 
   if (options.couchNavigationSweep) {
-    QTimer::singleShot(150, quickWindow, [quickWindow, &application, &controller] {
+    afterTestFrame(quickWindow, [quickWindow, &application, &controller] {
       application.exit(runCouchNavigationSweep(quickWindow, controller) ? EXIT_SUCCESS : EXIT_FAILURE);
     });
   }

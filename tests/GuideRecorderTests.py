@@ -21,12 +21,16 @@ HELPER = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
 # FAKE_ARGV0 sets that name, as Omarchy's launch by bare name would.
 FAKE_RECORDER = r"""#!/bin/bash
 if [ -n "$FAKE_START_LOG" ]; then printf '%s\n' "$$" >> "$FAKE_START_LOG"; fi
+if [ -n "$FAKE_START_GATE" ]; then
+  while [ ! -e "$FAKE_START_GATE" ]; do sleep 0.01; done
+fi
 sleep "${FAKE_START_DELAY:-0}"
-for ((i = 1; i < $#; i++)); do
-  if [ "${!i}" = -o ] && [ -z "$FAKE_NO_OUTPUT" ]; then j=$((i + 1)); printf video > "${!j}"; fi
-done
 exec -a "${FAKE_ARGV0:-$0}" python3 -c 'import os, signal, sys, time
 signal.signal(signal.SIGINT, signal.SIG_IGN if os.environ.get("FAKE_IGNORE_INT") else lambda *a: sys.exit(0))
+# Publish readiness only after the signal handler is installed.
+if not os.environ.get("FAKE_NO_OUTPUT"):
+    with open(sys.argv[sys.argv.index("-o") + 1], "w") as output:
+        output.write("video")
 while True: time.sleep(0.05)' "$@"
 """
 
@@ -47,7 +51,8 @@ class GuideRecorderTests(unittest.TestCase):
             (self.bin / name).chmod(0o755)
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', HOME=str(root),
                         XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
-                        OMARCHY_SCREENRECORD_DIR=str(self.videos))
+                        OMARCHY_SCREENRECORD_DIR=str(self.videos),
+                        OMAKADE_GUIDE_RECORD_POLL_INTERVAL='0.02')
         self.processes = []
 
     def tearDown(self):
@@ -89,12 +94,24 @@ class GuideRecorderTests(unittest.TestCase):
 
     def test_concurrent_starts_launch_only_one_recorder(self):
         log = Path(self.root.name) / 'starts'
-        self.env.update(FAKE_START_DELAY='0.5', FAKE_START_LOG=str(log))
-        commands = [subprocess.Popen([sys.executable, '-I', str(HELPER), 'record', 'TEST-1'],
-                                    env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    for _ in range(2)]
-        self.processes.extend(commands)
-        for command in commands:
+        gate = Path(self.root.name) / 'start-gate'
+        self.env.update(FAKE_START_LOG=str(log), FAKE_START_GATE=str(gate))
+        first = subprocess.Popen([sys.executable, '-I', str(HELPER), 'record', 'TEST-1'],
+                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.processes.append(first)
+        deadline = time.monotonic() + 5
+        while (not log.exists() or not log.read_text().splitlines()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        # Launch the second caller while the first still holds the start lock.
+        second = subprocess.Popen([sys.executable, '-I', str(HELPER), 'record', 'TEST-1'],
+                                  env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.processes.append(second)
+        time.sleep(0.15)
+        self.assertIsNone(first.poll())
+        self.assertIsNone(second.poll())
+        gate.write_text('go')
+        for command in (first, second):
             command.communicate(timeout=20)
             self.assertEqual(command.returncode, 0)
         self.assertEqual(len(log.read_text().splitlines()), 1)
@@ -127,7 +144,9 @@ class GuideRecorderTests(unittest.TestCase):
             self.processes.append(process)
             return process
 
-        with mock.patch.object(Path, 'write_text', write), mock.patch.object(module.subprocess, 'Popen', start):
+        with (mock.patch.dict(os.environ, self.env),
+              mock.patch.object(Path, 'write_text', write),
+              mock.patch.object(module.subprocess, 'Popen', start)):
             self.assertEqual(module.record('TEST-1'), 1)
         self.assertEqual(len(self.processes), 1)
         self.assertIsNotNone(self.processes[0].poll())
@@ -135,6 +154,7 @@ class GuideRecorderTests(unittest.TestCase):
         module.notify.assert_called_once_with('Recording failed', 'The recording state could not be saved')
 
     def test_start_timeout_terminates_recorder(self):
+        self.env['OMAKADE_GUIDE_START_TIMEOUT'] = '0.4'
         module = self.module()
         launch = subprocess.Popen
 
@@ -143,14 +163,15 @@ class GuideRecorderTests(unittest.TestCase):
             self.processes.append(process)
             return process
 
-        with mock.patch.object(module.subprocess, 'Popen', start):
+        with (mock.patch.dict(os.environ, self.env),
+              mock.patch.object(module.subprocess, 'Popen', start)):
             self.assertEqual(module.record('TEST-1'), 1)
         self.assertIsNotNone(self.processes[0].poll())
         self.assertIsNone(module.own_clip())
         module.notify.assert_called_once_with('Recording failed', 'The recorder could not start')
 
     def test_incomplete_stop_retains_ownership(self):
-        self.env['FAKE_IGNORE_INT'] = '1'
+        self.env.update(FAKE_IGNORE_INT='1', OMAKADE_GUIDE_STOP_TIMEOUT='0.4')
         self.assertEqual(self.helper('record', 'TEST-1').returncode, 0)
         clip = self.status()['recording']['pid']
         record = Path(self.env['XDG_STATE_HOME']) / 'omarchy/guide/recording.json'

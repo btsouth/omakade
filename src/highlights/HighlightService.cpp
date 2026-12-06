@@ -16,7 +16,6 @@
 namespace {
 constexpr int kTickMs = 5000;
 constexpr int kMaxFailures = 3;
-constexpr int kRetryBaseMs = 5000;
 // A save the recorder never answered, or one cut short when sessiond ended mid-trim, leaves
 // its file here; anything this old is not coming back.
 constexpr qint64 kStaleRecordingSecs = 3600;
@@ -219,7 +218,7 @@ void HighlightService::stopBuffer() {
 }
 
 void HighlightService::bufferStateChanged(ReplayBuffer::State state) {
-  const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+  const qint64 nowMs = m_environment.nowMs();
   const qint64 ranMs = m_runningSinceMs > 0 ? nowMs - m_runningSinceMs : 0;
   m_runningSinceMs = state == ReplayBuffer::State::Running ? nowMs : 0;
   if (state == ReplayBuffer::State::Failed && m_settings.enabled && m_game.pid > 0) {
@@ -233,7 +232,7 @@ void HighlightService::bufferStateChanged(ReplayBuffer::State state) {
     qWarning("omakade-sessiond: highlight recorder failed (%d of %d): %s", m_failures, kMaxFailures,
              qPrintable(m_buffer.lastError()));
     if (m_failures < kMaxFailures) {
-      m_retry.start(kRetryBaseMs * m_failures);
+      m_retry.start(m_environment.retryBaseMs * m_failures);
     } else if (!m_failureReported) {
       m_failureReported = true;
       if (m_environment.notify)
@@ -254,7 +253,7 @@ void HighlightService::clip(const QString& trigger, const QString& label,
   // What the buffer holds from before the moment to end on: since it started, and no more
   // than its length.
   const qint64 trimMs = qMax<qint64>(0, trimEndMs);
-  const qint64 heldMs = qMin<qint64>(m_runningSinceMs > 0 ? QDateTime::currentMSecsSinceEpoch() - m_runningSinceMs
+  const qint64 heldMs = qMin<qint64>(m_runningSinceMs > 0 ? m_environment.nowMs() - m_runningSinceMs
                                                          : qint64(m_bufferSeconds) * 1000,
                                      qint64(m_bufferSeconds) * 1000) - trimMs;
   if (trimMs > 0 && heldMs < kMinTrimMs) {
@@ -367,7 +366,7 @@ void HighlightService::scheduleAchievementClip(PendingAchievement& pending) {
   // joining the moment moves the end, and the earlier timer finds it moved and does nothing.
   const qint64 endMs = (pending.last + kAchievementTailSeconds) * 1000;
   pending.endMs = endMs;
-  const qint64 delay = qMax<qint64>(0, endMs - QDateTime::currentMSecsSinceEpoch());
+  const qint64 delay = qMax<qint64>(0, endMs - m_environment.nowMs());
   QTimer::singleShot(delay, this, [this, id = pending.id, endMs] {
     for (qsizetype index = 0; index < m_pendingAchievements.size(); ++index) {
       if (m_pendingAchievements.at(index).id != id) continue;
@@ -383,7 +382,7 @@ void HighlightService::scheduleAchievementClip(PendingAchievement& pending) {
                                 ? QStringLiteral("%1 achievements unlocked").arg(pending.names.size())
                                 : names.join(QStringLiteral(", "));
       // A timer is always a little late; only lateness worth cutting is cut.
-      const qint64 lateMs = QDateTime::currentMSecsSinceEpoch() - endMs;
+      const qint64 lateMs = m_environment.nowMs() - endMs;
       clip(QStringLiteral("achievement"), label, {}, lateMs >= kMinTrimMs ? lateMs : 0);
       return;
     }

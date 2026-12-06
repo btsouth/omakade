@@ -82,8 +82,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each leg runs half the tests on its own runner, because most of a test's time
-        # is waiting and a 4 vCPU runner only fits so many at once. Every leg still builds.
         check: [x86_64, x86_64 current Arch, aarch64]
         shard: [1, 2]
         # x86_64 releases build on Omarchy stable, so the required x86_64 check
@@ -117,24 +115,31 @@ jobs:
           echo 'Server = https://stable-mirror.omarchy.org/$repo/os/$arch' > /etc/pacman.d/mirrorlist
       - name: Install dependencies
         # -uu lets the stable snapshot downgrade packages newer than it.
-        run: >-
-          pacman -Syyuu --disable-sandbox --noconfirm --needed
-          appstream base-devel ccache cmake desktop-file-utils git layer-shell-qt libsecret libzip ninja
-          pkgconf python qt6-base qt6-declarative qt6-imageformats qt6-svg sdl3
-          ttf-dejavu wayland wayland-protocols
-          ${{ matrix.ffmpeg && 'ffmpeg' || '' }}
+        run: |
+          sed -i 's/^#\?ParallelDownloads.*/ParallelDownloads = 10/' /etc/pacman.conf
+          grep -q '^ParallelDownloads' /etc/pacman.conf || sed -i '/^\[options\]/a ParallelDownloads = 10' /etc/pacman.conf
+          sed -i '/^\[options\]/a NoExtract = usr/share/doc/* usr/share/man/* usr/share/info/* usr/share/gtk-doc/*' /etc/pacman.conf
+          pacman -Syyuu --disable-sandbox --noconfirm --needed \
+            appstream ccache cmake desktop-file-utils diffutils gcc git layer-shell-qt libsecret libzip mold ninja \
+            pkgconf python qt6-base qt6-declarative qt6-imageformats qt6-svg sdl3 \
+            ttf-dejavu wayland wayland-protocols \
+            ${{ matrix.ffmpeg && 'ffmpeg' || '' }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Restore compiler outputs
+        id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-v2-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          restore-keys: ccache-v2-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-
+          key: ccache-v3-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: ccache-v3-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Verify architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
       - name: Configure
-        run: cmake --preset release
+        run: |
+          mkdir -p "$CCACHE_DIR"
+          ccache --zero-stats
+          cmake --preset release -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=mold"
       - name: Build
         run: cmake --build --preset release
       - name: Add an unprivileged test user
@@ -146,7 +151,7 @@ jobs:
         # Every second test, so the shards together cover the whole suite.
         run: >-
           runuser -u tester --
-          ctest --preset release --parallel 8 -I ${{ matrix.shard }},,2 --output-junit test-results.xml
+          ctest --preset release --parallel "$(nproc)" -I ${{ matrix.shard }},,2 --output-junit test-results.xml
       - name: Require the permission cases
         # ctest counts a QSKIP as a pass, so check that these really ran.
         if: matrix.shard == 1
@@ -193,11 +198,16 @@ jobs:
         if: always()
         run: ccache --show-stats
       - name: Save compiler outputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1
+        # PR caches stay scoped to refs/pull/<n>/merge and are never readable by main or Release.
+        if: >-
+          steps.ccache.outputs.cache-hit != 'true' &&
+          matrix.shard == 1 &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+           github.event_name == 'pull_request')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-v2-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          key: ccache-v3-${{ matrix.packages }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
       - name: Save test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

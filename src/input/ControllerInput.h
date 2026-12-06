@@ -53,6 +53,8 @@ public:
   bool inputEnabled() const { return m_inputEnabled; }
   void setWindowFocused(bool focused);
   void start();
+  // Process pending SDL input on this object's thread after initialization.
+  void pollNow();
   [[nodiscard]] bool pointerAvailable() const { return VirtualPointer::available(); }
   // While a launcher's window is shown over Game Mode and has focus, the controller is a
   // pointer in it: the left stick or D-pad moves it, A clicks, the right stick scrolls and

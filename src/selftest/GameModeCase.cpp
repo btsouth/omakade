@@ -13,14 +13,12 @@
 #include "library/UnifiedGameModel.h"
 
 #include <QDebug>
-#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
-#include <QTimer>
 #include <QWindow>
 
 #include <functional>
@@ -40,18 +38,14 @@ void driveGameMode(Harness& harness, AppContext& app) {
   // controls instead of leaving, and leaving returns the window to the mode it had.
   SingleInstance* singleInstance = app.singleInstance;
   UnifiedGameModel* unifiedGames = app.unifiedGames;
-  QTimer::singleShot(200, &application, [&application, rootWindow, &gameMode, &gameStop, &controller,
+  afterTestFrame(rootWindow, [&application, rootWindow, &gameMode, &gameStop, &controller,
                                        &gameModeTestCompositor, singleInstance, unifiedGames, engine, steamSignIn] {
     const auto fail = [&application](const QString& message) {
       qCritical().noquote() << message;
       application.exit(EXIT_FAILURE);
     };
     const auto settled = [](const std::function<bool()>& ready) {
-      QElapsedTimer timer;
-      timer.start();
-      while (!ready() && timer.elapsed() < 5000) {
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-      }
+      waitForTestCondition(ready, 5000);
       QCoreApplication::processEvents();
       return ready();
     };
