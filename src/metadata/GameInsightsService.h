@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/SecretService.h"
 #include "metadata/IgdbApi.h"
 
 #include <QFutureWatcher>
@@ -10,13 +11,6 @@
 
 class AppSettings;
 class QNetworkReply;
-
-struct InsightsSecretResult {
-  bool success = false;
-  bool found = false;
-  QByteArray secret;
-  QString error;
-};
 
 class GameInsightsService final : public QObject {
   Q_OBJECT
@@ -55,8 +49,6 @@ public:
 
   Q_INVOKABLE void saveCredentials(const QString& clientId, QString secret);
   Q_INVOKABLE void testConnection();
-  Q_INVOKABLE void setClientId(const QString& clientId);
-  Q_INVOKABLE void storeClientSecret(QString secret);
   Q_INVOKABLE void removeCredentials();
   // appId is a Steam app ID, or "igdb:<id>" for a game the library already matched to IGDB.
   Q_INVOKABLE void loadSteam(const QString& appId);
@@ -73,6 +65,7 @@ private:
   enum class SecretAction { Detect, Store, Remove, Lookup };
   enum class RequestKind { Token, Mapping, Game, Time, Catalog };
 
+  void storeClientSecret(QString secret);
   void beginSecretOperation(SecretAction action, const QByteArray& value = {});
   void finishSecretOperation();
   void requestToken(QByteArray secret);
@@ -90,7 +83,7 @@ private:
   AppSettings* m_settings = nullptr;
   QSqlDatabase m_database;
   QString m_connectionName;
-  QFutureWatcher<InsightsSecretResult> m_secretWatcher;
+  QFutureWatcher<SecretResult> m_secretWatcher;
   SecretAction m_secretAction = SecretAction::Detect;
   QNetworkAccessManager m_network;
   QHash<QNetworkReply*, QByteArray> m_buffers;

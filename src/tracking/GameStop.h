@@ -134,6 +134,4 @@ struct Plan {
 // One line per target, for the confirmation that lists what will be signalled.
 [[nodiscard]] QStringList describe(const Plan& plan);
 
-[[nodiscard]] QString skipReasonText(SkipReason reason);
-
 } // namespace GameStop

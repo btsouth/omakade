@@ -1,5 +1,7 @@
 #include "achievements/AchievementModel.h"
 
+#include "library/CachedGameModel.h"
+
 #include "app/AppSettings.h"
 
 #include <QBuffer>
@@ -25,10 +27,6 @@ constexpr qint64 kMaximumIconBytes = 2 * 1024 * 1024;
 constexpr int kMaximumConcurrentIconDownloads = 4;
 // How far a channel strays from the backdrop before a pixel counts as part of the icon.
 constexpr int kIconBackdropTolerance = 46;
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
 } // namespace
 
 AchievementModel::AchievementModel(const QString& databasePath, AppSettings* settings,
@@ -65,7 +63,7 @@ QVariant AchievementModel::data(const QModelIndex& index, int role) const {
   case DescriptionRole:
     return achievement.description;
   case IconPathRole:
-    return localUrl(achievement.iconPath);
+    return GameModelUtils::localFileUrl(achievement.iconPath);
   case UnlockedRole:
     return achievement.unlocked;
   case UnlockTimeRole:
@@ -103,8 +101,6 @@ QString AchievementModel::appId() const { return m_appId; }
 int AchievementModel::unlocked() const { return m_unlocked; }
 
 int AchievementModel::total() const { return m_total; }
-
-int AchievementModel::knownCount() const { return static_cast<int>(m_achievements.size()); }
 
 QString AchievementModel::statusText() const { return m_statusText; }
 

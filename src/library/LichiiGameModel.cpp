@@ -1,51 +1,26 @@
 #include "library/LichiiGameModel.h"
 
-#include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
 
-#include <QCryptographicHash>
 #include <QDateTime>
-#include <QDir>
-#include <QFileInfo>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QUrl>
 #include <QtConcurrent>
-
-namespace {
-QColor colorFor(const QString& id, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
-} // namespace
 
 LichiiGameModel::LichiiGameModel(const QString& omakadeDatabasePath, PlaySessionStore* playSessions,
                                  QObject* parent)
-    : QAbstractListModel(parent),
-      m_connectionName(QStringLiteral("omakade-lichii-%1").arg(reinterpret_cast<quintptr>(this))),
-      m_playSessions(playSessions) {
-  if (m_playSessions != nullptr) {
-    connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
-      if (!m_games.isEmpty()) {
-        emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
-                         {GameRoles::Hours, GameRoles::PlaytimeSeconds, GameRoles::PlaytimeText,
-                          GameRoles::PlaytimeProvenance, GameRoles::LastPlayed, GameRoles::Recent});
-      }
-    });
-  }
+    : CachedGameModel(QStringLiteral("lichii"), playSessions, parent) {
+  connectPlaySessions({GameRoles::Hours, GameRoles::PlaytimeSeconds, GameRoles::PlaytimeText,
+                       GameRoles::PlaytimeProvenance, GameRoles::LastPlayed, GameRoles::Recent});
   connect(&m_scanWatcher, &QFutureWatcher<LichiiScanResult>::finished, this, [this] {
     m_scanning = false;
     applyScan(m_scanWatcher.result());
     emit statusChanged();
   });
-  if (openDatabase(omakadeDatabasePath) && ensureSchema()) {
+  if (openDatabase(omakadeDatabasePath, QStringLiteral("Lichii cache unavailable")) &&
+      ensureSchema()) {
     loadDatabase();
-    loadSourceState();
+    loadSourceState(QStringLiteral("lichii"), QStringLiteral("Loaded cached Lichii games"));
   }
 }
 
@@ -53,9 +28,6 @@ LichiiGameModel::~LichiiGameModel() {
   if (m_scanWatcher.isRunning()) {
     m_scanWatcher.waitForFinished();
   }
-  m_database.close();
-  m_database = {};
-  QSqlDatabase::removeDatabase(m_connectionName);
 }
 
 int LichiiGameModel::rowCount(const QModelIndex& parent) const {
@@ -69,52 +41,20 @@ QVariant LichiiGameModel::data(const QModelIndex& index, int role) const {
   return valueForRole(m_games.at(index.row()), role);
 }
 
-QHash<int, QByteArray> LichiiGameModel::roleNames() const {
-  auto roles = GameRoles::names();
-  roles.insert(GameRoles::LaunchTarget, "launchTarget");
-  return roles;
-}
-
-bool LichiiGameModel::lichiiDetected() const { return m_lichiiDetected; }
-QString LichiiGameModel::statusText() const { return m_statusText; }
-QString LichiiGameModel::errorText() const { return m_errorText; }
-QStringList LichiiGameModel::detectedPaths() const { return m_detectedPaths; }
-qint64 LichiiGameModel::lastScan() const { return m_lastScan; }
-
 void LichiiGameModel::toggleFavorite(int row) {
-  if (row < 0 || row >= m_games.size() || !m_database.isOpen()) {
-    return;
+  if (row >= 0 && row < m_games.size()) {
+    toggleFlag(row, QStringLiteral("lichii_games"), QStringLiteral("game_id"),
+               QStringLiteral("favorite"), m_games[row].lichii.gameId, m_games[row].favorite,
+               GameRoles::Favorite);
   }
-  Game& game = m_games[row];
-  game.favorite = !game.favorite;
-  QSqlQuery query(m_database);
-  query.prepare(QStringLiteral("UPDATE lichii_games SET favorite = ? WHERE game_id = ?"));
-  query.addBindValue(game.favorite);
-  query.addBindValue(game.lichii.gameId);
-  if (!query.exec()) {
-    game.favorite = !game.favorite;
-    setStatus(m_statusText, query.lastError().text());
-    return;
-  }
-  emit dataChanged(index(row), index(row), {GameRoles::Favorite});
 }
 
 void LichiiGameModel::toggleHidden(int row) {
-  if (row < 0 || row >= m_games.size() || !m_database.isOpen()) {
-    return;
+  if (row >= 0 && row < m_games.size()) {
+    toggleFlag(row, QStringLiteral("lichii_games"), QStringLiteral("game_id"),
+               QStringLiteral("hidden"), m_games[row].lichii.gameId, m_games[row].hidden,
+               GameRoles::Hidden);
   }
-  Game& game = m_games[row];
-  game.hidden = !game.hidden;
-  QSqlQuery query(m_database);
-  query.prepare(QStringLiteral("UPDATE lichii_games SET hidden = ? WHERE game_id = ?"));
-  query.addBindValue(game.hidden);
-  query.addBindValue(game.lichii.gameId);
-  if (!query.exec()) {
-    game.hidden = !game.hidden;
-    setStatus(m_statusText, query.lastError().text());
-    return;
-  }
-  emit dataChanged(index(row), index(row), {GameRoles::Hidden});
 }
 
 void LichiiGameModel::refresh() {
@@ -131,19 +71,6 @@ void LichiiGameModel::refreshFromInstalls(const QVector<LichiiInstall>& installs
   applyScan(LichiiScanner::scan(installs));
 }
 
-bool LichiiGameModel::openDatabase(const QString& path) {
-  if (path != QStringLiteral(":memory:")) {
-    QDir().mkpath(QFileInfo(path).absolutePath());
-  }
-  m_database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
-  m_database.setDatabaseName(path);
-  if (!openTunedDatabase(m_database)) {
-    setStatus(QStringLiteral("Lichii cache unavailable"), m_database.lastError().text());
-    return false;
-  }
-  return true;
-}
-
 bool LichiiGameModel::ensureSchema() {
   QSqlQuery query(m_database);
   if (!query.exec(QStringLiteral(
@@ -154,13 +81,7 @@ bool LichiiGameModel::ensureSchema() {
     setStatus(QStringLiteral("Could not initialize Lichii cache"), query.lastError().text());
     return false;
   }
-  if (!query.exec(QStringLiteral(
-          "CREATE TABLE IF NOT EXISTS source_state (source TEXT PRIMARY KEY, last_scan INTEGER, "
-          "last_error TEXT, paths TEXT NOT NULL DEFAULT '')"))) {
-    setStatus(QStringLiteral("Could not initialize Lichii cache"), query.lastError().text());
-    return false;
-  }
-  return true;
+  return ensureSourceStateTable(QStringLiteral("Could not initialize Lichii cache"));
 }
 
 void LichiiGameModel::loadDatabase() {
@@ -187,32 +108,16 @@ void LichiiGameModel::loadDatabase() {
     loaded.append({.lichii = record,
                    .favorite = query.value(7).toBool(),
                    .hidden = query.value(8).toBool(),
-                   .accentStart = colorFor(record.gameId, 0),
-                   .accentEnd = colorFor(record.gameId, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(record.gameId, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
   beginResetModel();
   m_games = loaded;
   endResetModel();
 }
 
-void LichiiGameModel::loadSourceState() {
-  QSqlQuery query(m_database);
-  query.prepare(QStringLiteral(
-      "SELECT last_scan, last_error, paths FROM source_state WHERE source = 'lichii'"));
-  if (!query.exec() || !query.next()) {
-    return;
-  }
-  m_lastScan = query.value(0).toLongLong();
-  m_errorText = query.value(1).toString();
-  m_detectedPaths = query.value(2).toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-  m_lichiiDetected = !m_detectedPaths.isEmpty();
-  if (m_lastScan > 0) {
-    m_statusText = QStringLiteral("Loaded cached Lichii games");
-  }
-}
-
 void LichiiGameModel::applyScan(const LichiiScanResult& result) {
-  m_lichiiDetected = !result.roots.isEmpty();
+  m_detected = !result.roots.isEmpty();
   if ((result.incomplete && result.games.isEmpty()) ||
       (result.roots.isEmpty() && !m_games.isEmpty())) {
     setStatus(QStringLiteral("Lichii scan interrupted; kept the cached library"),
@@ -246,15 +151,8 @@ void LichiiGameModel::applyScan(const LichiiScanResult& result) {
     query.addBindValue(game.lastPlayed);
     okay = okay && query.exec();
   }
-  query.prepare(QStringLiteral(
-      "INSERT INTO source_state(source, last_scan, last_error, paths) VALUES('lichii', "
-      "?, ?, ?) ON CONFLICT(source) DO UPDATE SET last_scan = "
-      "excluded.last_scan, last_error = excluded.last_error, paths = excluded.paths"));
-  query.addBindValue(scanTimestamp);
-  query.addBindValue(result.warnings.join(QLatin1Char('\n')));
-  query.addBindValue(result.roots.isEmpty() ? QStringLiteral("")
-                                            : result.roots.join(QLatin1Char('\n')));
-  okay = okay && query.exec();
+  okay = okay && saveSourceState(query, QStringLiteral("lichii"), scanTimestamp, result.warnings,
+                                 result.roots);
   if (!okay || !m_database.commit()) {
     m_database.rollback();
     setStatus(QStringLiteral("Could not update Lichii games"), query.lastError().text());
@@ -267,12 +165,18 @@ void LichiiGameModel::applyScan(const LichiiScanResult& result) {
                                ? QStringLiteral("Imported %1 Lichii game(s); kept games in "
                                                 "folders that could not be read")
                                : QStringLiteral("Imported %1 Lichii game(s)");
-  setStatus(m_lichiiDetected ? imported.arg(result.games.size())
-                             : QStringLiteral("Lichii was not found"),
+  setStatus(m_detected ? imported.arg(result.games.size())
+                       : QStringLiteral("Lichii was not found"),
             result.warnings.join(QLatin1Char('\n')));
 }
 
 QVariant LichiiGameModel::valueForRole(const Game& game, int role) const {
+  if (const QVariant playtime = GameModelUtils::trackedPlaytimeRole(
+          m_playSessions, game.lichii.path, role, game.lichii.playtimeSeconds,
+          game.lichii.lastPlayed, game.lichii.playtimeSeconds);
+      playtime.isValid()) {
+    return playtime;
+  }
   switch (role) {
   case GameRoles::Title:
     return game.lichii.title;
@@ -282,51 +186,32 @@ QVariant LichiiGameModel::valueForRole(const Game& game, int role) const {
     return LichiiScanner::isSwitch2(game.lichii)
                ? QStringLiteral("Nintendo Switch 2 game launched through Lichii.")
                : QStringLiteral("Nintendo Switch game launched through Lichii.");
-  case GameRoles::PlaytimeProvenance:
-    return PlaySessionStore::provenance(m_playSessions, game.lichii.path,
-                                        game.lichii.playtimeSeconds);
-  case GameRoles::PlaytimeSeconds:
-    return PlaySessionStore::displayedSeconds(m_playSessions, game.lichii.path,
-                                              game.lichii.playtimeSeconds);
-  case GameRoles::Hours:
-    return static_cast<int>(PlaySessionStore::displayedSeconds(m_playSessions, game.lichii.path,
-                                                               game.lichii.playtimeSeconds) /
-                            3600);
   case GameRoles::Progress:
   case GameRoles::AchievementsUnlocked:
   case GameRoles::AchievementsTotal:
+  case GameRoles::Year:
     return 0;
   case GameRoles::Favorite:
     return game.favorite;
-  case GameRoles::Recent:
-    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.lichii.path,
-                                                 game.lichii.lastPlayed) > 0;
-  case GameRoles::LastPlayed:
-    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.lichii.path,
-                                                 game.lichii.lastPlayed);
   case GameRoles::AccentStart:
     return game.accentStart;
   case GameRoles::AccentEnd:
     return game.accentEnd;
   case GameRoles::CoverMark:
     return game.lichii.title.left(1).toUpper();
-  case GameRoles::Year:
-    return 0;
   case GameRoles::AppId:
     return game.lichii.gameId;
   case GameRoles::CoverPath:
-    return localUrl(game.lichii.coverPath);
+    return GameModelUtils::localFileUrl(game.lichii.coverPath);
   case GameRoles::HeroPath:
   case GameRoles::LogoPath:
+  case GameRoles::Runner:
     return QString{};
   case GameRoles::InstallPath:
+  case GameRoles::LaunchTarget:
     return game.lichii.path;
   case GameRoles::Source:
     return QStringLiteral("Lichii");
-  case GameRoles::Runner:
-    return QString{};
-  case GameRoles::LaunchTarget:
-    return game.lichii.path;
   case GameRoles::Flatpak:
     return false;
   case GameRoles::Hidden:
@@ -338,10 +223,4 @@ QVariant LichiiGameModel::valueForRole(const Game& game, int role) const {
   default:
     return {};
   }
-}
-
-void LichiiGameModel::setStatus(const QString& status, const QString& error) {
-  m_statusText = status;
-  m_errorText = error;
-  emit statusChanged();
 }

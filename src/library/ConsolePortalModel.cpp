@@ -1,5 +1,7 @@
 #include "library/ConsolePortalModel.h"
 
+#include "library/CachedGameModel.h"
+
 #include "library/ConsoleCatalog.h"
 #include "library/GameRoles.h"
 
@@ -9,14 +11,6 @@
 #include <QUrl>
 
 #include <algorithm>
-
-namespace {
-QColor colorFor(const QString& id, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(id.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-} // namespace
 
 QString ConsolePortalModel::coverUrl(const QString& systemId) {
   const QString resource = QStringLiteral(":/consoles/%1.webp").arg(systemId);
@@ -117,8 +111,8 @@ void ConsolePortalModel::rebuild() {
       if (portal.systemId.isEmpty()) {
         portal.systemId = systemId;
         portal.title = ConsoleCatalog::displayNameFor(rawSystem);
-        portal.accentStart = colorFor(systemId, 0);
-        portal.accentEnd = colorFor(systemId, 1);
+        portal.accentStart = GameModelUtils::accentColorFor(systemId, 0);
+        portal.accentEnd = GameModelUtils::accentColorFor(systemId, 1);
       }
       portal.gameCount += 1;
       portal.lastPlayed = std::max(portal.lastPlayed, index.data(GameRoles::LastPlayed).toLongLong());

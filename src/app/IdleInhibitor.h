@@ -22,9 +22,6 @@ public:
   explicit IdleInhibitor(QWindow* window, QObject* parent = nullptr);
   ~IdleInhibitor() override;
 
-  // True when the session is Wayland and the compositor offers idle-inhibit.
-  [[nodiscard]] bool isSupported() const;
-  [[nodiscard]] bool isInhibiting() const;
   void setInhibited(bool inhibited);
 
 private:

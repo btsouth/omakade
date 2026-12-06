@@ -1,5 +1,7 @@
 #include "sources/retro/RomFolderScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include "library/ConsoleCatalog.h"
 
 #include <QCryptographicHash>
@@ -22,18 +24,6 @@ QString displayTitle(const QString& fileName) {
   title.remove(parenthesized);
   title.remove(bracketed);
   return title.simplified();
-}
-
-QString sidecarCover(const QString& romPath) {
-  const QFileInfo rom(romPath);
-  const QString stem = rom.absolutePath() + QLatin1Char('/') + rom.completeBaseName();
-  for (const QString& extension :
-       {QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")}) {
-    if (QFileInfo::exists(stem + extension)) {
-      return stem + extension;
-    }
-  }
-  return {};
 }
 
 bool hasExtension(const QString& fileName, const QStringList& extensions) {
@@ -151,7 +141,7 @@ RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
                                               .contentPath = filePath,
                                               .corePath = {},
                                               .coreName = {},
-                                              .coverPath = sidecarCover(filePath),
+                                              .coverPath = ScannerUtils::sidecarCover(filePath),
                                               .heroPath = {},
                                               .system = console->libretroPlaylist,
                                               .playtimeSeconds = 0,

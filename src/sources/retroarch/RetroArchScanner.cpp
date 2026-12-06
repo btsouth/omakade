@@ -1,5 +1,7 @@
 #include "sources/retroarch/RetroArchScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -44,21 +46,11 @@ QString hostPath(QString path, const QString& root) {
   return path;
 }
 
-QString expandedPath(QString path) {
-  path = path.trimmed();
-  if (path.startsWith(QStringLiteral("~/"))) {
-    path.replace(0, 1, QDir::homePath());
-  } else if (path.startsWith(QStringLiteral("$HOME/"))) {
-    path.replace(0, 5, QDir::homePath());
-  }
-  return path.isEmpty() ? QString{} : QDir::cleanPath(path);
-}
-
 QString configValue(const QString& contents, const QString& key) {
   const QRegularExpression expression(
       QStringLiteral("(?m)^\\s*%1\\s*=\\s*\"([^\"\\r\\n]*)\"\\s*(?:#.*)?$")
           .arg(QRegularExpression::escape(key)));
-  return expandedPath(expression.match(contents).captured(1).left(4096));
+  return ScannerUtils::expandHomePath(expression.match(contents).captured(1).left(4096), true);
 }
 
 Paths pathsFor(const QString& root) {
@@ -298,7 +290,9 @@ RetroArchScanResult RetroArchScanner::scan(const QStringList& roots) {
         }
         const QJsonObject item = value.toObject();
         const QString contentPath =
-            hostPath(expandedPath(item.value(QStringLiteral("path")).toString().left(4096)), root);
+            hostPath(ScannerUtils::expandHomePath(
+                         item.value(QStringLiteral("path")).toString().left(4096), true),
+                     root);
         const QString title = item.value(QStringLiteral("label")).toString().trimmed().left(512);
         if (contentPath.isEmpty() || title.isEmpty() || contentPaths.contains(contentPath)) {
           continue;
@@ -333,7 +327,7 @@ RetroArchScanResult RetroArchScanner::scan(const QStringList& roots) {
             {.gameId = identityFor(contentPath),
              .title = title,
              .contentPath = contentPath,
-             .corePath = expandedPath(corePath),
+             .corePath = ScannerUtils::expandHomePath(corePath, true),
              .coreName = coreName,
              .coverPath = artworkPath(paths.thumbnails, artworkPlaylist,
                                       QStringLiteral("Named_Boxarts"), artworkNames),

@@ -66,9 +66,3 @@ function legibleInk(ink, text, list, ratio) {
   var light = luminance(list[0]) > 0.18
   return toward(ink, light ? { r: 0, g: 0, b: 0 } : { r: 1, g: 1, b: 1 }, list, ratio)
 }
-
-function weakest(a, b) {
-  var low = 99
-  for (var i = 0; i < a.length; i++) low = Math.min(low, contrast(a[i], b[i]))
-  return low
-}

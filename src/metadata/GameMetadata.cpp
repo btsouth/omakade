@@ -28,10 +28,6 @@
 #include <QtConcurrent>
 #include <algorithm>
 #include <cmath>
-#pragma push_macro("signals")
-#undef signals
-#include <libsecret/secret.h>
-#pragma pop_macro("signals")
 
 namespace {
 constexpr auto fields =
@@ -1909,7 +1905,7 @@ void GameMetadata::removeGridKey() {
 }
 void GameMetadata::secretOperation(int action, QByteArray value) {
   disconnect(&m_secrets, nullptr, this, nullptr);
-  connect(&m_secrets, &QFutureWatcher<InsightsSecretResult>::finished, this, [this, action] {
+  connect(&m_secrets, &QFutureWatcher<SecretResult>::finished, this, [this, action] {
     auto result = m_secrets.future().takeResult();
     if (!result.success) {
       result.secret.fill('\0');
@@ -1940,32 +1936,20 @@ void GameMetadata::secretOperation(int action, QByteArray value) {
       m_settle.start();
   });
   m_secrets.setFuture(QtConcurrent::run([action, value]() mutable {
-    QMutexLocker keyring(&secretServiceLock());
-    InsightsSecretResult result;
-    SecretSchema* schema =
-        secret_schema_new("io.github.tsouth89.Omakade.SteamGridDB", SECRET_SCHEMA_NONE, "service",
-                          SECRET_SCHEMA_ATTRIBUTE_STRING, nullptr);
-    GError* error = nullptr;
-    if (action == 1)
-      secret_password_store_sync(schema, SECRET_COLLECTION_DEFAULT, "Omakade SteamGridDB API key",
-                                 value.constData(), nullptr, &error, "service", "api-key", nullptr);
-    if (action == 2)
-      secret_password_clear_sync(schema, nullptr, &error, "service", "api-key", nullptr);
-    else if (!error) {
-      gchar* password =
-          secret_password_lookup_sync(schema, nullptr, &error, "service", "api-key", nullptr);
-      if (password) {
-        result.secret = password;
-        result.found = true;
-        secret_password_free(password);
-      }
+    constexpr auto kSchema = "io.github.tsouth89.Omakade.SteamGridDB";
+    if (action == 2) {
+      value.fill('\0');
+      return Keyring::clear(kSchema, "service", "api-key");
     }
-    result.success = error == nullptr;
-    if (error)
-      g_error_free(error);
-    secret_schema_unref(schema);
-    value.fill('\0');
-    return result;
+    QMutexLocker keyring(&secretServiceLock());
+    if (action == 1) {
+      SecretResult stored = Keyring::store(kSchema, "Omakade SteamGridDB API key", "service",
+                                                 "api-key", std::move(value));
+      if (!stored.success) return stored;
+    } else {
+      value.fill('\0');
+    }
+    return Keyring::lookup(kSchema, "service", "api-key", true);
   }));
   value.fill('\0');
   emit changed();

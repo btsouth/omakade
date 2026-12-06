@@ -201,11 +201,6 @@ Item {
     Connections { target: typeof Launcher !== "undefined" ? Launcher : null; function onSetupChanged() { root.setupRevision++ } }
     readonly property bool saveSourceSupported: launchPlan.supported === true
     readonly property string saveGamePath: saveSourceSupported ? (launchPlan.gamePath || selectedInstallation.installPath || selectedInstallation.launchTarget || "") : ""
-    readonly property int saveBackupCount: {
-        if (typeof SaveBackups === "undefined" || !saveGamePath) return 0
-        const revision = SaveBackups.revision
-        return SaveBackups.count(saveGamePath)
-    }
     // Highlight clips omakade-sessiond saved for any of this game's installations.
     readonly property var highlightClips: {
         if (typeof HighlightClips === "undefined" || !HighlightClips) return []
@@ -292,9 +287,6 @@ Item {
     function comparableTitle(value) {
         return (value || "").toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, "").replace(/[\s_:.!?'-]+/g, "")
     }
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     function revealFocusedItem(item) {
         const flickable = detailsScroll.navigationFlickable
@@ -346,7 +338,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: root.alpha(Theme.darkerBackground, root.couchMode ? 0.88 : 0.76)
+        color: Qt.alpha(Theme.darkerBackground, root.couchMode ? 0.88 : 0.76)
     }
 
     Image {
@@ -505,7 +497,7 @@ Item {
                 Layout.preferredHeight: width * 1.5
                 radius: Math.max(6, Theme.cornerRadius)
                 clip: true
-                border.color: root.alpha(Theme.foreground, 0.22)
+                border.color: Qt.alpha(Theme.foreground, 0.22)
                 gradient: Gradient {
                     orientation: Gradient.Horizontal
                     GradientStop { position: 0.0; color: root.game.accentStart || Theme.accent }
@@ -527,14 +519,14 @@ Item {
                     radius: width / 2
                     x: parent.width * 0.44
                     y: -height * 0.18
-                    color: root.alpha(Theme.brightForeground, 0.10)
+                    color: Qt.alpha(Theme.brightForeground, 0.10)
                 }
 
                 Text {
                     visible: coverArtwork.status !== Image.Ready
                     anchors.centerIn: parent
                     text: root.game.coverMark || "◇"
-                    color: root.alpha(Theme.brightForeground, 0.9)
+                    color: Qt.alpha(Theme.brightForeground, 0.9)
                     font.family: Theme.fontFamily
                     font.pixelSize: Math.max(74, parent.width * 0.34)
                 }
@@ -546,7 +538,7 @@ Item {
                     height: parent.height * 0.34
                     gradient: Gradient {
                         GradientStop { position: 0.0; color: "transparent" }
-                        GradientStop { position: 1.0; color: root.alpha(Theme.darkerBackground, 0.84) }
+                        GradientStop { position: 1.0; color: Qt.alpha(Theme.darkerBackground, 0.84) }
                     }
                 }
             }
@@ -1241,15 +1233,15 @@ Item {
                             onSavedTextChanged: if (!activeFocus) text = savedText
                             Component.onCompleted: text = savedText
                             color: Theme.foreground
-                            placeholderTextColor: root.alpha(Theme.foreground, 0.42)
+                            placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                             font.family: Theme.fontFamily
                             selectByMouse: true
                             background: Rectangle {
                                 radius: Math.max(5, Theme.cornerRadius)
-                                color: root.alpha(Theme.foreground, 0.045)
+                                color: Qt.alpha(Theme.foreground, 0.045)
                                 border.color: tagsField.activeFocus
                                               ? Theme.accent
-                                              : root.alpha(Theme.foreground, 0.15)
+                                              : Qt.alpha(Theme.foreground, 0.15)
                             }
 
                             function acceptInput(event) {
@@ -1372,15 +1364,15 @@ Item {
                             Binding { target: collectionField; property: "font.pixelSize"; when: root.couchMode; value: 16 * root.uiScale }
                             Accessible.name: placeholderText
                             color: Theme.foreground
-                            placeholderTextColor: root.alpha(Theme.foreground, 0.42)
+                            placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                             font.family: Theme.fontFamily
                             selectByMouse: true
                             background: Rectangle {
                                 radius: Math.max(5, Theme.cornerRadius)
-                                color: root.alpha(Theme.foreground, 0.045)
+                                color: Qt.alpha(Theme.foreground, 0.045)
                                 border.color: collectionField.activeFocus
                                               ? Theme.accent
-                                              : root.alpha(Theme.foreground, 0.15)
+                                              : Qt.alpha(Theme.foreground, 0.15)
                             }
 
                             function acceptInput(event) {
@@ -1521,8 +1513,8 @@ Item {
                                 Layout.maximumWidth: 340
                                 Layout.preferredHeight: UiMetrics.scaled(72)
                                 radius: Math.max(5, Theme.cornerRadius)
-                                color: root.alpha(Theme.foreground, 0.045)
-                                border.color: root.alpha(Theme.foreground, 0.13)
+                                color: Qt.alpha(Theme.foreground, 0.045)
+                                border.color: Qt.alpha(Theme.foreground, 0.13)
 
                                 Column {
                                     anchors.left: parent.left
@@ -1557,7 +1549,7 @@ Item {
                     Text {
                         visible: insightsSection.metrics.length > 0
                         text: "Critic aggregate and time estimates provided by IGDB"
-                        color: root.alpha(Theme.foreground, 0.48)
+                        color: Qt.alpha(Theme.foreground, 0.48)
                         font.family: Theme.fontFamily
                         font.pixelSize: UiMetrics.supporting
                     }
@@ -1615,7 +1607,7 @@ Item {
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.round(5 * root.uiScale)
                         radius: height / 2
-                        color: root.alpha(Theme.foreground, 0.1)
+                        color: Qt.alpha(Theme.foreground, 0.1)
 
                         Rectangle {
                             width: parent.width * (root.displayedAchievementTotal > 0
@@ -1815,10 +1807,10 @@ Item {
                                 Layout.preferredWidth: clipGrid.cardWidth
                                 Layout.preferredHeight: clipColumn.implicitHeight + 16 * root.uiScale
                                 radius: Math.max(6, Theme.cornerRadius)
-                                color: root.alpha(Theme.foreground, 0.05)
+                                color: Qt.alpha(Theme.foreground, 0.05)
                                 border.width: clipCard.activeFocus || playClip.activeFocus || trashClip.activeFocus ? 2 : 1
                                 border.color: clipCard.activeFocus || playClip.activeFocus || trashClip.activeFocus
-                                              ? Theme.accent : root.alpha(Theme.foreground, 0.10)
+                                              ? Theme.accent : Qt.alpha(Theme.foreground, 0.10)
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: (modelData.label || "Clip") + ", " + modelData.when
 
@@ -1834,7 +1826,7 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: width * 9 / 16
                                         radius: 4
-                                        color: root.alpha(Theme.darkerBackground, 0.7)
+                                        color: Qt.alpha(Theme.darkerBackground, 0.7)
                                         clip: true
                                         Image {
                                             anchors.fill: parent
@@ -1857,7 +1849,7 @@ Item {
                                             width: lengthText.implicitWidth + 10 * root.uiScale
                                             height: lengthText.implicitHeight + 4 * root.uiScale
                                             radius: 3
-                                            color: root.alpha(Theme.darkerBackground, 0.8)
+                                            color: Qt.alpha(Theme.darkerBackground, 0.8)
                                             Text {
                                                 id: lengthText
                                                 anchors.centerIn: parent
@@ -1953,8 +1945,8 @@ Item {
                     width: Math.max(31 * root.uiScale, glyphText.implicitWidth + 14 * root.uiScale)
                     height: 31 * root.uiScale
                     radius: height / 2
-                    color: root.alpha(Theme.foreground, 0.12)
-                    border.color: root.alpha(Theme.foreground, 0.22)
+                    color: Qt.alpha(Theme.foreground, 0.12)
+                    border.color: Qt.alpha(Theme.foreground, 0.22)
 
                     Text {
                         id: glyphText

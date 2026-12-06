@@ -131,13 +131,6 @@ import "Counts.js" as Counts
             chooseSection(1)
             Qt.callLater(function() { host.revealInScrollView(settingsScroll, collectionsHeading) })
         }
-        function focusGameMode() {
-            chooseSection(3)
-            Qt.callLater(function() {
-                gameModeButton.forceActiveFocus()
-                settingsOverlay.reveal(gameModeButton)
-            })
-        }
         // Games that would be left running on a display Game Mode is about to give back.
         readonly property int gameModeLiveGames: GameMode.hasSession && typeof GameStop !== "undefined" && GameStop
             ? GameStop.runningGames.length : 0
@@ -221,7 +214,7 @@ import "Counts.js" as Counts
         visible: host.diagnosticsOpen
         z: 20
         Keys.onPressed: function(event) { host.handleArrowKey(settingsOverlay, event) }
-        color: host.alpha(Theme.darkerBackground, 0.72)
+        color: Qt.alpha(Theme.darkerBackground, 0.72)
         function handleOpened() {
             if (SessionRecorderStatus) SessionRecorderStatus.refreshRecorderStatus()
             settingsOverlay.refreshGameMode()
@@ -265,8 +258,8 @@ import "Counts.js" as Counts
             height: Math.min(host.couchMode ? 900 * layoutScale : 760,
                              parent.height - (narrow ? 24 : host.couchMode ? 72 : 48))
             radius: Math.max(host.couchMode ? 14 * layoutScale : 8, Theme.cornerRadius)
-            color: host.alpha(Theme.background, 0.98)
-            border.color: host.alpha(Theme.foreground, 0.2)
+            color: Qt.alpha(Theme.background, 0.98)
+            border.color: Qt.alpha(Theme.foreground, 0.2)
 
             MouseArea { anchors.fill: parent }
 
@@ -913,7 +906,7 @@ import "Counts.js" as Counts
                         Accessible.name: "GOG library folder path"
                         color: Theme.foreground
                         font.family: Theme.fontFamily
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         font.pixelSize: UiMetrics.body * settingsPanel.uiScale
 
                         function acceptInput(event) {
@@ -928,9 +921,9 @@ import "Counts.js" as Counts
                         }
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: gogLibraryPathField.activeFocus }
                         }
@@ -1324,7 +1317,7 @@ import "Counts.js" as Counts
                         onSavedTextChanged: if (!activeFocus) text = savedText
                         Component.onCompleted: text = savedText
                         color: Theme.foreground
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         font.family: Theme.fontFamily
                         inputMethodHints: Qt.ImhDigitsOnly
 
@@ -1340,9 +1333,9 @@ import "Counts.js" as Counts
                         }
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: steamIdField.activeFocus }
                         }
@@ -1368,7 +1361,7 @@ import "Counts.js" as Counts
                         placeholderText: SteamAccount && SteamAccount.hasApiKey
                                          ? "API key stored securely" : "Steam Web API key"
                         color: Theme.foreground
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         echoMode: TextInput.Password
                         font.family: Theme.fontFamily
 
@@ -1384,9 +1377,9 @@ import "Counts.js" as Counts
                         }
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: apiKeyField.activeFocus }
                         }
@@ -1470,7 +1463,7 @@ import "Counts.js" as Counts
                         placeholderText: "RetroAchievements username"
                         text: RetroAchievements ? RetroAchievements.username : ""
                         color: Theme.foreground
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         font.family: Theme.fontFamily
 
                         function acceptInput(event) {
@@ -1487,9 +1480,9 @@ import "Counts.js" as Counts
                         }
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: retroAchievementsUsernameField.activeFocus }
                         }
@@ -1514,7 +1507,7 @@ import "Counts.js" as Counts
                         placeholderText: RetroAchievements && RetroAchievements.hasApiKey
                                          ? "API key stored securely" : "RetroAchievements Web API key"
                         color: Theme.foreground
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         echoMode: TextInput.Password
 
                         function acceptInput(event) {
@@ -1532,9 +1525,9 @@ import "Counts.js" as Counts
                         font.family: Theme.fontFamily
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: retroAchievementsKeyField.activeFocus }
                         }
@@ -1611,7 +1604,7 @@ import "Counts.js" as Counts
                         onSavedTextChanged: if (!activeFocus) text = savedText
                         Component.onCompleted: text = savedText
                         color: Theme.foreground
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         font.family: Theme.fontFamily
 
                         function acceptInput(event) {
@@ -1628,9 +1621,9 @@ import "Counts.js" as Counts
                         }
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: igdbClientIdField.activeFocus }
                         }
@@ -1651,7 +1644,7 @@ import "Counts.js" as Counts
                         placeholderText: Insights && Insights.hasClientSecret
                                          ? "Client secret stored securely" : "Twitch developer client secret"
                         color: Theme.foreground
-                        placeholderTextColor: host.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                         echoMode: TextInput.Password
 
                         function acceptInput(event) {
@@ -1669,9 +1662,9 @@ import "Counts.js" as Counts
                         font.family: Theme.fontFamily
                         background: Rectangle {
                             radius: Math.max(5, Theme.cornerRadius)
-                            color: host.alpha(Theme.foreground, 0.045)
+                            color: Qt.alpha(Theme.foreground, 0.045)
                             border.width: 1
-                            border.color: host.alpha(Theme.foreground, 0.15)
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
 
                             FocusRing { shown: igdbSecretField.activeFocus }
                         }

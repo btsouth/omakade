@@ -2,6 +2,8 @@
 #include "launch/GameLauncher.h"
 #include "library/UnifiedGameModel.h"
 
+#include "library/CachedGameModel.h"
+
 #include "library/DatabaseTuning.h"
 #include "library/PersonalDataRules.h"
 
@@ -30,10 +32,6 @@
 namespace {
 constexpr qint64 kMaximumArtworkBytes = 32 * 1024 * 1024;
 constexpr qint64 kMaximumArtworkPixels = 64 * 1024 * 1024;
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
 
 QString runnerFor(const QModelIndex& game) {
   const QString runner = game.data(GameRoles::Runner).toString();
@@ -506,14 +504,14 @@ QVariant UnifiedGameModel::data(const QModelIndex& index, int role) const {
   case GameRoles::CustomCover: {
     const QString override = m_coverOverrides.value(gameKey(source));
     if (role == GameRoles::CoverPath && !override.isEmpty() && QFileInfo::exists(override)) {
-      return localUrl(override);
+      return GameModelUtils::localFileUrl(override);
     }
     if (role == GameRoles::CustomCover) {
       return !override.isEmpty() && QFileInfo::exists(override);
     }
     if (m_metadata) {
       const QString portrait = m_metadata->entry(gameKey(source)).value("portrait").toString();
-      if (!portrait.isEmpty() && QFileInfo::exists(portrait)) return localUrl(portrait);
+      if (!portrait.isEmpty() && QFileInfo::exists(portrait)) return GameModelUtils::localFileUrl(portrait);
     }
     const QString sourceCover = source.model->index(source.row, 0).data(role).toString();
     if (!sourceCover.isEmpty() && (!sourceCover.startsWith("file:") ||
@@ -522,7 +520,7 @@ QVariant UnifiedGameModel::data(const QModelIndex& index, int role) const {
       const auto metadata = m_metadata->entry(gameKey(source));
       const QString fallback = metadata.value("fallbackCover").toString();
       if (!metadata.value("identityAmbiguous").toBool() && !metadata.value("rejected").toBool() &&
-          QFileInfo::exists(fallback)) return localUrl(fallback);
+          QFileInfo::exists(fallback)) return GameModelUtils::localFileUrl(fallback);
     }
     return QString{};
   }
@@ -542,7 +540,7 @@ QVariant UnifiedGameModel::data(const QModelIndex& index, int role) const {
       return chosen;
     }
     if (chosen) {
-      return localUrl(override);
+      return GameModelUtils::localFileUrl(override);
     }
     return source.model->index(source.row, 0).data(role);
   }
@@ -1476,7 +1474,7 @@ QVariantMap UnifiedGameModel::gameMap(const SourceRow& source) const {
   for (auto flag = flags.cbegin(); flag != flags.cend(); ++flag) result.insert(flag.key(), flag.value());
   const QString override = m_coverOverrides.value(gameKey(source));
   if (QFileInfo::exists(override)) {
-    result.insert(QStringLiteral("coverPath"), localUrl(override));
+    result.insert(QStringLiteral("coverPath"), GameModelUtils::localFileUrl(override));
     result.insert(QStringLiteral("customCover"), true);
   } else {
     result.insert(QStringLiteral("customCover"), false);
@@ -1485,8 +1483,8 @@ QVariantMap UnifiedGameModel::gameMap(const SourceRow& source) const {
   const QString logo = m_logoOverrides.value(gameKey(source));
   result.insert(QStringLiteral("customHero"), QFileInfo::exists(hero));
   result.insert(QStringLiteral("customLogo"), QFileInfo::exists(logo));
-  if (QFileInfo::exists(hero)) result.insert(QStringLiteral("heroPath"), localUrl(hero));
-  if (QFileInfo::exists(logo)) result.insert(QStringLiteral("logoPath"), localUrl(logo));
+  if (QFileInfo::exists(hero)) result.insert(QStringLiteral("heroPath"), GameModelUtils::localFileUrl(hero));
+  if (QFileInfo::exists(logo)) result.insert(QStringLiteral("logoPath"), GameModelUtils::localFileUrl(logo));
   const qint64 lastPlayed = std::max(game.data(GameRoles::LastPlayed).toLongLong(),
                                      m_lastLaunchForGame.value(gameKey(source)));
   result.insert(QStringLiteral("lastPlayed"), lastPlayed);

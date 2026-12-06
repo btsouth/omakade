@@ -1,5 +1,6 @@
 #include "library/RetroArchGameModel.h"
 #include "library/ArtworkPersistence.h"
+#include "library/CachedGameModel.h"
 #include "library/CoverCachePolicy.h"
 
 #include "app/AppSettings.h"
@@ -30,15 +31,6 @@
 #include <algorithm>
 
 namespace {
-QColor colorFor(const QString& key, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
 
 constexpr qint64 kMaximumCoverBytes = 8 * 1024 * 1024;
 constexpr int kMaximumConcurrentCoverDownloads = 4;
@@ -417,8 +409,8 @@ void RetroArchGameModel::loadDatabase() {
                    .hidden = query.value(12).toBool(),
                    .achievementsUnlocked = achievements.first,
                    .achievementsTotal = achievements.second,
-                   .accentStart = colorFor(record.gameId, 0),
-                   .accentEnd = colorFor(record.gameId, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(record.gameId, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
   beginResetModel();
   m_games = loaded;
@@ -645,9 +637,9 @@ QVariant RetroArchGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::AppId:
     return record.gameId;
   case GameRoles::CoverPath:
-    return localUrl(record.coverPath);
+    return GameModelUtils::localFileUrl(record.coverPath);
   case GameRoles::HeroPath:
-    return localUrl(record.heroPath);
+    return GameModelUtils::localFileUrl(record.heroPath);
   case GameRoles::LogoPath:
     return QString{};
   case GameRoles::InstallPath:

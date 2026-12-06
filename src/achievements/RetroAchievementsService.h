@@ -2,6 +2,7 @@
 
 #include "achievements/RetroAchievementsApi.h"
 #include "achievements/RetroAchievementsHasher.h"
+#include "app/SecretService.h"
 
 #include <QFutureWatcher>
 #include <QHash>
@@ -11,13 +12,6 @@
 
 class AppSettings;
 class QNetworkReply;
-
-struct RetroAchievementsSecretResult {
-  bool success = false;
-  bool found = false;
-  QByteArray secret;
-  QString error;
-};
 
 // Read-only RetroAchievements integration for RetroArch games, mirroring SteamAccountService: the
 // user supplies their own RetroAchievements username + personal Web API key, and this fetches and
@@ -89,7 +83,7 @@ private:
   AppSettings* m_settings = nullptr;
   QSqlDatabase m_database;
   QString m_connectionName;
-  QFutureWatcher<RetroAchievementsSecretResult> m_secretWatcher;
+  QFutureWatcher<SecretResult> m_secretWatcher;
   QFutureWatcher<std::optional<QByteArray>> m_hashWatcher;
   SecretAction m_secretAction = SecretAction::Detect;
   PendingRefresh m_pending;

@@ -111,8 +111,6 @@ GameModeShortcut::Binding GameModeShortcut::clip() {
           .keyName = QStringLiteral("Print")};
 }
 
-QString GameModeShortcut::defaultKey(const Binding& binding) { return binding.key; }
-
 QString GameModeShortcut::command(const Binding& binding) { return binding.command; }
 
 QString GameModeShortcut::bindingLine(const Binding& binding) {

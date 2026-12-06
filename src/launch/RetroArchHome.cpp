@@ -160,7 +160,7 @@ QString menuCombo(qint64 pid) {
 QString prepare(const Paths& paths) {
   const QStringList lines = read(paths.config);
   QString value;
-  const int index = find(lines, kProfilesKey, &value);
+  (void)find(lines, kProfilesKey, &value);
   // An earlier session that was never repaired already points at the copy: copy the
   // profiles it recorded instead.
   QString source = value.isEmpty() || value == QStringLiteral("default") ? paths.fallbackProfiles : expanded(value);

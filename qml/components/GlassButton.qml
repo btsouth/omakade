@@ -20,7 +20,7 @@ Button {
     readonly property bool filled: root.primary || root.destructive
     readonly property color fillColor: root.destructive ? Theme.destructive : Theme.accent
     readonly property color labelColor: {
-        if (!root.enabled) return root.alpha(Theme.foreground, 0.35)
+        if (!root.enabled) return Qt.alpha(Theme.foreground, 0.35)
         if (!root.filled) return root.selected ? Theme.brightForeground : Theme.foreground
         // readableOn reads theme colors the binding cannot see, so name them here.
         Theme.brightForeground
@@ -41,9 +41,6 @@ Button {
                                                       hostWindow.height / 900))
                                 : 1
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     implicitHeight: (compact ? UiMetrics.compactControlHeight : UiMetrics.controlHeight) * displayScale
     implicitWidth: Math.max((compact ? 76 : 104) * displayScale,
@@ -105,21 +102,21 @@ Button {
         readonly property color tint: marked ? Theme.accent : Theme.foreground
         radius: Math.max(4, Theme.cornerRadius)
         color: root.filled
-               ? (!root.enabled ? root.alpha(root.fillColor, 0.3)
-                  : root.down ? Qt.tint(root.fillColor, root.alpha(root.labelColor, 0.24))
-                  : root.hovered ? Qt.tint(root.fillColor, root.alpha(root.labelColor, 0.12))
+               ? (!root.enabled ? Qt.alpha(root.fillColor, 0.3)
+                  : root.down ? Qt.tint(root.fillColor, Qt.alpha(root.labelColor, 0.24))
+                  : root.hovered ? Qt.tint(root.fillColor, Qt.alpha(root.labelColor, 0.12))
                   : root.fillColor)
                : root.down
-                 ? root.alpha(tint, marked ? 0.42 : 0.24)
+                 ? Qt.alpha(tint, marked ? 0.42 : 0.24)
                  : root.hovered
-                   ? root.alpha(tint, marked ? 0.34 : 0.14)
-                   : root.alpha(tint, marked ? 0.26 : 0.045)
+                   ? Qt.alpha(tint, marked ? 0.34 : 0.14)
+                   : Qt.alpha(tint, marked ? 0.26 : 0.045)
         border.width: 1
         border.color: root.filled
-                      ? root.alpha(root.fillColor, root.enabled ? 1 : 0.5)
+                      ? Qt.alpha(root.fillColor, root.enabled ? 1 : 0.5)
                       : marked
-                        ? root.alpha(Theme.accent, 0.8)
-                        : root.alpha(Theme.foreground, root.hovered ? 0.5 : 0.35)
+                        ? Qt.alpha(Theme.accent, 0.8)
+                        : Qt.alpha(Theme.foreground, root.hovered ? 0.5 : 0.35)
 
         FocusRing {
             shown: root.activeFocus

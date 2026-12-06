@@ -118,7 +118,6 @@ bool bindJournalOwnership(QSqlDatabase& database, const QString& ownerToken);
 [[nodiscard]] qint64 gameClearEpoch(QSqlDatabase& database, const QString& gamePath);
 bool bumpGameClearEpoch(QSqlDatabase& database, const QString& gamePath);
 bool tombstoneSession(QSqlDatabase& database, const QString& sessionKey);
-[[nodiscard]] bool sessionTombstoned(QSqlDatabase& database, const QString& sessionKey);
 
 // Guarded, transactional replay of a journaled operation. The identity and tombstone checks
 // run inside the same transaction as the write, so a concurrent deletion by the interface

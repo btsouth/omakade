@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../components"
+import "../components/Counts.js" as Counts
 
 // What you played, and when.
 //
@@ -104,9 +105,6 @@ FocusScope {
         return peak
     }
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
     // The same shape the library uses for a game's playtime, so a figure here reads like the
     // figure on a card: minutes under an hour, then hours and minutes.
     function durationText(seconds) {
@@ -119,15 +117,8 @@ FocusScope {
         if (hours >= 1000) return Math.round(hours / 100) * 100 + "h"
         return rest > 0 ? hours + "h " + rest + "m" : hours + "h"
     }
-    function countText(value, singular, plural) {
-        const count = Number(value) || 0
-        return count + " " + (count === 1 ? singular : (plural || singular + "s"))
-    }
-    function percentText(share) {
-        const value = Math.max(0, Math.min(1, Number(share) || 0)) * 100
-        if (value > 0 && value < 1) return "<1%"
-        return Math.round(value) + "%"
-    }
+    function countText(value, singular, plural) { return Counts.text(value, singular, plural) }
+    function percentText(share) { return Counts.percent(share) }
     // The screen is opened from the navigation bar, so it owns the focus when it appears.
     function focusStats() {
         if (!visible) return
@@ -170,32 +161,8 @@ FocusScope {
     }
     // The hour and the weekday the most recorded time landed in, named rather than drawn, so the
     // strip has a sentence next to it.
-    function busiestHourText() {
-        let best = -1
-        let bestSeconds = 0
-        for (const entry of root.byHour) {
-            const seconds = Number(entry.seconds) || 0
-            if (seconds > bestSeconds) {
-                bestSeconds = seconds
-                best = Number(entry.hour)
-            }
-        }
-        if (best < 0) return ""
-        return (best < 10 ? "0" : "") + best + ":00"
-    }
-    function busiestWeekdayText() {
-        const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        let best = -1
-        let bestSeconds = 0
-        for (const entry of root.byWeekday) {
-            const seconds = Number(entry.seconds) || 0
-            if (seconds > bestSeconds) {
-                bestSeconds = seconds
-                best = Number(entry.weekday)
-            }
-        }
-        return best < 0 || bestSeconds <= 0 ? "" : names[best]
-    }
+    function busiestHourText() { return Counts.busiestHour(root.byHour) }
+    function busiestWeekdayText() { return Counts.busiestWeekday(root.byWeekday) }
     function weekdayShortName(day) {
         return ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][Number(day) || 0]
     }
@@ -339,7 +306,7 @@ FocusScope {
             Layout.fillWidth: true
             implicitHeight: 4 * root.scaleFactor
             radius: implicitHeight / 2
-            color: root.alpha(Theme.foreground, 0.10)
+            color: Qt.alpha(Theme.foreground, 0.10)
             Rectangle {
                 width: parent.width * Math.max(0, Math.min(1, row.share))
                 height: parent.height
@@ -419,7 +386,7 @@ FocusScope {
         anchors.fill: parent
         readonly property real desktopMargin: Math.max(22, width * 0.032)
         color: root.couchMode ? Theme.darkerBackground
-                              : root.alpha(Theme.darkerBackground, Theme.surfaceAlpha)
+                              : Qt.alpha(Theme.darkerBackground, Theme.surfaceAlpha)
 
         AppHeader {
             id: statsAppHeader
@@ -746,7 +713,7 @@ FocusScope {
                                         color: (Number(modelData.seconds) || 0) >= root.peakHourSeconds
                                                && root.peakHourSeconds > 0
                                                ? Theme.accent
-                                               : root.alpha(Theme.foreground, 0.30)
+                                               : Qt.alpha(Theme.foreground, 0.30)
                                     }
                                     MouseArea {
                                         anchors.fill: parent
@@ -834,7 +801,7 @@ FocusScope {
                                 Rectangle {
                                     Layout.fillWidth: true
                                     implicitHeight: 30 * root.scaleFactor
-                                    color: root.alpha(Theme.foreground, 0.07)
+                                    color: Qt.alpha(Theme.foreground, 0.07)
                                     Rectangle {
                                         anchors.bottom: parent.bottom
                                         width: parent.width
@@ -842,7 +809,7 @@ FocusScope {
                                                          * root.barRatio(modelData.seconds,
                                                                          root.peakWeekdaySeconds))
                                         radius: 1.5 * root.scaleFactor
-                                        color: root.alpha(Theme.accent, 0.85)
+                                        color: Qt.alpha(Theme.accent, 0.85)
                                     }
                                 }
                                 Text {

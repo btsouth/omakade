@@ -39,7 +39,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Concurrent Core DBus Gui Network Qml Quick QuickControls2 Sql Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Concurrent Core DBus Gui Network Qml Quick QuickControls2 Sql)
 # GuiPrivate provides the Wayland window interface used by the idle inhibitor
 # and the real keyboard input path used by the app's self-tests.
 find_package(Qt6 6.8 REQUIRED COMPONENTS GuiPrivate)
@@ -47,6 +47,9 @@ qt_standard_project_setup(REQUIRES 6.8)
 
 # Before src/, which builds the omakade-uitest harness only when testing is on.
 include(CTest)
+if(BUILD_TESTING)
+  find_package(Qt6 6.8 REQUIRED COMPONENTS Test)
+endif()
 
 # Targets and their links are in src/CMakeLists.txt. Each src/<dir>/CMakeLists.txt adds its
 # directory's sources by glob, so a new file in an existing directory needs no CMake edit.

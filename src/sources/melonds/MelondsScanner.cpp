@@ -1,5 +1,7 @@
 #include "sources/melonds/MelondsScanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include "sources/FlatpakInstall.h"
 
 #include <QDir>
@@ -61,18 +63,6 @@ QString displayTitle(const QString& fileName) {
   title.remove(parenthesized);
   title.remove(bracketed);
   return title.simplified();
-}
-
-QString sidecarCover(const QString& romPath) {
-  const QFileInfo rom(romPath);
-  const QString stem = rom.absolutePath() + QLatin1Char('/') + rom.completeBaseName();
-  for (const QString& extension :
-       {QStringLiteral(".png"), QStringLiteral(".jpg"), QStringLiteral(".jpeg")}) {
-    if (QFileInfo::exists(stem + extension)) {
-      return stem + extension;
-    }
-  }
-  return {};
 }
 
 bool hasGameExtension(const QString& fileName) {
@@ -234,7 +224,7 @@ MelondsScanResult MelondsScanner::scan(const QStringList& folders,
                                             .path = canonical,
                                             .platform = header.dsi ? QStringLiteral("DSi")
                                                                    : QStringLiteral("DS"),
-                                            .coverPath = sidecarCover(canonical),
+                                            .coverPath = ScannerUtils::sidecarCover(canonical),
                                             .dsi = header.dsi,
                                             .dsiWare = header.dsiWare,
                                             .homebrew = header.homebrew,

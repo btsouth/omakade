@@ -979,16 +979,6 @@ bool tombstoneSession(QSqlDatabase& database, const QString& sessionKey) {
   return query.exec();
 }
 
-bool sessionTombstoned(QSqlDatabase& database, const QString& sessionKey) {
-  if (sessionKey.isEmpty()) {
-    return false;
-  }
-  QSqlQuery query(database);
-  query.prepare(QStringLiteral("SELECT 1 FROM session_tombstones WHERE session_key = ? LIMIT 1"));
-  query.addBindValue(sessionKey);
-  return query.exec() && query.next();
-}
-
 namespace {
 // The identity and tombstone guard, run inside the caller's transaction so a concurrent
 // deletion cannot race the recorder into resurrecting removed history. A read that fails

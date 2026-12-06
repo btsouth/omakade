@@ -1,5 +1,7 @@
 #include "sources/shadps4/Shadps4Scanner.h"
 
+#include "sources/ScannerUtils.h"
+
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -12,14 +14,6 @@ namespace {
 constexpr int kMaximumScanDepth = 5;
 constexpr qint64 kMaximumConfigBytes = 4 * 1024 * 1024;
 constexpr qint64 kMaximumSfoBytes = 256 * 1024;
-
-QString expandPath(QString path) {
-  path = path.trimmed();
-  if (path.startsWith(QStringLiteral("~/"))) {
-    path.replace(0, 1, QDir::homePath());
-  }
-  return path.isEmpty() ? QString{} : QDir::cleanPath(path);
-}
 
 QString firstExistingImage(const QStringList& candidates) {
   for (const QString& candidate : candidates) {
@@ -240,7 +234,7 @@ Shadps4ScanResult Shadps4Scanner::scan(const QStringList& roots) {
       continue;
     }
     for (const QString& configured : directories) {
-      const QString expanded = expandPath(configured);
+      const QString expanded = ScannerUtils::expandHomePath(configured);
       const QFileInfo directoryInfo(expanded);
       if (!directoryInfo.isDir() || !directoryInfo.isReadable()) {
         result.incomplete = true;

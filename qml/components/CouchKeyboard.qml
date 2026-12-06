@@ -43,9 +43,6 @@ FocusScope {
     Accessible.name: "On-screen keyboard"
     Accessible.role: Accessible.Pane
 
-    function alpha(color, amount) {
-        return Qt.rgba(color.r, color.g, color.b, amount)
-    }
 
     function focusKeyboard() {
         typedLast = false
@@ -115,7 +112,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: root.alpha(Theme.darkerBackground, 0.92)
+        color: Qt.alpha(Theme.darkerBackground, 0.92)
 
         MouseArea { anchors.fill: parent; onClicked: root.canceled() }
     }
@@ -125,9 +122,9 @@ FocusScope {
         width: Math.min(parent.width - 96 * root.uiScale, 1180 * root.uiScale)
         height: Math.min(parent.height - 96 * root.uiScale, 660 * root.uiScale)
         radius: Math.max(14 * root.uiScale, Theme.cornerRadius * 2)
-        color: root.alpha(Theme.background, 0.98)
+        color: Qt.alpha(Theme.background, 0.98)
         border.width: 1
-        border.color: root.alpha(Theme.foreground, 0.18)
+        border.color: Qt.alpha(Theme.foreground, 0.18)
         MouseArea { anchors.fill: parent }
 
         ColumnLayout {
@@ -164,9 +161,9 @@ FocusScope {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 60 * root.uiScale
                 radius: Math.max(8 * root.uiScale, Theme.cornerRadius)
-                color: root.alpha(Theme.foreground, 0.07)
+                color: Qt.alpha(Theme.foreground, 0.07)
                 border.width: 1
-                border.color: root.alpha(Theme.foreground, 0.25)
+                border.color: Qt.alpha(Theme.foreground, 0.25)
 
                 Text {
                     anchors.fill: parent
@@ -309,10 +306,10 @@ FocusScope {
                     implicitWidth: 80
                     implicitHeight: 58 * root.uiScale
                     radius: Math.max(7 * root.uiScale, Theme.cornerRadius)
-                    color: root.alpha(key === "DONE" || keyGrid.currentIndex === keyIndex ? Theme.accent : Theme.foreground,
+                    color: Qt.alpha(key === "DONE" || keyGrid.currentIndex === keyIndex ? Theme.accent : Theme.foreground,
                                       key === "DONE" || keyGrid.currentIndex === keyIndex ? 0.20 : 0.055)
                     border.width: keyGrid.currentIndex === keyIndex ? 3 : 1
-                    border.color: keyGrid.currentIndex === keyIndex ? Theme.accent : root.alpha(Theme.foreground, 0.16)
+                    border.color: keyGrid.currentIndex === keyIndex ? Theme.accent : Qt.alpha(Theme.foreground, 0.16)
                     Text {
                         anchors.centerIn: parent
                         text: key === "BACKSPACE" ? "DELETE" : key

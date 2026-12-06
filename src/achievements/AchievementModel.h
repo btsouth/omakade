@@ -19,7 +19,6 @@ class AchievementModel final : public QAbstractListModel {
   Q_PROPERTY(QString appId READ appId NOTIFY summaryChanged)
   Q_PROPERTY(int unlocked READ unlocked NOTIFY summaryChanged)
   Q_PROPERTY(int total READ total NOTIFY summaryChanged)
-  Q_PROPERTY(int knownCount READ knownCount NOTIFY summaryChanged)
   Q_PROPERTY(QString statusText READ statusText NOTIFY summaryChanged)
   Q_PROPERTY(qint64 cacheBytes READ cacheBytes NOTIFY cacheChanged)
   Q_PROPERTY(int sortMode READ sortMode WRITE setSortMode NOTIFY sortModeChanged)
@@ -50,7 +49,6 @@ public:
   [[nodiscard]] QString appId() const;
   [[nodiscard]] int unlocked() const;
   [[nodiscard]] int total() const;
-  [[nodiscard]] int knownCount() const;
   [[nodiscard]] QString statusText() const;
   [[nodiscard]] qint64 cacheBytes() const;
   [[nodiscard]] int sortMode() const;

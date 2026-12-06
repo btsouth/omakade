@@ -8,7 +8,6 @@
 #include <QFutureWatcher>
 #include <QHash>
 #include <QTimer>
-#include <QHash>
 #include <QNetworkAccessManager>
 #include <QQueue>
 #include <QSet>

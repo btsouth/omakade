@@ -530,18 +530,4 @@ QStringList describe(const Plan& plan) {
   return lines;
 }
 
-QString skipReasonText(SkipReason reason) {
-  switch (reason) {
-  case SkipReason::Protected:
-    return QStringLiteral("never signalled");
-  case SkipReason::RecycledPid:
-    return QStringLiteral("pid was reused by another process");
-  case SkipReason::CoveredByPrefix:
-    return QStringLiteral("already closed by the prefix");
-  case SkipReason::MissingScope:
-    break;
-  }
-  return QStringLiteral("outside this game's attributed scope");
-}
-
 } // namespace GameStop

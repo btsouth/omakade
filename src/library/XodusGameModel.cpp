@@ -2,6 +2,7 @@
 
 #include "achievements/XodusAchievementsService.h"
 #include "app/AppSettings.h"
+#include "library/CachedGameModel.h"
 #include "library/CoverCachePolicy.h"
 #include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
@@ -26,16 +27,6 @@ constexpr qint64 kMaximumArtworkBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaximumCatalogBytes = 4 * 1024 * 1024;
 constexpr int kMaximumConcurrentArtworkDownloads = 4;
 
-QColor colorFor(const QString& key, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
-
 QString artworkExtension(const QByteArray& contents, const QString& contentType) {
   if (contentType.contains(QStringLiteral("webp")) || contents.startsWith("RIFF")) {
     return QStringLiteral(".webp");
@@ -54,25 +45,18 @@ QString XodusGameModel::artworkCacheRoot() {
 
 XodusGameModel::XodusGameModel(const QString& omakadeDatabasePath, AppSettings* settings,
                                PlaySessionStore* playSessions, QObject* parent)
-    : QAbstractListModel(parent), m_settings(settings), m_playSessions(playSessions),
-      m_connectionName(QStringLiteral("omakade-xodus-%1").arg(reinterpret_cast<quintptr>(this))) {
-  if (m_playSessions != nullptr) {
-    connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
-      if (!m_games.isEmpty()) {
-        emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
-                         {GameRoles::Hours, GameRoles::PlaytimeSeconds, GameRoles::PlaytimeText,
-                          GameRoles::Recent, GameRoles::LastPlayed});
-      }
-    });
-  }
+    : CachedGameModel(QStringLiteral("xodus"), playSessions, parent), m_settings(settings) {
+  connectPlaySessions({GameRoles::Hours, GameRoles::PlaytimeSeconds, GameRoles::PlaytimeText,
+                       GameRoles::Recent, GameRoles::LastPlayed});
   connect(&m_scanWatcher, &QFutureWatcher<XodusScanResult>::finished, this, [this] {
     m_scanning = false;
     applyScan(m_scanWatcher.result());
     emit statusChanged();
   });
-  if (openDatabase(omakadeDatabasePath) && ensureSchema()) {
+  if (openDatabase(omakadeDatabasePath, QStringLiteral("Xodus Nexus cache unavailable")) &&
+      ensureSchema()) {
     loadDatabase();
-    loadSourceState();
+    loadSourceState(QStringLiteral("xodus"), QStringLiteral("Loaded cached Xodus Nexus library"));
   }
 }
 
@@ -85,9 +69,6 @@ XodusGameModel::~XodusGameModel() {
     reply->abort();
     reply->deleteLater();
   }
-  m_database.close();
-  m_database = {};
-  QSqlDatabase::removeDatabase(m_connectionName);
 }
 
 int XodusGameModel::rowCount(const QModelIndex& parent) const {
@@ -101,39 +82,20 @@ QVariant XodusGameModel::data(const QModelIndex& index, int role) const {
   return valueForRole(m_games.at(index.row()), role);
 }
 
-QHash<int, QByteArray> XodusGameModel::roleNames() const {
-  // The launch target carries the Wine prefix that Stop Game needs.
-  auto roles = GameRoles::names();
-  roles.insert(GameRoles::LaunchTarget, "launchTarget");
-  return roles;
-}
-
-bool XodusGameModel::setFlag(int row, const char* column, bool Game::* flag, int role) {
-  if (row < 0 || row >= m_games.size() || !m_database.isOpen()) {
-    return false;
-  }
-  Game& game = m_games[row];
-  game.*flag = !(game.*flag);
-  QSqlQuery query(m_database);
-  query.prepare(
-      QStringLiteral("UPDATE xodus_games SET %1 = ? WHERE game_id = ?").arg(QLatin1String(column)));
-  query.addBindValue(game.*flag);
-  query.addBindValue(game.xodus.gameId);
-  if (!query.exec()) {
-    game.*flag = !(game.*flag);
-    setStatus(m_statusText, query.lastError().text());
-    return false;
-  }
-  emit dataChanged(index(row), index(row), {role});
-  return true;
-}
-
 void XodusGameModel::toggleFavorite(int row) {
-  setFlag(row, "favorite", &Game::favorite, GameRoles::Favorite);
+  if (row >= 0 && row < m_games.size()) {
+    toggleFlag(row, QStringLiteral("xodus_games"), QStringLiteral("game_id"),
+               QStringLiteral("favorite"), m_games[row].xodus.gameId, m_games[row].favorite,
+               GameRoles::Favorite);
+  }
 }
 
 void XodusGameModel::toggleHidden(int row) {
-  setFlag(row, "hidden", &Game::hidden, GameRoles::Hidden);
+  if (row >= 0 && row < m_games.size()) {
+    toggleFlag(row, QStringLiteral("xodus_games"), QStringLiteral("game_id"),
+               QStringLiteral("hidden"), m_games[row].xodus.gameId, m_games[row].hidden,
+               GameRoles::Hidden);
+  }
 }
 
 void XodusGameModel::refresh() {
@@ -153,19 +115,6 @@ void XodusGameModel::refresh() {
 
 void XodusGameModel::refreshFromRoots(const QStringList& roots, const QString& artworkCache) {
   applyScan(XodusScanner::scan(roots, artworkCache));
-}
-
-bool XodusGameModel::openDatabase(const QString& path) {
-  if (path != QStringLiteral(":memory:")) {
-    QDir().mkpath(QFileInfo(path).absolutePath());
-  }
-  m_database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
-  m_database.setDatabaseName(path);
-  if (!openTunedDatabase(m_database)) {
-    setStatus(QStringLiteral("Xodus Nexus cache unavailable"), m_database.lastError().text());
-    return false;
-  }
-  return true;
 }
 
 bool XodusGameModel::ensureSchema() {
@@ -225,8 +174,8 @@ void XodusGameModel::loadDatabase() {
                    .hidden = query.value(13).toBool(),
                    .achievementsUnlocked = summary.first,
                    .achievementsTotal = summary.second,
-                   .accentStart = colorFor(record.gameId, 0),
-                   .accentEnd = colorFor(record.gameId, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(record.gameId, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
   beginResetModel();
   m_games = loaded;
@@ -253,77 +202,43 @@ void XodusGameModel::reloadAchievementSummary(const QString& key) {
   }
 }
 
-void XodusGameModel::loadSourceState() {
-  QSqlQuery query(m_database);
-  query.prepare(QStringLiteral(
-      "SELECT last_scan, last_error, paths FROM source_state WHERE source = 'xodus'"));
-  if (!query.exec() || !query.next()) {
-    return;
-  }
-  m_lastScan = query.value(0).toLongLong();
-  m_errorText = query.value(1).toString();
-  m_detectedPaths = query.value(2).toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-  m_xodusDetected = !m_detectedPaths.isEmpty();
-  if (m_lastScan > 0) {
-    m_statusText = QStringLiteral("Loaded cached Xodus Nexus library");
-  }
-}
-
 void XodusGameModel::applyScan(const XodusScanResult& result) {
-  m_xodusDetected = !result.roots.isEmpty();
-  if (result.incomplete || (result.roots.isEmpty() && !m_games.isEmpty())) {
-    setStatus(QStringLiteral("Xodus Nexus scan interrupted; kept the cached library"),
-              result.warnings.join(QLatin1Char('\n')));
+  const bool committed = commitScan(
+      QStringLiteral("xodus"), QStringLiteral("xodus_games"),
+      QStringLiteral("Xodus Nexus scan interrupted; kept the cached library"),
+      QStringLiteral("Could not update Xodus Nexus games"), result.incomplete, result.roots,
+      result.warnings, [&](QSqlQuery& query) {
+        bool okay = true;
+        for (const XodusGameRecord& game : result.games) {
+          query.prepare(QStringLiteral(
+              "INSERT INTO xodus_games(game_id, name, publisher, store_id, install_path, "
+              "executable, wine_prefix, cover_path, hero_url, anti_cheat, observed_at) VALUES(?, "
+              "?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_id) DO UPDATE "
+              "SET name = excluded.name, publisher = excluded.publisher, store_id = "
+              "excluded.store_id, install_path = excluded.install_path, executable = "
+              "excluded.executable, wine_prefix = excluded.wine_prefix, cover_path = "
+              "excluded.cover_path, hero_url = excluded.hero_url, anti_cheat = "
+              "excluded.anti_cheat, observed_at = excluded.observed_at"));
+          query.addBindValue(game.gameId);
+          query.addBindValue(game.title);
+          query.addBindValue(game.publisher);
+          query.addBindValue(game.storeId);
+          query.addBindValue(game.installPath);
+          query.addBindValue(game.executable);
+          query.addBindValue(game.winePrefix);
+          query.addBindValue(game.coverPath);
+          query.addBindValue(game.heroUrl.toString(QUrl::FullyEncoded));
+          query.addBindValue(game.antiCheat);
+          okay = okay && query.exec();
+        }
+        return okay;
+      },
+      [this] { loadDatabase(); }, std::nullopt, /*nonNullEmptyPaths=*/false);
+  if (!committed) {
     return;
   }
-  if (!m_database.transaction()) {
-    setStatus(QStringLiteral("Could not update Xodus Nexus games"), m_database.lastError().text());
-    return;
-  }
-  const qint64 scanTimestamp = QDateTime::currentSecsSinceEpoch();
-  QSqlQuery query(m_database);
-  bool okay = query.exec(QStringLiteral("UPDATE xodus_games SET observed_at = 0"));
-  for (const XodusGameRecord& game : result.games) {
-    query.prepare(QStringLiteral(
-        "INSERT INTO xodus_games(game_id, name, publisher, store_id, install_path, executable, "
-        "wine_prefix, cover_path, hero_url, anti_cheat, observed_at) VALUES(?, ?, ?, ?, ?, ?, ?, "
-        "?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_id) DO UPDATE SET name = "
-        "excluded.name, publisher = excluded.publisher, store_id = excluded.store_id, "
-        "install_path = excluded.install_path, executable = excluded.executable, wine_prefix = "
-        "excluded.wine_prefix, cover_path = "
-        "excluded.cover_path, hero_url = excluded.hero_url, anti_cheat = excluded.anti_cheat, "
-        "observed_at = excluded.observed_at"));
-    query.addBindValue(game.gameId);
-    query.addBindValue(game.title);
-    query.addBindValue(game.publisher);
-    query.addBindValue(game.storeId);
-    query.addBindValue(game.installPath);
-    query.addBindValue(game.executable);
-    query.addBindValue(game.winePrefix);
-    query.addBindValue(game.coverPath);
-    query.addBindValue(game.heroUrl.toString(QUrl::FullyEncoded));
-    query.addBindValue(game.antiCheat);
-    okay = okay && query.exec();
-  }
-  query.prepare(QStringLiteral(
-      "INSERT INTO source_state(source, last_scan, last_error, paths) VALUES('xodus', ?, ?, ?) "
-      "ON CONFLICT(source) DO UPDATE SET last_scan = excluded.last_scan, last_error = "
-      "excluded.last_error, paths = excluded.paths"));
-  query.addBindValue(scanTimestamp);
-  query.addBindValue(result.warnings.join(QLatin1Char('\n')));
-  query.addBindValue(result.roots.join(QLatin1Char('\n')));
-  okay = okay && query.exec();
-  if (!okay || !m_database.commit()) {
-    m_database.rollback();
-    setStatus(QStringLiteral("Could not update Xodus Nexus games"), query.lastError().text());
-    return;
-  }
-  loadDatabase();
-  m_detectedPaths = result.roots;
-  m_lastScan = scanTimestamp;
-  setStatus(m_xodusDetected
-                ? QStringLiteral("Imported %1 Xodus Nexus game(s)").arg(result.games.size())
-                : QStringLiteral("Xodus Nexus was not found"),
+  setStatus(m_detected ? QStringLiteral("Imported %1 Xodus Nexus game(s)").arg(result.games.size())
+                       : QStringLiteral("Xodus Nexus was not found"),
             result.warnings.join(QLatin1Char('\n')));
   requestMissingArtwork();
 }
@@ -559,9 +474,10 @@ QVariant XodusGameModel::valueForRole(const Game& game, int role) const {
     return game.xodus.gameId;
   // The square box art Nexus saved stands in until the portrait poster arrives.
   case GameRoles::CoverPath:
-    return localUrl(game.posterPath.isEmpty() ? game.xodus.coverPath : game.posterPath);
+    return GameModelUtils::localFileUrl(game.posterPath.isEmpty() ? game.xodus.coverPath
+                                                                  : game.posterPath);
   case GameRoles::HeroPath:
-    return localUrl(game.heroPath);
+    return GameModelUtils::localFileUrl(game.heroPath);
   case GameRoles::LogoPath:
     return QString{};
   case GameRoles::InstallPath:
@@ -580,10 +496,4 @@ QVariant XodusGameModel::valueForRole(const Game& game, int role) const {
   default:
     return {};
   }
-}
-
-void XodusGameModel::setStatus(const QString& status, const QString& error) {
-  m_statusText = status;
-  m_errorText = error;
-  emit statusChanged();
 }

@@ -8,7 +8,6 @@ import sys
 state = json.loads(subprocess.check_output(['omarchy-shell', 'shell', 'call', 'omakade.guide', 'state', '']))
 token = state['token']
 connection = socket.socket(socket.AF_UNIX)
-import os
 connection.connect(state['socket'])
 for code in map(int, sys.argv[1:]):
     for value in (1, 0):

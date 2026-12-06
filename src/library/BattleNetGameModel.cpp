@@ -1,4 +1,5 @@
 #include "library/BattleNetGameModel.h"
+#include "library/CachedGameModel.h"
 #include "library/CoverCachePolicy.h"
 
 #include "app/AppSettings.h"
@@ -28,15 +29,6 @@
 #include <algorithm>
 
 namespace {
-QColor colorFor(const QString& key, int offset) {
-  const QByteArray hash = QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256);
-  return QColor::fromHsl((static_cast<unsigned char>(hash.at(offset)) * 359) / 255, 115,
-                         offset == 0 ? 105 : 72);
-}
-
-QString localUrl(const QString& path) {
-  return path.isEmpty() ? QString{} : QUrl::fromLocalFile(path).toString();
-}
 
 QString runnerLabel(const QString& runner) {
   if (runner == QStringLiteral("proton")) {
@@ -317,8 +309,8 @@ void BattleNetGameModel::loadDatabase() {
     loaded.append({.battlenet = record,
                    .favorite = query.value(11).toBool(),
                    .hidden = query.value(12).toBool(),
-                   .accentStart = colorFor(record.gameId, 0),
-                   .accentEnd = colorFor(record.gameId, 1)});
+                   .accentStart = GameModelUtils::accentColorFor(record.gameId, 0),
+                   .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
   beginResetModel();
   m_games = loaded;
@@ -438,9 +430,9 @@ QVariant BattleNetGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::AppId:
     return game.battlenet.gameId;
   case GameRoles::CoverPath:
-    return localUrl(game.battlenet.coverPath);
+    return GameModelUtils::localFileUrl(game.battlenet.coverPath);
   case GameRoles::HeroPath:
-    return localUrl(game.battlenet.heroPath);
+    return GameModelUtils::localFileUrl(game.battlenet.heroPath);
   case GameRoles::LogoPath:
     return QString{};
   case GameRoles::InstallPath:

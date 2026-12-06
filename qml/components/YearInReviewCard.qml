@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import "Counts.js" as Counts
 
 // The shareable card: one fixed-proportion scene so the exported image is exactly what the
 // preview shows.
@@ -49,40 +50,10 @@ Item {
         if (hours < 100) return rest ? hours + "h " + rest + "m" : hours + "h"
         return Math.round(hours) + "h"
     }
-    function percentText(share) {
-        const value = Math.max(0, Math.min(1, Number(share) || 0)) * 100
-        if (value > 0 && value < 1) return "<1%"
-        return Math.round(value) + "%"
-    }
-    function countText(value, singular, plural) {
-        const count = Number(value) || 0
-        return count + " " + (count === 1 ? singular : (plural || singular + "s"))
-    }
-    function busiestHourText() {
-        let best = -1
-        let bestSeconds = 0
-        for (const entry of card.byHour) {
-            const seconds = Number(entry.seconds) || 0
-            if (seconds > bestSeconds) {
-                bestSeconds = seconds
-                best = Number(entry.hour)
-            }
-        }
-        return best < 0 ? "" : (best < 10 ? "0" : "") + best + ":00"
-    }
-    function busiestWeekdayText() {
-        const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        let best = -1
-        let bestSeconds = 0
-        for (const entry of card.byWeekday) {
-            const seconds = Number(entry.seconds) || 0
-            if (seconds > bestSeconds) {
-                bestSeconds = seconds
-                best = Number(entry.weekday)
-            }
-        }
-        return best < 0 || bestSeconds <= 0 ? "" : names[best]
-    }
+    function percentText(share) { return Counts.percent(share) }
+    function countText(value, singular, plural) { return Counts.text(value, singular, plural) }
+    function busiestHourText() { return Counts.busiestHour(card.byHour) }
+    function busiestWeekdayText() { return Counts.busiestWeekday(card.byWeekday) }
     function lateNightShare() {
         let night = 0
         for (const entry of card.byHour) {

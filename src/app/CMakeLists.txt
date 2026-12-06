@@ -4,7 +4,7 @@
 omakade_add_directory_sources(omakade_app
   TO omakade_core
     AppSettings.cpp AppSettings.h
-    SecretService.h
+    SecretService.cpp SecretService.h
     SingleInstance.cpp SingleInstance.h
   TO omakade
     main.cpp)
