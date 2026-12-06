@@ -90,10 +90,11 @@ QByteArray boundedReadFile(const QString& path, qint64 limit, bool* okay) {
   return bytes;
 }
 
-QVector<QPair<QString, QString>> parseParamSfoEntries(const QByteArray& bytes) {
-  QVector<QPair<QString, QString>> entries;
+bool parseParamSfo(
+    const QByteArray& bytes,
+    const std::function<void(const QString& key, const QString& value)>& onEntry) {
   if (bytes.size() < 20 || bytes.left(4) != QByteArrayLiteral("\x00PSF")) {
-    return entries;
+    return false;
   }
   quint32 keyTable = 0;
   quint32 dataTable = 0;
@@ -103,7 +104,7 @@ QVector<QPair<QString, QString>> parseParamSfoEntries(const QByteArray& bytes) {
       keyTable > static_cast<quint32>(bytes.size()) ||
       dataTable > static_cast<quint32>(bytes.size()) ||
       count > static_cast<quint32>((bytes.size() - 20) / 16)) {
-    return entries;
+    return false;
   }
   for (quint32 index = 0; index < count; ++index) {
     const int entry = 20 + static_cast<int>(index) * 16;
@@ -114,17 +115,17 @@ QVector<QPair<QString, QString>> parseParamSfoEntries(const QByteArray& bytes) {
     quint32 length = 0;
     quint32 dataOffset = 0;
     if (!readU32(bytes, entry + 4, &length) || !readU32(bytes, entry + 12, &dataOffset)) {
-      return {};
+      return false;
     }
     const qint64 keyStart = static_cast<qint64>(keyTable) + keyOffset;
     if (keyStart < keyTable || keyStart >= bytes.size()) {
-      return {};
+      return false;
     }
     const qint64 keyEnd = bytes.indexOf('\0', static_cast<int>(keyStart));
     const qint64 valueStart = static_cast<qint64>(dataTable) + dataOffset;
     if (keyEnd < 0 || valueStart < dataTable ||
         length > static_cast<quint32>(bytes.size()) || valueStart + length > bytes.size()) {
-      return {};
+      return false;
     }
     const QString key = QString::fromUtf8(
         bytes.mid(static_cast<int>(keyStart), static_cast<int>(keyEnd - keyStart)));
@@ -145,9 +146,9 @@ QVector<QPair<QString, QString>> parseParamSfoEntries(const QByteArray& bytes) {
       continue;
     }
     const int nul = value.indexOf(QChar::Null);
-    entries.append({key, nul < 0 ? value : value.left(nul)});
+    onEntry(key, nul < 0 ? value : value.left(nul));
   }
-  return entries;
+  return true;
 }
 
 QByteArray readIsoEntry(const QString& isoPath, const QString& directoryName,

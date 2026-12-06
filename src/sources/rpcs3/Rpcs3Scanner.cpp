@@ -169,18 +169,20 @@ QString coverFor(const QString& configRoot, const QString& titleId, const QStrin
 
 Rpcs3ParamSfo parseParamSfo(const QByteArray& bytes) {
   Rpcs3ParamSfo result;
-  for (const auto& [key, value] : SonyDiscFormat::parseParamSfoEntries(bytes)) {
-    if (key == QStringLiteral("TITLE")) {
-      result.title = value;
-    } else if (key == QStringLiteral("TITLE_ID")) {
-      result.titleId = value.toUpper();
-    } else if (key == QStringLiteral("CATEGORY")) {
-      result.category = value.toUpper();
-    } else if (key == QStringLiteral("APP_VER") || key == QStringLiteral("VERSION")) {
-      result.appVersion = value;
-    } else if (key == QStringLiteral("SAVEDATA_DIRECTORY")) {
-      result.savedataDirectory = value;
-    }
+  if (!SonyDiscFormat::parseParamSfo(bytes, [&](const QString& key, const QString& value) {
+        if (key == QStringLiteral("TITLE")) {
+          result.title = value;
+        } else if (key == QStringLiteral("TITLE_ID")) {
+          result.titleId = value.toUpper();
+        } else if (key == QStringLiteral("CATEGORY")) {
+          result.category = value.toUpper();
+        } else if (key == QStringLiteral("APP_VER") || key == QStringLiteral("VERSION")) {
+          result.appVersion = value;
+        } else if (key == QStringLiteral("SAVEDATA_DIRECTORY")) {
+          result.savedataDirectory = value;
+        }
+      })) {
+    return {};
   }
   result.title = result.title.trimmed();
   result.titleId = result.titleId.trimmed().toUpper();
