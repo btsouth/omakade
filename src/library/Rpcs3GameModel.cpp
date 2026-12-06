@@ -157,11 +157,11 @@ void Rpcs3GameModel::applyScan(const Rpcs3ScanResult& result) {
         }
         return okay;
       },
+      [this] { loadDatabase(); },
       Rpcs3Scanner::rpcs3Installed() || !result.roots.isEmpty());
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 RPCS3 game(s)").arg(result.games.size())
                        : QStringLiteral("RPCS3 was not found"),
             result.warnings.join(QLatin1Char('\n')));

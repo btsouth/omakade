@@ -176,7 +176,7 @@ void CachedGameModel::loadSourceState(const QString& sourceKey, const QString& l
 
 bool CachedGameModel::saveSourceState(QSqlQuery& query, const QString& sourceKey,
                                       qint64 scanTimestamp, const QStringList& warnings,
-                                      const QStringList& roots) {
+                                      const QStringList& roots, bool nonNullEmptyPaths) {
   query.prepare(QStringLiteral(
       "INSERT INTO source_state(source, last_scan, last_error, paths) VALUES(?, ?, ?, ?) "
       "ON CONFLICT(source) DO UPDATE SET last_scan = excluded.last_scan, "
@@ -184,7 +184,8 @@ bool CachedGameModel::saveSourceState(QSqlQuery& query, const QString& sourceKey
   query.addBindValue(sourceKey);
   query.addBindValue(scanTimestamp);
   query.addBindValue(warnings.join(QLatin1Char('\n')));
-  query.addBindValue(roots.isEmpty() ? QStringLiteral("") : roots.join(QLatin1Char('\n')));
+  query.addBindValue(nonNullEmptyPaths && roots.isEmpty() ? QStringLiteral("")
+                                                          : roots.join(QLatin1Char('\n')));
   return query.exec();
 }
 
@@ -214,7 +215,8 @@ bool CachedGameModel::commitScan(const QString& sourceKey, const QString& table,
                                  const QString& updateErrorStatus, bool incomplete,
                                  const QStringList& roots, const QStringList& warnings,
                                  const std::function<bool(QSqlQuery&)>& writeRows,
-                                 std::optional<bool> detectedOverride) {
+                                 const std::function<void()>& afterCommit,
+                                 std::optional<bool> detectedOverride, bool nonNullEmptyPaths) {
   m_detected = detectedOverride.value_or(!roots.isEmpty());
   if (incomplete || (roots.isEmpty() && rowCount() > 0)) {
     setStatus(interruptedStatus, warnings.join(QLatin1Char('\n')));
@@ -230,11 +232,15 @@ bool CachedGameModel::commitScan(const QString& sourceKey, const QString& table,
   if (okay) {
     okay = writeRows(query);
   }
-  okay = okay && saveSourceState(query, sourceKey, scanTimestamp, warnings, roots);
+  okay = okay && saveSourceState(query, sourceKey, scanTimestamp, warnings, roots,
+                                 nonNullEmptyPaths);
   if (!okay || !m_database.commit()) {
     m_database.rollback();
     setStatus(updateErrorStatus, query.lastError().text());
     return false;
+  }
+  if (afterCommit) {
+    afterCommit();
   }
   m_detectedPaths = roots;
   m_lastScan = scanTimestamp;

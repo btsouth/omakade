@@ -90,8 +90,8 @@ QByteArray boundedReadFile(const QString& path, qint64 limit, bool* okay) {
   return bytes;
 }
 
-QHash<QString, QString> parseParamSfoEntries(const QByteArray& bytes) {
-  QHash<QString, QString> entries;
+QVector<QPair<QString, QString>> parseParamSfoEntries(const QByteArray& bytes) {
+  QVector<QPair<QString, QString>> entries;
   if (bytes.size() < 20 || bytes.left(4) != QByteArrayLiteral("\x00PSF")) {
     return entries;
   }
@@ -145,7 +145,7 @@ QHash<QString, QString> parseParamSfoEntries(const QByteArray& bytes) {
       continue;
     }
     const int nul = value.indexOf(QChar::Null);
-    entries.insert(key, nul < 0 ? value : value.left(nul));
+    entries.append({key, nul < 0 ? value : value.left(nul)});
   }
   return entries;
 }

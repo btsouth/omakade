@@ -232,11 +232,11 @@ void XodusGameModel::applyScan(const XodusScanResult& result) {
           okay = okay && query.exec();
         }
         return okay;
-      });
+      },
+      [this] { loadDatabase(); }, std::nullopt, /*nonNullEmptyPaths=*/false);
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 Xodus Nexus game(s)").arg(result.games.size())
                        : QStringLiteral("Xodus Nexus was not found"),
             result.warnings.join(QLatin1Char('\n')));

@@ -165,11 +165,11 @@ void MelondsGameModel::applyScan(const MelondsScanResult& result) {
         }
         return okay;
       },
+      [this] { loadDatabase(); },
       MelondsScanner::melondsInstalled() || !result.folders.isEmpty());
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 DS game(s)").arg(result.games.size())
                        : QStringLiteral("No DS ROM folder is configured"),
             result.warnings.join(QLatin1Char('\n')));

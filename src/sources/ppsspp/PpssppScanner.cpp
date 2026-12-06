@@ -42,14 +42,19 @@ QString regionForId(const QString& id) {
 }
 
 PspParamSfo parseParamSfo(const QByteArray& bytes) {
-  const QHash<QString, QString> entries = SonyDiscFormat::parseParamSfoEntries(bytes);
-  if (entries.isEmpty()) {
-    return {};
-  }
   PspParamSfo result;
-  result.title = entries.value(QStringLiteral("TITLE")).trimmed();
-  result.discId = entries.value(QStringLiteral("DISC_ID")).trimmed().toUpper();
-  result.discVersion = entries.value(QStringLiteral("DISC_VERSION")).trimmed();
+  for (const auto& [key, value] : SonyDiscFormat::parseParamSfoEntries(bytes)) {
+    if (key == QStringLiteral("TITLE")) {
+      result.title = value;
+    } else if (key == QStringLiteral("DISC_ID")) {
+      result.discId = value.toUpper();
+    } else if (key == QStringLiteral("DISC_VERSION")) {
+      result.discVersion = value;
+    }
+  }
+  result.title = result.title.trimmed();
+  result.discId = result.discId.trimmed().toUpper();
+  result.discVersion = result.discVersion.trimmed();
   result.region = regionForId(result.discId);
   return result;
 }

@@ -168,18 +168,24 @@ QString coverFor(const QString& configRoot, const QString& titleId, const QStrin
 }
 
 Rpcs3ParamSfo parseParamSfo(const QByteArray& bytes) {
-  const QHash<QString, QString> entries = SonyDiscFormat::parseParamSfoEntries(bytes);
-  if (entries.isEmpty()) {
-    return {};
-  }
   Rpcs3ParamSfo result;
-  result.title = entries.value(QStringLiteral("TITLE")).trimmed();
-  result.titleId = entries.value(QStringLiteral("TITLE_ID")).trimmed().toUpper();
-  result.category = entries.value(QStringLiteral("CATEGORY")).trimmed().toUpper();
-  result.appVersion = entries.contains(QStringLiteral("VERSION"))
-                          ? entries.value(QStringLiteral("VERSION"))
-                          : entries.value(QStringLiteral("APP_VER"));
-  result.savedataDirectory = entries.value(QStringLiteral("SAVEDATA_DIRECTORY")).trimmed();
+  for (const auto& [key, value] : SonyDiscFormat::parseParamSfoEntries(bytes)) {
+    if (key == QStringLiteral("TITLE")) {
+      result.title = value;
+    } else if (key == QStringLiteral("TITLE_ID")) {
+      result.titleId = value.toUpper();
+    } else if (key == QStringLiteral("CATEGORY")) {
+      result.category = value.toUpper();
+    } else if (key == QStringLiteral("APP_VER") || key == QStringLiteral("VERSION")) {
+      result.appVersion = value;
+    } else if (key == QStringLiteral("SAVEDATA_DIRECTORY")) {
+      result.savedataDirectory = value;
+    }
+  }
+  result.title = result.title.trimmed();
+  result.titleId = result.titleId.trimmed().toUpper();
+  result.category = result.category.trimmed().toUpper();
+  result.savedataDirectory = result.savedataDirectory.trimmed();
   return result;
 }
 

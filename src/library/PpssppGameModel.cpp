@@ -156,11 +156,11 @@ void PpssppGameModel::applyScan(const PspScanResult& result) {
         }
         return okay;
       },
+      [this] { loadDatabase(); },
       PpssppScanner::ppssppInstalled() || !result.roots.isEmpty());
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 PSP game(s)").arg(result.games.size())
                        : QStringLiteral("PPSSPP was not found"),
             result.warnings.join(QLatin1Char('\n')));

@@ -60,13 +60,16 @@ protected:
                               const QString& migrateErrorStatus = {});
   void loadSourceState(const QString& sourceKey, const QString& loadedStatus);
   bool saveSourceState(QSqlQuery& query, const QString& sourceKey, qint64 scanTimestamp,
-                       const QStringList& warnings, const QStringList& roots);
+                       const QStringList& warnings, const QStringList& roots,
+                       bool nonNullEmptyPaths = true);
   bool toggleFlag(int row, const QString& table, const QString& idColumn,
                   const QString& flagColumn, const QString& id, bool& flag, int role);
   bool commitScan(const QString& sourceKey, const QString& table, const QString& interruptedStatus,
                   const QString& updateErrorStatus, bool incomplete, const QStringList& roots,
                   const QStringList& warnings, const std::function<bool(QSqlQuery&)>& writeRows,
-                  std::optional<bool> detectedOverride = std::nullopt);
+                  const std::function<void()>& afterCommit,
+                  std::optional<bool> detectedOverride = std::nullopt,
+                  bool nonNullEmptyPaths = true);
   void setStatus(const QString& status, const QString& error = {});
 
   QSqlDatabase m_database;

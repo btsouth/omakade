@@ -211,7 +211,7 @@ void LauncherGameModel::applyScan(const LauncherScanResult& result) {
     okay = okay && query.exec();
   }
   okay = okay && saveSourceState(query, m_definition.key, scanTimestamp, result.warnings,
-                                 result.roots);
+                                 result.roots, /*nonNullEmptyPaths=*/false);
   if (!okay || !m_database.commit()) {
     m_database.rollback();
     setStatus(QStringLiteral("Could not update %1 games").arg(m_definition.source),

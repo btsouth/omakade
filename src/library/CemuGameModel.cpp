@@ -133,11 +133,11 @@ void CemuGameModel::applyScan(const CemuScanResult& result) {
           okay = okay && query.exec();
         }
         return okay;
-      });
+      },
+      [this] { loadDatabase(); });
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 Cemu game(s)").arg(result.games.size())
                        : QStringLiteral("Cemu was not found"),
             result.warnings.join(QLatin1Char('\n')));

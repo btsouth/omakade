@@ -145,11 +145,11 @@ void LutrisGameModel::applyScan(const LutrisScanResult& result) {
           okay = okay && query.exec();
         }
         return okay;
-      });
+      },
+      [this] { loadDatabase(); });
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 Lutris game(s)").arg(result.games.size())
                        : QStringLiteral("Lutris was not found"),
             result.warnings.join(QLatin1Char('\n')));

@@ -140,11 +140,11 @@ void FaugusGameModel::applyScan(const FaugusScanResult& result) {
           okay = okay && query.exec();
         }
         return okay;
-      });
+      },
+      [this] { loadDatabase(); });
   if (!committed) {
     return;
   }
-  loadDatabase();
   setStatus(m_detected ? QStringLiteral("Imported %1 Faugus game(s)").arg(result.games.size())
                        : QStringLiteral("Faugus was not found"),
             result.warnings.join(QLatin1Char('\n')));
