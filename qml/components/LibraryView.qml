@@ -32,9 +32,6 @@ Item {
     signal coverRequested(string source, string appId)
     signal focusAboveRequested()
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     function focusGrid() {
         if (grid.count > 0) {
@@ -350,7 +347,7 @@ Item {
         width: 16
         radius: width / 2
         visible: grid.contentHeight > grid.height + 1
-        color: root.alpha(Theme.foreground, scrollMouse.containsMouse ? 0.11 : 0.06)
+        color: Qt.alpha(Theme.foreground, scrollMouse.containsMouse ? 0.11 : 0.06)
 
         function scrollTo(pointerY) {
             const trackRange = height - scrollThumb.height
@@ -377,7 +374,7 @@ Item {
                        : 0
             }
             radius: width / 2
-            color: root.alpha(Theme.foreground,
+            color: Qt.alpha(Theme.foreground,
                               scrollMouse.pressed ? 0.78
                               : scrollMouse.containsMouse ? 0.58 : 0.38)
         }

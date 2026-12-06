@@ -34,9 +34,6 @@ FocusScope {
     signal activated()
     signal favoriteToggled()
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     activeFocusOnTab: true
     Accessible.name: title
@@ -82,7 +79,7 @@ FocusScope {
         anchors.rightMargin: -5
         anchors.bottomMargin: -6
         radius: cover.radius
-        color: root.alpha(Theme.darkerBackground, 0.34)
+        color: Qt.alpha(Theme.darkerBackground, 0.34)
     }
 
     Rectangle {
@@ -94,7 +91,7 @@ FocusScope {
         radius: Math.max(5, Theme.cornerRadius)
         clip: true
         border.width: 1
-        border.color: root.alpha(Theme.foreground, 0.15)
+        border.color: Qt.alpha(Theme.foreground, 0.15)
 
         gradient: Gradient {
             orientation: Gradient.Horizontal
@@ -115,8 +112,8 @@ FocusScope {
             radius: width / 2
             x: cover.width * 0.46
             y: -height * 0.22
-            color: root.alpha(Theme.brightForeground, 0.10)
-            border.color: root.alpha(Theme.brightForeground, 0.16)
+            color: Qt.alpha(Theme.brightForeground, 0.10)
+            border.color: Qt.alpha(Theme.brightForeground, 0.16)
         }
 
         Rectangle {
@@ -126,14 +123,14 @@ FocusScope {
             radius: width / 2
             x: -width * 0.38
             y: cover.height * 0.38
-            color: root.alpha(Theme.darkerBackground, 0.22)
+            color: Qt.alpha(Theme.darkerBackground, 0.22)
         }
 
         Text {
             visible: artwork.status !== Image.Ready
             anchors.centerIn: parent
             text: root.coverMark
-            color: root.alpha(Theme.brightForeground, 0.88)
+            color: Qt.alpha(Theme.brightForeground, 0.88)
             font.family: Theme.fontFamily
             font.pixelSize: Math.max(38, cover.width * 0.32)
             font.weight: Font.Light
@@ -149,7 +146,7 @@ FocusScope {
             height: parent.height * 0.42
             gradient: Gradient {
                 GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 1.0; color: root.alpha(Theme.darkerBackground, 0.84) }
+                GradientStop { position: 1.0; color: Qt.alpha(Theme.darkerBackground, 0.84) }
             }
         }
 
@@ -178,7 +175,7 @@ FocusScope {
                 width: parent.width
                 height: 2
                 radius: 1
-                color: root.alpha(Theme.brightForeground, 0.28)
+                color: Qt.alpha(Theme.brightForeground, 0.28)
 
                 Rectangle {
                     width: parent.width * root.progress / 100
@@ -193,7 +190,7 @@ FocusScope {
             anchors.fill: parent
             anchors.margins: cover.border.width
             visible: !root.installed
-            color: root.alpha(Theme.darkerBackground, root.current ? 0.38 : 0.52)
+            color: Qt.alpha(Theme.darkerBackground, root.current ? 0.38 : 0.52)
         }
 
         // Sized at a fixed font so the width does not depend on the fitted label.
@@ -229,7 +226,7 @@ FocusScope {
                      : root.completionStatus === "backlog"
                        ? Theme.yellow
                        : Theme.darkerBackground
-            border.color: root.alpha(Theme.brightForeground, 0.20)
+            border.color: Qt.alpha(Theme.brightForeground, 0.20)
 
             Text {
                 id: statusText
@@ -268,7 +265,7 @@ FocusScope {
             anchors.margins: 9
             // Opaque accent, like the Playing pill, so the heart reads on any artwork and theme.
             color: Theme.accent
-            border.color: root.alpha(Theme.brightForeground, 0.20)
+            border.color: Qt.alpha(Theme.brightForeground, 0.20)
 
             // Only favorites build the heart, so other cards never create or paint a Canvas.
             Loader {
@@ -303,7 +300,7 @@ FocusScope {
         radius: cover.radius + 3
         color: "transparent"
         border.width: 2
-        border.color: root.alpha(Theme.foreground, 0.55)
+        border.color: Qt.alpha(Theme.foreground, 0.55)
         visible: root.current && !root.activeFocus
     }
 
@@ -363,7 +360,7 @@ FocusScope {
             Text {
                 id: subtitleDot
                 text: "·"
-                color: root.alpha(Theme.foreground, 0.32)
+                color: Qt.alpha(Theme.foreground, 0.32)
                 font.pixelSize: UiMetrics.supporting
             }
             Text {
@@ -377,7 +374,7 @@ FocusScope {
                 id: subtitleRatingDot
                 visible: subtitleRating.visible
                 text: "·"
-                color: root.alpha(Theme.foreground, 0.32)
+                color: Qt.alpha(Theme.foreground, 0.32)
                 font.pixelSize: UiMetrics.supporting
             }
             Text {
@@ -396,7 +393,7 @@ FocusScope {
                 id: protonBadgeDot
                 visible: protonBadge.visible
                 text: "·"
-                color: root.alpha(Theme.foreground, 0.32)
+                color: Qt.alpha(Theme.foreground, 0.32)
                 font.pixelSize: UiMetrics.supporting
             }
             ProtonDbBadge {

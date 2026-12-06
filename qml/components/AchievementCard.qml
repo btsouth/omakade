@@ -23,9 +23,6 @@ Rectangle {
     readonly property string unlockedOn: unlocked && unlockTime > 0
                                          ? UserDates.format(new Date(unlockTime * 1000), "day") : ""
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     objectName: "achievementCard" + index
     activeFocusOnTab: true
@@ -36,13 +33,13 @@ Rectangle {
     Layout.minimumWidth: 260 * displayScale
     Layout.preferredHeight: UiMetrics.scaled(82) * displayScale
     radius: Math.max(6, Theme.cornerRadius)
-    color: alpha(Theme.foreground, unlocked ? 0.075 : 0.035)
+    color: Qt.alpha(Theme.foreground, unlocked ? 0.075 : 0.035)
     border.width: activeFocus ? 2 : 1
     border.color: activeFocus
                   ? Theme.accent
                   : unlocked
-                    ? alpha(Theme.accent, 0.34)
-                    : alpha(Theme.foreground, 0.10)
+                    ? Qt.alpha(Theme.accent, 0.34)
+                    : Qt.alpha(Theme.foreground, 0.10)
 
     RowLayout {
         anchors.fill: parent
@@ -53,8 +50,8 @@ Rectangle {
             Layout.preferredWidth: 54 * card.displayScale
             Layout.preferredHeight: 54 * card.displayScale
             radius: 5
-            color: card.alpha(Theme.darkerBackground, 0.54)
-            border.color: card.alpha(Theme.foreground, 0.12)
+            color: Qt.alpha(Theme.darkerBackground, 0.54)
+            border.color: Qt.alpha(Theme.foreground, 0.12)
             clip: true
 
             Image {
@@ -100,7 +97,7 @@ Rectangle {
                 text: (card.unlockedOn.length > 0
                        ? "UNLOCKED " + card.unlockedOn.toUpperCase() + "  ·  " : "")
                       + (card.rarity > 0 ? card.rarity.toFixed(1) + "% OF PLAYERS" : card.sourceLabel)
-                color: card.unlocked ? Theme.accent : card.alpha(Theme.foreground, 0.45)
+                color: card.unlocked ? Theme.accent : Qt.alpha(Theme.foreground, 0.45)
                 font.family: Theme.fontFamily
                 font.pixelSize: UiMetrics.caption * card.displayScale
                 font.weight: Font.DemiBold

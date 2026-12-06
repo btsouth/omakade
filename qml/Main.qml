@@ -855,9 +855,6 @@ ApplicationWindow {
         event.accepted = true
     }
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     function scanTime(seconds) {
         if (!seconds) {
@@ -1633,7 +1630,7 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: root.alpha(Theme.darkerBackground, 0.72)
+            color: Qt.alpha(Theme.darkerBackground, 0.72)
         }
 
         GameModePanel {
@@ -2407,9 +2404,9 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0.0; color: root.alpha(Theme.darkerBackground, Theme.surfaceAlpha) }
-            GradientStop { position: 0.48; color: root.alpha(Theme.darkerBackground, Theme.surfaceAlpha * 0.88) }
-            GradientStop { position: 1.0; color: root.alpha(Theme.darkerBackground, Theme.surfaceAlpha) }
+            GradientStop { position: 0.0; color: Qt.alpha(Theme.darkerBackground, Theme.surfaceAlpha) }
+            GradientStop { position: 0.48; color: Qt.alpha(Theme.darkerBackground, Theme.surfaceAlpha * 0.88) }
+            GradientStop { position: 1.0; color: Qt.alpha(Theme.darkerBackground, Theme.surfaceAlpha) }
         }
     }
 
@@ -2419,7 +2416,7 @@ ApplicationWindow {
         radius: width / 2
         x: root.width * 0.62
         y: -height * 0.62
-        color: root.alpha(Theme.accent, 0.10)
+        color: Qt.alpha(Theme.accent, 0.10)
     }
 
     Rectangle {
@@ -2428,7 +2425,7 @@ ApplicationWindow {
         radius: width / 2
         x: -width * 0.48
         y: root.height * 0.48
-        color: root.alpha(Theme.green, 0.055)
+        color: Qt.alpha(Theme.green, 0.055)
     }
 
     Item {
@@ -2614,7 +2611,7 @@ ApplicationWindow {
                     Layout.preferredHeight: UiMetrics.controlHeight
                     placeholderText: "Search games"
                     color: Theme.foreground
-                    placeholderTextColor: root.alpha(Theme.foreground, 0.42)
+                    placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.body
                     leftPadding: 36
@@ -2655,9 +2652,9 @@ ApplicationWindow {
 
                     background: Rectangle {
                         radius: Math.max(5, Theme.cornerRadius)
-                        color: root.alpha(Theme.foreground, searchField.activeFocus ? 0.075 : 0.045)
+                        color: Qt.alpha(Theme.foreground, searchField.activeFocus ? 0.075 : 0.045)
                         border.width: 1
-                        border.color: root.alpha(Theme.foreground, 0.15)
+                        border.color: Qt.alpha(Theme.foreground, 0.15)
 
                         FocusRing { shown: searchField.activeFocus }
                     }
@@ -3202,7 +3199,7 @@ ApplicationWindow {
         visible: root.linkDialogOpen
         z: 25
         Keys.onPressed: function(event) { root.handleArrowKey(linkDialogOverlay, event) }
-        color: root.alpha(Theme.darkerBackground, 0.72)
+        color: Qt.alpha(Theme.darkerBackground, 0.72)
         onVisibleChanged: {
             if (visible) {
                 previousFocus = root.activeFocusItem
@@ -3223,8 +3220,8 @@ ApplicationWindow {
             width: Math.min(620, root.width - 56)
             height: Math.min(560, root.height - 56)
             radius: Math.max(8, Theme.cornerRadius)
-            color: root.alpha(Theme.background, 0.98)
-            border.color: root.alpha(Theme.foreground, 0.22)
+            color: Qt.alpha(Theme.background, 0.98)
+            border.color: Qt.alpha(Theme.foreground, 0.22)
 
             MouseArea { anchors.fill: parent }
 
@@ -3293,9 +3290,9 @@ ApplicationWindow {
                 Keys.onDownPressed: event => navigateDownInput(event)
                 background: Rectangle {
                     radius: Math.max(5, Theme.cornerRadius)
-                    color: root.alpha(Theme.foreground, 0.05)
+                    color: Qt.alpha(Theme.foreground, 0.05)
                     border.width: 1
-                    border.color: root.alpha(Theme.foreground, 0.18)
+                    border.color: Qt.alpha(Theme.foreground, 0.18)
 
                     FocusRing { shown: linkSearch.activeFocus }
                 }
@@ -3363,10 +3360,10 @@ ApplicationWindow {
                     background: Rectangle {
                         radius: Math.max(5, Theme.cornerRadius)
                         color: candidateDelegate.down || candidateDelegate.hovered
-                               ? root.alpha(Theme.foreground, 0.09)
-                               : root.alpha(Theme.foreground, 0.04)
+                               ? Qt.alpha(Theme.foreground, 0.09)
+                               : Qt.alpha(Theme.foreground, 0.04)
                         border.width: 1
-                        border.color: root.alpha(Theme.foreground, 0.14)
+                        border.color: Qt.alpha(Theme.foreground, 0.14)
 
                         FocusRing { shown: candidateDelegate.activeFocus }
                     }
@@ -3393,7 +3390,7 @@ ApplicationWindow {
         visible: root.filterPickerOpen
         z: 30
         Keys.onPressed: function(event) { root.handleArrowKey(filterPickerOverlay, event) }
-        color: root.alpha(Theme.darkerBackground, 0.6)
+        color: Qt.alpha(Theme.darkerBackground, 0.6)
         onVisibleChanged: {
             if (visible) {
                 previousFocus = root.activeFocusItem
@@ -3430,8 +3427,8 @@ ApplicationWindow {
             width: Math.min(380, root.width - 56)
             height: Math.min(pickerColumn.implicitHeight + 40, root.height - 56)
             radius: Math.max(8, Theme.cornerRadius)
-            color: root.alpha(Theme.background, 0.98)
-            border.color: root.alpha(Theme.foreground, 0.22)
+            color: Qt.alpha(Theme.background, 0.98)
+            border.color: Qt.alpha(Theme.foreground, 0.22)
 
             MouseArea { anchors.fill: parent }
 
@@ -3508,8 +3505,8 @@ ApplicationWindow {
         // Above the settings panel and dialogs so confirmations stay readable.
         z: 40
         radius: Math.max(6, Theme.cornerRadius)
-        color: root.alpha(Theme.background, 0.94)
-        border.color: root.alpha(Theme.accent, 0.5)
+        color: Qt.alpha(Theme.background, 0.94)
+        border.color: Qt.alpha(Theme.accent, 0.5)
         opacity: toastTimer.running ? 1 : 0
         visible: opacity > 0
 
@@ -4413,7 +4410,7 @@ ApplicationWindow {
         visible: root.collectionDeleteOpen
         z: 35
         Keys.onPressed: function(event) { root.handleArrowKey(collectionDeleteOverlay, event) }
-        color: root.alpha(Theme.darkerBackground, 0.76)
+        color: Qt.alpha(Theme.darkerBackground, 0.76)
         onVisibleChanged: {
             if (visible) {
                 previousFocus = root.activeFocusItem
@@ -4439,8 +4436,8 @@ ApplicationWindow {
             width: Math.min(460, parent.width - 48)
             height: 210
             radius: Math.max(8, Theme.cornerRadius)
-            color: root.alpha(Theme.background, 0.98)
-            border.color: root.alpha(Theme.foreground, 0.22)
+            color: Qt.alpha(Theme.background, 0.98)
+            border.color: Qt.alpha(Theme.foreground, 0.22)
 
             MouseArea { anchors.fill: parent }
 

@@ -13,3 +13,36 @@ function inStatus(status) {
     return String(status || "").replace(/(\d+) ([^()]*?)game\(s\)/g,
                                         (match, count, words) => text(count, words + "game"))
 }
+
+function percent(share) {
+    const value = Math.max(0, Math.min(1, Number(share) || 0)) * 100
+    if (value > 0 && value < 1) return "<1%"
+    return Math.round(value) + "%"
+}
+
+function busiestHour(byHour) {
+    let best = -1
+    let bestSeconds = 0
+    for (const entry of byHour) {
+        const seconds = Number(entry.seconds) || 0
+        if (seconds > bestSeconds) {
+            bestSeconds = seconds
+            best = Number(entry.hour)
+        }
+    }
+    return best < 0 ? "" : (best < 10 ? "0" : "") + best + ":00"
+}
+
+function busiestWeekday(byWeekday) {
+    const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    let best = -1
+    let bestSeconds = 0
+    for (const entry of byWeekday) {
+        const seconds = Number(entry.seconds) || 0
+        if (seconds > bestSeconds) {
+            bestSeconds = seconds
+            best = Number(entry.weekday)
+        }
+    }
+    return best < 0 || bestSeconds <= 0 ? "" : names[best]
+}

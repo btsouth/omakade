@@ -77,9 +77,6 @@ FocusScope {
     Accessible.name: "Couch library"
     Accessible.role: Accessible.List
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     function refreshCurrentGame() {
         if (libraryModel && currentIndex >= 0 && currentIndex < libraryModel.rowCount()) {
@@ -404,7 +401,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: root.alpha(Theme.darkerBackground, Math.max(0.90, Theme.surfaceAlpha))
+        color: Qt.alpha(Theme.darkerBackground, Math.max(0.90, Theme.surfaceAlpha))
     }
 
     Rectangle {
@@ -413,16 +410,16 @@ FocusScope {
             GradientStop {
                 position: 0
                 color: root.currentGame.accentStart
-                       ? root.alpha(root.currentGame.accentStart, 0.38)
-                       : root.alpha(Theme.accent, 0.24)
+                       ? Qt.alpha(root.currentGame.accentStart, 0.38)
+                       : Qt.alpha(Theme.accent, 0.24)
             }
             GradientStop {
                 position: 0.52
-                color: root.alpha(Theme.darkerBackground, 0.74)
+                color: Qt.alpha(Theme.darkerBackground, 0.74)
             }
             GradientStop {
                 position: 1
-                color: root.alpha(Theme.darkerBackground, 0.96)
+                color: Qt.alpha(Theme.darkerBackground, 0.96)
             }
         }
     }
@@ -447,9 +444,9 @@ FocusScope {
     Rectangle {
         anchors.fill: parent
         gradient: Gradient {
-            GradientStop { position: 0; color: root.alpha(Theme.darkerBackground, 0.12) }
-            GradientStop { position: 0.58; color: root.alpha(Theme.darkerBackground, 0.62) }
-            GradientStop { position: 1; color: root.alpha(Theme.darkerBackground, 0.98) }
+            GradientStop { position: 0; color: Qt.alpha(Theme.darkerBackground, 0.12) }
+            GradientStop { position: 0.58; color: Qt.alpha(Theme.darkerBackground, 0.62) }
+            GradientStop { position: 1; color: Qt.alpha(Theme.darkerBackground, 0.98) }
         }
     }
 
@@ -457,9 +454,9 @@ FocusScope {
         anchors.fill: parent
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: root.alpha(Theme.darkerBackground, 0.94) }
-            GradientStop { position: 0.58; color: root.alpha(Theme.darkerBackground, 0.34) }
-            GradientStop { position: 1; color: root.alpha(Theme.darkerBackground, 0.12) }
+            GradientStop { position: 0; color: Qt.alpha(Theme.darkerBackground, 0.94) }
+            GradientStop { position: 0.58; color: Qt.alpha(Theme.darkerBackground, 0.34) }
+            GradientStop { position: 1; color: Qt.alpha(Theme.darkerBackground, 0.12) }
         }
     }
 
@@ -470,8 +467,8 @@ FocusScope {
         anchors.bottom: topBar.bottom
         anchors.margins: -12 * root.uiScale
         radius: Math.max(12 * root.uiScale, Theme.cornerRadius * 2)
-        color: root.alpha(Theme.background, Math.min(0.78, Theme.surfaceAlpha * 0.78))
-        border.color: root.alpha(Theme.foreground, 0.12)
+        color: Qt.alpha(Theme.background, Math.min(0.78, Theme.surfaceAlpha * 0.78))
+        border.color: Qt.alpha(Theme.foreground, 0.12)
     }
 
     ColumnLayout {
@@ -624,8 +621,8 @@ FocusScope {
             anchors.margins: 14 * root.uiScale
             rotation: 7
             radius: 18 * root.uiScale
-            color: root.alpha(root.currentGame.accentEnd || Theme.accent, 0.18)
-            border.color: root.alpha(Theme.brightForeground, 0.10)
+            color: Qt.alpha(root.currentGame.accentEnd || Theme.accent, 0.18)
+            border.color: Qt.alpha(Theme.brightForeground, 0.10)
         }
 
         Rectangle {
@@ -633,8 +630,8 @@ FocusScope {
             anchors.margins: 8 * root.uiScale
             rotation: -4
             radius: 18 * root.uiScale
-            color: root.alpha(root.currentGame.accentStart || Theme.green, 0.24)
-            border.color: root.alpha(Theme.brightForeground, 0.12)
+            color: Qt.alpha(root.currentGame.accentStart || Theme.green, 0.24)
+            border.color: Qt.alpha(Theme.brightForeground, 0.12)
         }
 
         Rectangle {
@@ -643,7 +640,7 @@ FocusScope {
             radius: 16 * root.uiScale
             clip: true
             border.width: 2
-            border.color: root.alpha(Theme.brightForeground, 0.22)
+            border.color: Qt.alpha(Theme.brightForeground, 0.22)
             gradient: Gradient {
                 GradientStop {
                     position: 0
@@ -671,7 +668,7 @@ FocusScope {
                     radius: width / 2
                     x: parent.width * 0.44
                     y: -height * 0.2
-                    color: root.alpha(Theme.brightForeground, 0.11)
+                    color: Qt.alpha(Theme.brightForeground, 0.11)
                 }
                 Rectangle {
                     width: parent.width * 0.72
@@ -679,12 +676,12 @@ FocusScope {
                     radius: width / 2
                     x: -width * 0.38
                     y: parent.height * 0.5
-                    color: root.alpha(Theme.darkerBackground, 0.2)
+                    color: Qt.alpha(Theme.darkerBackground, 0.2)
                 }
                 Text {
                     anchors.centerIn: parent
                     text: root.currentGame.coverMark || "◇"
-                    color: root.alpha(Theme.brightForeground, 0.88)
+                    color: Qt.alpha(Theme.brightForeground, 0.88)
                     font.family: Theme.fontFamily
                     font.pixelSize: 92 * root.uiScale
                     font.weight: Font.Light
@@ -694,7 +691,7 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 visible: root.currentGame.installed === false
-                color: root.alpha(Theme.darkerBackground, 0.38)
+                color: Qt.alpha(Theme.darkerBackground, 0.38)
             }
         }
     }
@@ -752,7 +749,7 @@ FocusScope {
             width: parent.width
             text: root.currentGame.description || root.currentGame.subtitle || ""
             textFormat: Text.PlainText
-            color: root.alpha(Theme.brightForeground, 0.78)
+            color: Qt.alpha(Theme.brightForeground, 0.78)
             font.family: Theme.fontFamily
             font.pixelSize: 17 * root.uiScale
             lineHeight: 1.22
@@ -850,9 +847,9 @@ FocusScope {
                 width: parent.width
                 height: 233 * root.uiScale
                 radius: 16 * root.uiScale
-                color: root.alpha(Theme.accent, 0.18)
+                color: Qt.alpha(Theme.accent, 0.18)
                 border.width: 2 * root.uiScale
-                border.color: root.alpha(Theme.accent, 0.72)
+                border.color: Qt.alpha(Theme.accent, 0.72)
             }
         }
         highlightMoveDuration: Preferences.reducedMotion ? 0 : 90
@@ -943,7 +940,7 @@ FocusScope {
                 clip: true
                 border.width: gameStrip.currentIndex === card.index ? 5 : 1
                 border.color: gameStrip.currentIndex === card.index
-                              ? Theme.brightForeground : root.alpha(Theme.foreground, 0.16)
+                              ? Theme.brightForeground : Qt.alpha(Theme.foreground, 0.16)
                 gradient: Gradient {
                     GradientStop { position: 0; color: card.accentStart }
                     GradientStop { position: 1; color: card.accentEnd }
@@ -958,7 +955,7 @@ FocusScope {
                     anchors.centerIn: parent
                     visible: card.coverPath.length === 0
                     text: card.coverMark
-                    color: root.alpha(Theme.brightForeground, 0.86)
+                    color: Qt.alpha(Theme.brightForeground, 0.86)
                     font.family: Theme.fontFamily
                     font.pixelSize: 42 * root.uiScale
                 }
@@ -967,7 +964,7 @@ FocusScope {
                     anchors.fill: parent
                     anchors.margins: cover.border.width
                     visible: !card.installed
-                    color: root.alpha(Theme.darkerBackground, 0.52)
+                    color: Qt.alpha(Theme.darkerBackground, 0.52)
                 }
 
                 Rectangle {
@@ -1044,8 +1041,8 @@ FocusScope {
         anchors.margins: -16 * root.uiScale
         visible: gameGrid.visible
         radius: Math.max(16 * root.uiScale, Theme.cornerRadius * 2)
-        color: root.alpha(Theme.background, Math.min(0.64, Theme.surfaceAlpha * 0.64))
-        border.color: root.alpha(Theme.foreground, 0.11)
+        color: Qt.alpha(Theme.background, Math.min(0.64, Theme.surfaceAlpha * 0.64))
+        border.color: Qt.alpha(Theme.foreground, 0.11)
     }
 
     GridView {
@@ -1169,10 +1166,10 @@ FocusScope {
             Rectangle {
                 anchors.fill: parent
                 radius: Math.max(12 * root.uiScale, Theme.cornerRadius * 1.5)
-                color: root.alpha(Theme.background, gridCard.current ? 0.90 : 0.58)
+                color: Qt.alpha(Theme.background, gridCard.current ? 0.90 : 0.58)
                 border.width: gridCard.current ? 4 * root.uiScale : 1
                 border.color: gridCard.current
-                              ? Theme.accent : root.alpha(Theme.foreground, 0.14)
+                              ? Theme.accent : Qt.alpha(Theme.foreground, 0.14)
 
                 Rectangle {
                     anchors.fill: parent
@@ -1181,7 +1178,7 @@ FocusScope {
                     visible: gridCard.current
                     color: "transparent"
                     border.width: 1
-                    border.color: root.alpha(Theme.brightForeground, 0.46)
+                    border.color: Qt.alpha(Theme.brightForeground, 0.46)
                 }
             }
 
@@ -1208,7 +1205,7 @@ FocusScope {
                     anchors.centerIn: parent
                     visible: gridCard.coverPath.length === 0
                     text: gridCard.coverMark
-                    color: root.alpha(Theme.brightForeground, 0.88)
+                    color: Qt.alpha(Theme.brightForeground, 0.88)
                     font.family: Theme.fontFamily
                     font.pixelSize: 48 * root.uiScale
                 }
@@ -1216,7 +1213,7 @@ FocusScope {
                 Rectangle {
                     anchors.fill: parent
                     visible: !gridCard.installed
-                    color: root.alpha(Theme.darkerBackground, 0.52)
+                    color: Qt.alpha(Theme.darkerBackground, 0.52)
                 }
 
                 Rectangle {
@@ -1225,7 +1222,7 @@ FocusScope {
                     anchors.bottom: parent.bottom
                     height: gridCard.current ? 10 * root.uiScale : 4 * root.uiScale
                     color: gridCard.current ? Theme.accent
-                                            : root.alpha(Theme.brightForeground, 0.20)
+                                            : Qt.alpha(Theme.brightForeground, 0.20)
                 }
 
                 Rectangle {
@@ -1237,7 +1234,7 @@ FocusScope {
                     height: width
                     radius: width / 2
                     color: Theme.accent
-                    border.color: root.alpha(Theme.brightForeground, 0.28)
+                    border.color: Qt.alpha(Theme.brightForeground, 0.28)
 
                     Loader {
                         active: gridCard.favorite
@@ -1267,8 +1264,8 @@ FocusScope {
                     width: gridRatingText.implicitWidth + 14 * root.uiScale
                     height: 26 * root.uiScale
                     radius: 5 * root.uiScale
-                    color: root.alpha(Theme.darkerBackground, 0.86)
-                    border.color: root.alpha(Theme.brightForeground, 0.24)
+                    color: Qt.alpha(Theme.darkerBackground, 0.86)
+                    border.color: Qt.alpha(Theme.brightForeground, 0.24)
 
                     Text {
                         id: gridRatingText
@@ -1381,8 +1378,8 @@ FocusScope {
                     width: Math.max(31 * root.uiScale, glyphText.implicitWidth + 14 * root.uiScale)
                     height: 31 * root.uiScale
                     radius: height / 2
-                    color: root.alpha(Theme.foreground, 0.12)
-                    border.color: root.alpha(Theme.foreground, 0.22)
+                    color: Qt.alpha(Theme.foreground, 0.12)
+                    border.color: Qt.alpha(Theme.foreground, 0.22)
 
                     Text {
                         id: glyphText

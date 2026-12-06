@@ -32,9 +32,6 @@ Rectangle {
     color: Theme.darkerBackground
     visible: LaunchHold.active
 
-    function alpha(color, value) {
-        return Qt.rgba(color.r, color.g, color.b, value)
-    }
 
     // Who a window belongs to, in the words people use for it.
     function owner(windowClass) {
@@ -151,19 +148,19 @@ Rectangle {
             anchors.fill: parent
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: screen.alpha(Theme.darkerBackground, 0.9) }
-                GradientStop { position: 0.42; color: screen.alpha(Theme.darkerBackground, 0.55) }
-                GradientStop { position: 1.0; color: screen.alpha(Theme.darkerBackground, 0.1) }
+                GradientStop { position: 0.0; color: Qt.alpha(Theme.darkerBackground, 0.9) }
+                GradientStop { position: 0.42; color: Qt.alpha(Theme.darkerBackground, 0.55) }
+                GradientStop { position: 1.0; color: Qt.alpha(Theme.darkerBackground, 0.1) }
             }
         }
 
         Rectangle {
             anchors.fill: parent
             gradient: Gradient {
-                GradientStop { position: 0.0; color: screen.alpha(Theme.darkerBackground, 0.25) }
+                GradientStop { position: 0.0; color: Qt.alpha(Theme.darkerBackground, 0.25) }
                 GradientStop { position: 0.3; color: "transparent" }
-                GradientStop { position: 0.62; color: screen.alpha(Theme.darkerBackground, 0.35) }
-                GradientStop { position: 1.0; color: screen.alpha(Theme.darkerBackground, 0.95) }
+                GradientStop { position: 0.62; color: Qt.alpha(Theme.darkerBackground, 0.35) }
+                GradientStop { position: 1.0; color: Qt.alpha(Theme.darkerBackground, 0.95) }
             }
         }
     }
@@ -176,8 +173,8 @@ Rectangle {
         width: windowColumn.width + 44 * screen.uiScale
         height: windowColumn.height + 40 * screen.uiScale
         radius: Math.max(8, Theme.cornerRadius * 2)
-        color: screen.alpha(Theme.darkerBackground, 0.55)
-        border.color: screen.alpha(Theme.foreground, 0.08)
+        color: Qt.alpha(Theme.darkerBackground, 0.55)
+        border.color: Qt.alpha(Theme.foreground, 0.08)
     }
 
     GridLayout {
@@ -240,7 +237,7 @@ Rectangle {
                     anchors.fill: parent
                     radius: coverCard.radius
                     color: "transparent"
-                    border.color: screen.alpha(Theme.foreground, 0.22)
+                    border.color: Qt.alpha(Theme.foreground, 0.22)
                 }
 
                 Text {
@@ -248,7 +245,7 @@ Rectangle {
                     visible: cover.status !== Image.Ready
                     anchors.centerIn: parent
                     text: screen.game.coverMark || "◇"
-                    color: screen.alpha(Theme.brightForeground, 0.9)
+                    color: Qt.alpha(Theme.brightForeground, 0.9)
                     font.family: Theme.fontFamily
                     font.pixelSize: coverCard.width * 0.34
                 }
@@ -261,7 +258,7 @@ Rectangle {
 
                 Text {
                     text: "STARTING"
-                    color: screen.alpha(Theme.brightForeground, 0.72)
+                    color: Qt.alpha(Theme.brightForeground, 0.72)
                     font.family: Theme.fontFamily
                     font.pixelSize: 13 * screen.uiScale
                     font.weight: Font.DemiBold
@@ -296,7 +293,7 @@ Rectangle {
                     Rectangle {
                         anchors.fill: parent
                         radius: height / 2
-                        color: screen.alpha(Theme.foreground, 0.14)
+                        color: Qt.alpha(Theme.foreground, 0.14)
                     }
                     Rectangle {
                         id: sweep
@@ -306,7 +303,7 @@ Rectangle {
                         opacity: Preferences.reducedMotion ? 0.5 : 1
                         gradient: Gradient {
                             orientation: Gradient.Horizontal
-                            GradientStop { position: 0.0; color: screen.alpha(screen.accentStart, 0) }
+                            GradientStop { position: 0.0; color: Qt.alpha(screen.accentStart, 0) }
                             GradientStop { position: 0.5; color: Qt.lighter(screen.accentStart, 1.3) }
                             GradientStop { position: 1.0; color: screen.accentEnd }
                         }
@@ -329,7 +326,7 @@ Rectangle {
                           : screen.listedWindows.length > 0
                           ? "Waiting for the game. Open a window here if it needs you, such as a sign-in."
                           : "Waiting for the game to open."
-                    color: screen.alpha(Theme.foreground, 0.78)
+                    color: Qt.alpha(Theme.foreground, 0.78)
                     font.family: Theme.fontFamily
                     font.pixelSize: 16 * screen.uiScale
                     wrapMode: Text.Wrap
@@ -350,7 +347,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 visible: windowRepeater.count > 0
                 text: windowRepeater.count === 1 ? "1 WINDOW WAITING" : windowRepeater.count + " WINDOWS WAITING"
-                color: screen.alpha(Theme.brightForeground, 0.72)
+                color: Qt.alpha(Theme.brightForeground, 0.72)
                 font.family: Theme.fontFamily
                 font.pixelSize: 13 * screen.uiScale
                 font.weight: Font.DemiBold
@@ -436,8 +433,8 @@ Rectangle {
                     width: Math.max(31 * screen.uiScale, glyphText.implicitWidth + 14 * screen.uiScale)
                     height: 31 * screen.uiScale
                     radius: height / 2
-                    color: screen.alpha(Theme.foreground, 0.12)
-                    border.color: screen.alpha(Theme.foreground, 0.22)
+                    color: Qt.alpha(Theme.foreground, 0.12)
+                    border.color: Qt.alpha(Theme.foreground, 0.22)
 
                     Text {
                         textFormat: Text.PlainText

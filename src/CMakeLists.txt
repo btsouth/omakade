@@ -209,6 +209,11 @@ endif()
 set_target_properties(${omakade_executables} PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
 )
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  foreach(omakade_bin omakade omakade-sessiond omakade-guide-button omakade-guide-guard)
+    target_link_options(${omakade_bin} PRIVATE -Wl,--as-needed)
+  endforeach()
+endif()
 
 add_subdirectory(achievements)
 add_subdirectory(app)

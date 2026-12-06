@@ -34,9 +34,6 @@ FocusScope {
     Accessible.name: "Browse and filter library"
     Accessible.role: Accessible.Pane
 
-    function alpha(color, amount) {
-        return Qt.rgba(color.r, color.g, color.b, amount)
-    }
 
     function optionsFor(kind) {
         if (kind === "mode") {
@@ -213,7 +210,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: root.alpha(Theme.darkerBackground, 0.94)
+        color: Qt.alpha(Theme.darkerBackground, 0.94)
         MouseArea { anchors.fill: parent }
     }
 
@@ -335,8 +332,8 @@ FocusScope {
             Layout.fillWidth: true
             Layout.fillHeight: true
             radius: Math.max(12 * root.uiScale, Theme.cornerRadius * 2)
-            color: root.alpha(Theme.background, 0.82)
-            border.color: root.alpha(Theme.foreground, 0.16)
+            color: Qt.alpha(Theme.background, 0.82)
+            border.color: Qt.alpha(Theme.foreground, 0.16)
 
             RowLayout {
                 anchors.fill: parent
@@ -391,10 +388,10 @@ FocusScope {
                         height: 68 * root.uiScale
                         radius: Math.max(7 * root.uiScale, Theme.cornerRadius)
                         color: categoryList.currentIndex === index
-                               ? root.alpha(Theme.accent, 0.16)
-                               : root.alpha(Theme.foreground, 0.04)
+                               ? Qt.alpha(Theme.accent, 0.16)
+                               : Qt.alpha(Theme.foreground, 0.04)
                         border.width: 1
-                        border.color: root.alpha(Theme.foreground, 0.12)
+                        border.color: Qt.alpha(Theme.foreground, 0.12)
 
                         FocusRing {
                             shown: categoryList.activeFocus && categoryList.currentIndex === index
@@ -427,7 +424,7 @@ FocusScope {
                 Rectangle {
                     Layout.preferredWidth: Math.max(1, root.uiScale)
                     Layout.fillHeight: true
-                    color: root.alpha(Theme.foreground, 0.12)
+                    color: Qt.alpha(Theme.foreground, 0.12)
                 }
 
                 ListView {
@@ -484,12 +481,12 @@ FocusScope {
                         height: 64 * root.uiScale
                         radius: Math.max(7 * root.uiScale, Theme.cornerRadius)
                         color: optionList.currentIndex === index
-                               ? root.alpha(Theme.accent, 0.15)
-                               : selected ? root.alpha(Theme.foreground, 0.075)
-                                          : root.alpha(Theme.foreground, 0.035)
+                               ? Qt.alpha(Theme.accent, 0.15)
+                               : selected ? Qt.alpha(Theme.foreground, 0.075)
+                                          : Qt.alpha(Theme.foreground, 0.035)
                         border.width: 1
-                        border.color: selected ? root.alpha(Theme.accent, 0.5)
-                                               : root.alpha(Theme.foreground, 0.1)
+                        border.color: selected ? Qt.alpha(Theme.accent, 0.5)
+                                               : Qt.alpha(Theme.foreground, 0.1)
 
                         FocusRing {
                             shown: optionList.activeFocus && optionList.currentIndex === index
