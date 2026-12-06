@@ -21,6 +21,9 @@ HELPER = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
 # FAKE_ARGV0 sets that name, as Omarchy's launch by bare name would.
 FAKE_RECORDER = r"""#!/bin/bash
 if [ -n "$FAKE_START_LOG" ]; then printf '%s\n' "$$" >> "$FAKE_START_LOG"; fi
+if [ -n "$FAKE_START_GATE" ]; then
+  while [ ! -e "$FAKE_START_GATE" ]; do sleep 0.01; done
+fi
 sleep "${FAKE_START_DELAY:-0}"
 exec -a "${FAKE_ARGV0:-$0}" python3 -c 'import os, signal, sys, time
 signal.signal(signal.SIGINT, signal.SIG_IGN if os.environ.get("FAKE_IGNORE_INT") else lambda *a: sys.exit(0))
@@ -91,12 +94,24 @@ class GuideRecorderTests(unittest.TestCase):
 
     def test_concurrent_starts_launch_only_one_recorder(self):
         log = Path(self.root.name) / 'starts'
-        self.env.update(FAKE_START_DELAY='0.15', FAKE_START_LOG=str(log))
-        commands = [subprocess.Popen([sys.executable, '-I', str(HELPER), 'record', 'TEST-1'],
-                                    env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    for _ in range(2)]
-        self.processes.extend(commands)
-        for command in commands:
+        gate = Path(self.root.name) / 'start-gate'
+        self.env.update(FAKE_START_LOG=str(log), FAKE_START_GATE=str(gate))
+        first = subprocess.Popen([sys.executable, '-I', str(HELPER), 'record', 'TEST-1'],
+                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.processes.append(first)
+        deadline = time.monotonic() + 5
+        while (not log.exists() or not log.read_text().splitlines()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        # Launch the second caller while the first still holds the start lock.
+        second = subprocess.Popen([sys.executable, '-I', str(HELPER), 'record', 'TEST-1'],
+                                  env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.processes.append(second)
+        time.sleep(0.15)
+        self.assertIsNone(first.poll())
+        self.assertIsNone(second.poll())
+        gate.write_text('go')
+        for command in (first, second):
             command.communicate(timeout=20)
             self.assertEqual(command.returncode, 0)
         self.assertEqual(len(log.read_text().splitlines()), 1)

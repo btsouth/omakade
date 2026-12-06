@@ -3492,7 +3492,7 @@ private slots:
     LaunchHold hold(&compositor, GameModeController::workspace(),
                     [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; });
     hold.setPollInterval(10);
-    constexpr int timeoutMs = 250;
+    constexpr int timeoutMs = 500;
     hold.setTimeout(timeoutMs);
     // Held while Steam started in the background, before any launch.
     compositor.open({QStringLiteral("0x50"), 50, QStringLiteral("steam"), QStringLiteral("Sign in to Steam")});
@@ -3868,7 +3868,7 @@ private slots:
     LaunchHold hold(&compositor, GameModeController::workspace(),
                     [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; });
     hold.setPollInterval(10);
-    constexpr int timeoutMs = 180;
+    constexpr int timeoutMs = 500;
     hold.setTimeout(timeoutMs);
     QSignalSpy released(&hold, &LaunchHold::released);
     // A launch that opens nothing at all ends on its own.
@@ -3963,7 +3963,7 @@ private slots:
     LaunchHold hold(&compositor, GameModeController::workspace(),
                     [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; });
     hold.setPollInterval(10);
-    constexpr int timeoutMs = 300;
+    constexpr int timeoutMs = 500;
     hold.setTimeout(timeoutMs);
     QSignalSpy released(&hold, &LaunchHold::released);
     QVERIFY(hold.begin({{"source", "Heroic"}, {"appId", "Salt"}, {"title", "Celeste"}}));

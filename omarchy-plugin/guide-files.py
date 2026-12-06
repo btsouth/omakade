@@ -14,6 +14,7 @@ import datetime
 import fcntl
 from contextlib import contextmanager
 import json
+import math
 import os
 import re
 import shutil
@@ -27,9 +28,22 @@ home = Path.home()
 config = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
 state = Path(os.environ.get('XDG_STATE_HOME', home / '.local/state')) / 'omarchy/guide'
 recorder = 'gpu-screen-recorder'
-RECORD_START_TIMEOUT = float(os.environ.get('OMAKADE_GUIDE_START_TIMEOUT', '5'))
-RECORD_STOP_TIMEOUT = float(os.environ.get('OMAKADE_GUIDE_STOP_TIMEOUT', '5'))
-RECORD_POLL_INTERVAL = float(os.environ.get('OMAKADE_GUIDE_RECORD_POLL_INTERVAL', '0.1'))
+
+
+def _env_timeout(name, default):
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if math.isfinite(value) and 0 < value <= default else default
+
+
+RECORD_START_TIMEOUT = _env_timeout('OMAKADE_GUIDE_START_TIMEOUT', 5)
+RECORD_STOP_TIMEOUT = _env_timeout('OMAKADE_GUIDE_STOP_TIMEOUT', 5)
+RECORD_POLL_INTERVAL = _env_timeout('OMAKADE_GUIDE_RECORD_POLL_INTERVAL', 0.1)
 REPLAY_SAVE_TIMEOUT = 8
 REPLAY_POLL_INTERVAL = 0.2
 REPLAY_SETTLE_INTERVAL = 0.3

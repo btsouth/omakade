@@ -33,8 +33,13 @@ GameModeSession::GameModeSession(GameModeCompositor* compositor, GameModeAudio* 
     m_parkUiLeft = true;
     emit leaving(true);
   });
-  const int parkPollMs = qEnvironmentVariableIntValue("OMAKADE_TEST_PARK_POLL_MS");
-  m_parkTimer.setInterval(parkPollMs > 0 ? parkPollMs : 1000);
+  int parkIntervalMs = 1000;
+  if (qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen")) {
+    bool ok = false;
+    const int overrideMs = qEnvironmentVariableIntValue("OMAKADE_TEST_PARK_POLL_MS", &ok);
+    if (ok && overrideMs >= 10 && overrideMs <= 1000) parkIntervalMs = overrideMs;
+  }
+  m_parkTimer.setInterval(parkIntervalMs);
   // Steam on a handheld under emulation can take minutes to update and start.
   m_steamHoldTimer.setInterval(3 * 60 * 1000);
   m_steamHoldTimer.setSingleShot(true);
