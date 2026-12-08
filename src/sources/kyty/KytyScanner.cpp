@@ -192,6 +192,7 @@ KytyScanner::Options KytyScanner::defaultOptions() {
           .gameDirectories = {}};
   for (const QString& directory : {home + QStringLiteral("/Emulation/roms/ps5"),
                                    home + QStringLiteral("/Emulation/Games/PS5"),
+                                   home + QStringLiteral("/Games/roms/ps5"),
                                    QStringLiteral("/data/Emulation/Games/PS5")}) {
     if (QFileInfo(directory).isDir()) options.gameDirectories.append(directory);
   }

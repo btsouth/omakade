@@ -9,6 +9,9 @@
 struct RomFolder {
   QString path;
   QString system;
+  // Only the files directly inside, each under the one console its extension
+  // belongs to. Files whose extension fits several consoles, or none, are skipped.
+  bool loose = false;
 };
 
 class RomFolderScanner final {

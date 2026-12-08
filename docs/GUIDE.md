@@ -81,8 +81,8 @@ Nintendo 64, Sega Dreamcast, and so on) instead of filling the library. Each
 system's layout is chosen under **Console Layout** in **Settings → Library &
 launching**, and a single game can also appear in the main library with **Manage →
 Show Beside Console** on its details page. ROM folders without a RetroArch playlist
-are scanned when they follow the EmuDeck layout (`~/Emulation/roms`,
-`/data/Emulation/Games`) or are added under **ROM Folders** in **Settings → Sources**. Switch dumps show the icon and name stored inside the NSP or XCI when
+are scanned when they sit in Omarchy's `~/Games/roms` or follow the EmuDeck
+layout (`~/Emulation/roms`, `/data/Emulation/Games`), or are added under **ROM Folders** in **Settings → Sources**. Switch dumps show the icon and name stored inside the NSP or XCI when
 Ryujinx's `prod.keys` is present; Wii U `.wua` archives and PS4 dumps carry
 their own icons. GameCube and Wii discs come from Dolphin's game folders or a
 `GameCube`/`Wii` folder, launch through Dolphin's batch mode, and take their
@@ -129,7 +129,7 @@ launching after you press Play.
 
 Kyty and Native Ports appear in **Settings → Sources** when detected. You can turn
 either source off or rescan it there. Kyty reads `Kyty.ini` game folders, the usual PS5 folders
-(`~/Emulation/roms/ps5`, `~/Emulation/Games/PS5`, `/data/Emulation/Games/PS5`),
+(`~/Emulation/roms/ps5`, `~/Emulation/Games/PS5`, `~/Games/roms/ps5`, `/data/Emulation/Games/PS5`),
 and dumps named by your desktop launchers. It reads titles and artwork from
 `sce_sys/param.json` and `sce_sys`, and prefers your matching per-game launcher
 so tuned settings stay in use. Without a wrapper, it starts `kyty_emulator`

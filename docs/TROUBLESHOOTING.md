@@ -131,7 +131,8 @@ appearing in the warning.
 RetroArch games come from RetroArch's playlists. ROMs without a playlist need a
 **ROM folder**, which tells Omakade which console the files belong to.
 
-Folders named after a console are found automatically inside `~/Emulation/roms`,
+Folders named after a console are found automatically inside Omarchy's
+`~/Games/roms` (made by Omarchy's RetroArch installer) and inside `~/Emulation/roms`,
 `~/Emulation/Games`, `/data/Emulation/roms` and `/data/Emulation/Games`, the EmuDeck
 layout:
 
@@ -145,6 +146,12 @@ layout:
 ├── psx/       PlayStation (also ps1)
 └── dreamcast/ Sega Dreamcast (also dc)
 ```
+
+ROMs placed straight in `~/Games/roms`, outside a console folder, are added when
+their extension belongs to one console only, such as `.sfc`, `.gba` or `.z64`. Disc
+images, cue sheets, playlists and archives (`.iso`, `.bin`, `.cue`, `.chd`, `.m3u`,
+`.zip`, `.7z`) fit many consoles, so put those in a console folder. This applies only to
+`~/Games/roms`; the EmuDeck folders need console folders.
 
 For any other folder, open **Settings → Sources → ROM Folders**. The first button
 shows a console name; select it until it shows the right console, then choose

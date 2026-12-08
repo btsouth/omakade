@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- ROMs in Omarchy's `~/Games/roms` folder are found automatically, in console folders
+  like the EmuDeck ones and loose when their extension belongs to one console. A folder
+  reached through both `~/Games/roms` and `~/Emulation/roms` shows its games once.
+
 ## 1.19.2
 
 The in-game guide opens on Omarchy 4.6.

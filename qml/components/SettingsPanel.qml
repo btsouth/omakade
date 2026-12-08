@@ -789,7 +789,7 @@ import "Counts.js" as Counts
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: "Scan a folder of dumps without a RetroArch playlist. EmuDeck folders under ~/Emulation/roms are detected automatically. Switch, Wii U, PS2, and PS4 stay with their dedicated emulators."
+                        text: "Scan a folder of dumps without a RetroArch playlist. Console folders under Omarchy's ~/Games/roms and EmuDeck's ~/Emulation/roms are detected automatically. Switch, Wii U, PS2, and PS4 stay with their dedicated emulators."
                         color: Theme.mutedText
                         font.family: Theme.fontFamily
                         font.pixelSize: UiMetrics.body * settingsPanel.uiScale
