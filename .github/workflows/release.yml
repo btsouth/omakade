@@ -209,7 +209,8 @@ jobs:
           echo "PACKAGE_FILE=$package_file" >> "$GITHUB_ENV"
       - name: Record the oldest glibc and Qt the package runs on
         run: |
-          abi="$(tools/ci/package-abi.sh "$PACKAGE_FILE")"
+          built_qt="$(pkg-config --modversion Qt6Core)"
+          abi="$(PACKAGE_QT_VERSION="$built_qt" tools/ci/package-abi.sh "$PACKAGE_FILE")"
           needed_glibc="$(sed -n 's/^glibc=//p' <<<"$abi")"
           needed_qt="$(sed -n 's/^qt=//p' <<<"$abi")"
           echo "NEEDED_GLIBC=$needed_glibc" >> "$GITHUB_ENV"

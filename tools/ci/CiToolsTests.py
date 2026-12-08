@@ -253,13 +253,17 @@ case "$2" in
   *helper) printf '%s\\n' \\
     '0000000000000000      DF *UND*  0000000000000000 (GLIBC_2.41) pidfd_spawn' \\
     '0000000000000000      DF *UND*  0000000000000000 (Qt_6.10) _ZN7QString3argE' ;;
+  *private-only) printf '%s\\n' \\
+    '0000000000000000      DF *UND*  0000000000000000 (GLIBC_2.38) pidfd_spawn' \\
+    '0000000000000000      DF *UND*  0000000000000000 (Qt_6) _ZN7QString3argE' \\
+    '0000000000000000      DF *UND*  0000000000000000 (Qt_6_PRIVATE_API) _ZN15QGuiApplication' ;;
   *) ;;
 esac
 """
 
 
 class PackageAbiTests(unittest.TestCase):
-    def run_abi(self, files: dict[str, bytes]):
+    def run_abi(self, files: dict[str, bytes], built_qt: str | None = "6.8.2"):
         with tempfile.TemporaryDirectory() as directory:
             bin_dir = Path(directory) / "bin"
             bin_dir.mkdir()
@@ -272,6 +276,9 @@ class PackageAbiTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
             env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+            env.pop("PACKAGE_QT_VERSION", None)
+            if built_qt is not None:
+                env["PACKAGE_QT_VERSION"] = built_qt
             return subprocess.run(["bash", str(PACKAGE_ABI), str(root)],
                                   capture_output=True, text=True, env=env)
 
@@ -283,6 +290,21 @@ class PackageAbiTests(unittest.TestCase):
         })
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "glibc=2.41\nqt=6.10\nelf=2\n")
+
+    def test_private_api_needs_the_qt_the_package_was_built_with(self) -> None:
+        files = {"usr/bin/private-only": b"\x7fELF binary"}
+        result = self.run_abi(files, built_qt="6.12.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "glibc=2.38\nqt=6.12\nelf=1\n")
+        newer_tag = self.run_abi({**files, "usr/lib/omakade/helper": b"\x7fELF binary"},
+                                 built_qt="6.9.0")
+        self.assertEqual(newer_tag.stdout, "glibc=2.41\nqt=6.10\nelf=2\n")
+
+    def test_private_api_without_the_built_qt_fails(self) -> None:
+        result = self.run_abi({"usr/bin/private-only": b"\x7fELF binary"}, built_qt=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("PACKAGE_QT_VERSION", result.stderr)
 
     def test_an_unreadable_elf_file_fails(self) -> None:
         result = self.run_abi({
