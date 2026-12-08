@@ -5,6 +5,7 @@
 #include "guide/GuideEnvironment.h"
 #include "gamemode/GameModeDesktop.h"
 #include "tracking/SessionDatabase.h"
+#include "tracking/EpicGames.h"
 #include "tracking/SteamInstalls.h"
 #include "tracking/ProcFs.h"
 #include "tracking/WindowSession.h"
@@ -21,6 +22,7 @@
 #include <QUuid>
 #include <QtConcurrent>
 #include <memory>
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
 #include <unistd.h>
@@ -99,15 +101,28 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     database.setDatabaseName(SessionDatabase::defaultDatabasePath());
     database.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=30");
     if (database.open()) {
+      // An Epic session records the game's first program, which may own no window; its prefix
+      // finds the program that does.
+      const auto epicGames = EpicGames::read(database).value_or(QHash<QString, QString>{});
       for (const auto& row : SessionDatabase::openSessions(database)) {
         if (!ProcFs::processAlive(row.pid, row.procStart)) continue;
-        candidates.append(QVariantMap{{"pid", row.pid}, {"procStart", row.procStart}, {"path", row.gamePath},
+        QVariantMap candidate{{"pid", row.pid}, {"procStart", row.procStart}, {"path", row.gamePath},
           {"source", row.source}, {"name", SteamInstalls::sessionTitle(database, row.source, row.gamePath)},
-          {"elapsedSeconds", row.seconds + qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - (row.heartbeatAt > 0 ? row.heartbeatAt : row.startedAt))}});
+          {"elapsedSeconds", row.seconds + qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - (row.heartbeatAt > 0 ? row.heartbeatAt : row.startedAt))}};
+        if (row.source == EpicGames::kSource)
+          if (const QString app = epicGames.key(row.gamePath); !app.isEmpty())
+            candidate.insert("winePrefix", EpicGames::winePrefix(EpicGames::dataRoot(), app));
+        candidates.append(candidate);
       }
       const auto focused = active.value("pid").toInteger();
-      if (result.session.isEmpty() && !candidates.isEmpty())
-        result.session = ResidentGuide::processSession(candidates, clients, focused, ProcFs::listProcesses());
+      if (result.session.isEmpty() && !candidates.isEmpty()) {
+        QHash<qint64, qint64> parents;
+        for (const auto& process : ProcFs::listProcesses()) parents.insert(process.pid, process.parentPid);
+        result.session = ResidentGuide::processSession(candidates, clients, focused,
+                                                       &ResidentGuide::readWindowProcess,
+                                                       &ProcFs::processAlive, &ResidentGuide::isLauncherPid,
+                                                       parents);
+      }
       if (result.session.isEmpty() && active.value("fullscreen").toInt() != 0) result.session = focusedSteam(focused);
       if (result.session.value("source") == "Steam") {
         const auto id = result.session.value("path").toString();
@@ -129,6 +144,8 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     const auto session = candidate.toObject().toVariantMap();
     if (WindowSession::isWindowSession(session)) continue;
     if (!ProcFs::processAlive(session.value("pid").toLongLong(), session.value("procStart").toLongLong())) continue;
+    // A launcher's window is never its game's; the prefix step below finds the game.
+    if (ResidentGuide::isLauncherPid(session.value("pid").toLongLong())) continue;
     for (const auto& value : clients) if (value.toObject().value("pid").toInteger() == session.value("pid").toLongLong()) { result.session = session; break; }
     if (!result.session.isEmpty()) break;
   }
@@ -455,6 +472,65 @@ void ResidentGuide::refresh() {
   }
 }
 
+bool ResidentGuide::isLauncherPid(qint64 pid) {
+  ProcessSnapshot process;
+  QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+  if (pid <= 0 || !comm.open(QIODevice::ReadOnly)) return false;
+  process.comm = QString::fromLocal8Bit(comm.readAll().trimmed());
+  process.exePath = QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget();
+  return ProcFs::isLauncherProcess(process);
+}
+
+QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const QJsonArray& clients,
+                                          qint64 focusedPid, const WindowProcessLookup& lookup,
+                                          const ProcessCheck& alive,
+                                          const std::function<bool(qint64)>& launcher,
+                                          const QHash<qint64, qint64>& parents) {
+  const auto live = [&alive](const QVariantMap& session) {
+    return alive(session.value("pid").toLongLong(), session.value("procStart").toLongLong());
+  };
+  // A wrapper such as Gamescope owns the window and the game the recorder found runs a few
+  // processes below it.
+  const auto under = [&parents](qint64 windowPid, qint64 sessionPid) {
+    if (windowPid <= 1 || sessionPid == windowPid) return false;
+    for (int depth = 0; depth < 4 && sessionPid > 1; ++depth) {
+      sessionPid = parents.value(sessionPid);
+      if (sessionPid == windowPid) return true;
+    }
+    return false;
+  };
+  for (const auto& candidate : candidates) {
+    const auto session = candidate.toMap();
+    if (session.value("pid").toLongLong() == focusedPid && !launcher(focusedPid) && live(session))
+      return session;
+  }
+  QJsonArray prefixed;
+  for (const auto& candidate : candidates)
+    if (!candidate.toMap().value("winePrefix").toString().isEmpty() && live(candidate.toMap()))
+      prefixed.append(QJsonObject::fromVariantMap(candidate.toMap()));
+  if (!prefixed.isEmpty())
+    if (auto session = prefixSession(prefixed, clients, focusedPid, lookup); !session.isEmpty())
+      return session;
+  for (const auto& candidate : candidates) {
+    const auto session = candidate.toMap();
+    const qint64 pid = session.value("pid").toLongLong();
+    if (under(focusedPid, pid) && !launcher(pid) && live(session)) return session;
+  }
+  // A running game behind another window remains a guide target. Require its actual window,
+  // or the window of the wrapper it runs in.
+  for (const bool descend : {false, true})
+    for (const auto& candidate : candidates) {
+      const auto session = candidate.toMap();
+      const qint64 pid = session.value("pid").toLongLong();
+      if (launcher(pid) || !live(session)) continue;
+      for (const auto& value : clients) {
+        const qint64 windowPid = value.toObject().value("pid").toInteger();
+        if (descend ? under(windowPid, pid) : windowPid == pid) return session;
+      }
+    }
+  return {};
+}
+
 QVariantMap ResidentGuide::prefixSession(const QJsonArray& published, const QJsonArray& clients,
                                          qint64 focusedPid, const WindowProcessLookup& lookup) {
   const auto canonical = [](const QString& path) {
@@ -525,37 +601,3 @@ std::optional<ResidentGuide::WindowProcess> ResidentGuide::readWindowProcess(qin
   return process;
 }
 
-QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const QJsonArray& clients,
-                                          qint64 focusedPid, const QVector<ProcessSnapshot>& processes) {
-  QHash<qint64, qint64> parents;
-  for (const auto& process : processes) parents.insert(process.pid, process.parentPid);
-  const auto alive = [](const QVariantMap& session) {
-    return ProcFs::processAlive(session.value("pid").toLongLong(), session.value("procStart").toLongLong());
-  };
-  // A wrapper such as Gamescope owns the window and the game the recorder found runs a few
-  // processes below it. Among the windows behind, a game's own window wins.
-  const auto under = [&parents](qint64 windowPid, qint64 sessionPid, bool descend) {
-    if (windowPid <= 1) return false;
-    if (sessionPid == windowPid) return true;
-    for (int depth = 0; descend && depth < 4 && sessionPid > 1; ++depth) {
-      sessionPid = parents.value(sessionPid);
-      if (sessionPid == windowPid) return true;
-    }
-    return false;
-  };
-  for (const bool descend : {false, true})
-    for (const auto& candidate : candidates) {
-      const auto session = candidate.toMap();
-      if (under(focusedPid, session.value("pid").toLongLong(), descend) && alive(session)) return session;
-    }
-  // A running game behind another window remains a guide target. Require its actual window.
-  for (const bool descend : {false, true})
-    for (const auto& candidate : candidates) {
-      const auto session = candidate.toMap();
-      for (const auto& value : clients)
-        if (under(value.toObject().value("pid").toInteger(), session.value("pid").toLongLong(), descend) &&
-            alive(session))
-          return session;
-    }
-  return {};
-}

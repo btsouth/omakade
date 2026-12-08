@@ -75,6 +75,15 @@ Nexus. Open Nexus once after installing or updating it so that shortcut exists. 
 a game runs, and online play for games with anti-cheat, depends on Nexus; see its
 compatibility list.
 
+Games installed by Epic's own Linux launcher (the Epic Games Launcher preview Omarchy
+installs) appear under **Epic Games**. Omakade reads the launcher's install list and
+starts each game through the launcher, so sign-in, updates and its Proton stay with the
+launcher. The first game you play on a machine asks, in the launcher, to download its
+Windows components once. Now Playing, the in-game guide, play time and Stop from Omakade
+come from session recording: with recording off, an Epic game started from Omakade runs,
+but it gets no Now Playing entry, no guide session and no recorded play time. Games
+installed through Heroic stay separate Heroic entries.
+
 ## Consoles and emulators
 
 Emulated games can sit behind one console card per system (Super Nintendo,

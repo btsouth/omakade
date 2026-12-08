@@ -3,6 +3,7 @@
 #include "highlights/HighlightService.h"
 #include "tracking/ProcFs.h"
 #include <QLocalServer>
+#include <QHash>
 #include <QJsonArray>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -34,18 +35,26 @@ public:
   [[nodiscard]] static QVariantMap prefixSession(const QJsonArray& published, const QJsonArray& clients,
                                                  qint64 focusedPid, const WindowProcessLookup& lookup);
   [[nodiscard]] static std::optional<WindowProcess> readWindowProcess(qint64 pid);
+  using ProcessCheck = std::function<bool(qint64 pid, qint64 procStart)>;
+  // The process-tracked session the guide follows, among the published and recorded ones: the
+  // one owning the focused window, then a game in a prefix of its own (whose first program may
+  // own no window, as an Epic bootstrap), then any with a window. A launcher's own process is
+  // never matched by pid, so Quit can never close a launcher. With `parents` (pid to parent
+  // pid, from one process snapshot), a session running a few processes under a window's
+  // process, as a game inside Gamescope runs under Gamescope's window, matches after the
+  // focused window's own and the prefix ones, and behind another window after the exact ones.
+  [[nodiscard]] static QVariantMap processSession(const QVariantList& candidates,
+                                                  const QJsonArray& clients, qint64 focusedPid,
+                                                  const WindowProcessLookup& lookup,
+                                                  const ProcessCheck& alive,
+                                                  const std::function<bool(qint64)>& launcher,
+                                                  const QHash<qint64, qint64>& parents = {});
+  [[nodiscard]] static bool isLauncherPid(qint64 pid);
   // A published game followed by its window, such as Game Vibes, whose window is open:
   // matched by its address and class, never by a process. With `focusedOnly`, only when its
   // window is the active one. Empty when none is.
   [[nodiscard]] static QVariantMap windowSession(const QJsonArray& published, const QJsonArray& clients,
                                                  const QJsonObject& active, bool focusedOnly);
-  // The running session whose process owns a window, the focused window's first, then any
-  // other window's. Failing that, one running a few processes under a window's process, as a
-  // game inside Gamescope runs under Gamescope's window. `processes` is one snapshot from
-  // ProcFs::listProcesses(). Empty when none.
-  [[nodiscard]] static QVariantMap processSession(const QVariantList& candidates,
-                                                  const QJsonArray& clients, qint64 focusedPid,
-                                                  const QVector<ProcessSnapshot>& processes);
 signals:
   void snapshotReady();
 private:

@@ -65,8 +65,8 @@ namespace ProcFs {
 // game in Gamescope leaves these to close after the game.
 [[nodiscard]] bool isGamescopeHelper(const ProcessSnapshot& process);
 
-// True for a launcher or a Wine system process, such as Steam, Heroic or wineserver, by its
-// name or its executable. Their windows are never a game's own window.
+// True for a launcher or a Wine system process, such as Steam, Heroic, Epic's launcher and its
+// WebKit helpers, or wineserver, by its name or its executable. Their windows are never a game's own window.
 [[nodiscard]] bool isLauncherProcess(const ProcessSnapshot& process);
 
 } // namespace ProcFs

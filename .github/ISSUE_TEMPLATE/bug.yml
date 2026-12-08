@@ -26,6 +26,7 @@ body:
       label: Game source
       options:
         - Steam
+        - Epic Games
         - GOG
         - Lutris
         - Heroic

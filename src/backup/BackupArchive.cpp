@@ -161,6 +161,7 @@ QStringList BackupArchive::settingNames() {
           "gog_enabled",
           "faugus_enabled",
           "xodus_enabled",
+          "epic_enabled",
           "retroarch_enabled",
           "rpcs3_enabled",
           "ppsspp_enabled",

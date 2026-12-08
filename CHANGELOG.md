@@ -25,6 +25,10 @@
 - Vector covers are drawn sharp at the card's size, and icons are shown whole instead of
   cropped.
 - Backups now name the Kyty and native ports settings when they differ.
+- Games installed by Epic's Linux launcher (the Epic Games Launcher preview on Omarchy
+  4.6) appear in the library under Epic Games and start through the launcher.
+- With session recording on, Epic games get play time, Now Playing, the in-game guide and
+  Stop from Omakade. With recording off they launch, but none of those follow the game.
 
 ## 1.19.2
 

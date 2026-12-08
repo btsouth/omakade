@@ -422,6 +422,11 @@ import "Counts.js" as Counts
                           error: XodusLibrary ? XodusLibrary.errorText : "",
                           paths: XodusLibrary ? XodusLibrary.detectedPaths : [],
                           lastScan: XodusLibrary ? XodusLibrary.lastScan : 0 },
+                        { name: "EPIC GAMES", enabled: Preferences.epicEnabled,
+                          status: EpicLibrary ? EpicLibrary.statusText : "Unavailable",
+                          error: EpicLibrary ? EpicLibrary.errorText : "",
+                          paths: EpicLibrary ? EpicLibrary.detectedPaths : [],
+                          lastScan: EpicLibrary ? EpicLibrary.lastScan : 0 },
                         { name: "LUTRIS", enabled: Preferences.lutrisEnabled,
                           status: LutrisLibrary ? LutrisLibrary.statusText : "Unavailable",
                           error: LutrisLibrary ? LutrisLibrary.errorText : "",
@@ -572,6 +577,10 @@ import "Counts.js" as Counts
                                         Preferences.xodusEnabled = !Preferences.xodusEnabled
                                         nowEnabled = Preferences.xodusEnabled
                                         if (Preferences.xodusEnabled && XodusLibrary) XodusLibrary.refresh()
+                                    } else if (modelData.name === "EPIC GAMES") {
+                                        Preferences.epicEnabled = !Preferences.epicEnabled
+                                        nowEnabled = Preferences.epicEnabled
+                                        if (Preferences.epicEnabled && EpicLibrary) EpicLibrary.refresh()
                                     } else if (modelData.name === "LUTRIS") {
                                         Preferences.lutrisEnabled = !Preferences.lutrisEnabled
                                         nowEnabled = Preferences.lutrisEnabled
@@ -669,6 +678,7 @@ import "Counts.js" as Counts
                                     if (modelData.name === "STEAM") SteamLibrary.refresh()
                                     else if (modelData.name === "BATTLE.NET" && BattleNetLibrary) BattleNetLibrary.refresh()
                                     else if (modelData.name === "XODUS NEXUS" && XodusLibrary) XodusLibrary.refresh()
+                                    else if (modelData.name === "EPIC GAMES" && EpicLibrary) EpicLibrary.refresh()
                                     else if (modelData.name === "LUTRIS") LutrisLibrary.refresh()
                                     else if (modelData.name === "HEROIC") HeroicLibrary.refresh()
                                     else if (modelData.name === "GOG") HeroicLibrary.refresh()

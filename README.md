@@ -6,7 +6,7 @@
 **Your games, beautifully together.**
 
 Every game on your Linux machine in one library that follows your Omarchy theme.
-Steam, Heroic, Lutris, Faugus, Battle.net, GOG, Game Pass (through Xodus Nexus) and a
+Steam, Epic Games, Heroic, Lutris, Faugus, Battle.net, GOG, Game Pass (through Xodus Nexus) and a
 dozen emulators, played with a keyboard, mouse or controller.
 
 [![Omakade library](docs/assets/library-preview.webp)](https://btsouth.github.io/omakade/assets/omakade-demo.mp4)

@@ -144,6 +144,7 @@ QJsonObject AppSettings::backupSettings() const {
           {"gog_enabled", m_gogEnabled},
           {"faugus_enabled", m_faugusEnabled},
           {"xodus_enabled", m_xodusEnabled},
+          {"epic_enabled", m_epicEnabled},
           {"retroarch_enabled", m_retroArchEnabled},
           {"rpcs3_enabled", m_rpcs3Enabled},
           {"ppsspp_enabled", m_ppssppEnabled},
@@ -213,6 +214,7 @@ void AppSettings::assignBackupSettings(const QJsonObject& settings) {
   m_gogEnabled = settings.value("gog_enabled").toBool();
   m_faugusEnabled = settings.value("faugus_enabled").toBool();
   m_xodusEnabled = settings.value("xodus_enabled").toBool();
+  m_epicEnabled = settings.value("epic_enabled").toBool();
   m_retroArchEnabled = settings.value("retroarch_enabled").toBool();
   m_rpcs3Enabled = settings.value("rpcs3_enabled").toBool();
   m_ppssppEnabled = settings.value("ppsspp_enabled").toBool();
@@ -255,7 +257,7 @@ bool AppSettings::applyBackupSettings(const QJsonObject& settings, bool replace)
                    "prefer_standalone_emulators", "track_play_sessions", "cover_size",
                    "couch_cover_size", "console_expand_limit", "rom_folders", "console_layouts",
                    "pause_unfocused_sessions", "discord_presence", "stats_period",
-                   "xodus_enabled", "text_size", "gamemode_by_default",
+                   "xodus_enabled", "epic_enabled", "text_size", "gamemode_by_default",
                    "mangohud_overlay_by_default"})
     if (!settings.contains(key))
       merged.insert(key, before.value(key));
@@ -597,6 +599,17 @@ void AppSettings::setXodusEnabled(bool value) {
     return;
   }
   m_xodusEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+bool AppSettings::epicEnabled() const { return m_epicEnabled; }
+
+void AppSettings::setEpicEnabled(bool value) {
+  if (m_epicEnabled == value) {
+    return;
+  }
+  m_epicEnabled = value;
   save();
   emit sourcesChanged();
 }
@@ -1329,6 +1342,7 @@ void AppSettings::load() {
   }
   m_battleNetEnabled = readEnabled(QStringLiteral("battlenet_enabled"), true);
   m_xodusEnabled = readEnabled(QStringLiteral("xodus_enabled"), true);
+  m_epicEnabled = readEnabled(QStringLiteral("epic_enabled"), true);
   m_rommEnabled = readEnabled(QStringLiteral("romm_enabled"), false);
   m_protonDbEnabled = readEnabled(QStringLiteral("protondb_enabled"), false);
   m_protonDbBadges = readEnabled(QStringLiteral("protondb_badges"), false);
@@ -1414,7 +1428,7 @@ bool AppSettings::save() {
                      "igdb_client_id = \"%4\"\nretroachievements_username = \"%5\"\n"
                      "steam_enabled = %6\nlutris_enabled = %7\nheroic_enabled = %8\n"
                      "gog_enabled = %9\nfaugus_enabled = %10\nretroarch_enabled = %11\n"
-                     "battlenet_enabled = %12\nxodus_enabled = %13\n")
+                     "battlenet_enabled = %12\nxodus_enabled = %13\nepic_enabled = %14\n")
           .arg(m_motionPreference == QStringLiteral("reduced") ? QStringLiteral("true")
                                                                 : QStringLiteral("false"))
           .arg(m_artworkCacheLimitMb)
@@ -1428,7 +1442,8 @@ bool AppSettings::save() {
           .arg(m_faugusEnabled ? QStringLiteral("true") : QStringLiteral("false"))
           .arg(m_retroArchEnabled ? QStringLiteral("true") : QStringLiteral("false"))
           .arg(m_battleNetEnabled ? QStringLiteral("true") : QStringLiteral("false"))
-          .arg(m_xodusEnabled ? QStringLiteral("true") : QStringLiteral("false"));
+          .arg(m_xodusEnabled ? QStringLiteral("true") : QStringLiteral("false"))
+          .arg(m_epicEnabled ? QStringLiteral("true") : QStringLiteral("false"));
   if (!m_pcsx2Auto) {
     contents += QStringLiteral("pcsx2_enabled = %1\n")
                     .arg(m_pcsx2Enabled ? QStringLiteral("true") : QStringLiteral("false"));

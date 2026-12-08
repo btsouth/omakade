@@ -174,10 +174,13 @@ bool sendSignal(qint64 pid, int signal) {
 }
 
 bool isLauncherProcess(const ProcessSnapshot& process) {
+  // comm is cut to 15 characters, so a longer name is listed in that form too.
   static const QStringList launchers{
       "steam",     "steamwebhelper", "heroic",       "lutris",       "faugus-launcher",
       "legendary", "battle.net.exe", "explorer.exe", "services.exe", "wineserver",
-      "xodus-nexus", "xodus-cli"};
+      "xodus-nexus", "xodus-cli",
+      "epicgameslauncher", "epicgameslaunch", "webkitwebprocess", "webkitwebproces",
+      "webkitnetworkprocess", "webkitnetworkpr"};
   const QString executable = QFileInfo(process.exePath).fileName().toLower();
   return launchers.contains(process.comm.toLower()) || launchers.contains(executable);
 }

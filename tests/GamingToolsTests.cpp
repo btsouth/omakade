@@ -415,20 +415,26 @@ private slots:
       return false;
     }()), 5000);
     const QVariantList candidates{QVariantMap{{"pid", child.pid}, {"procStart", child.procStart}, {"path", "/roms/game"}}};
-    const auto processes = ProcFs::listProcesses();
+    QHash<qint64, qint64> parents;
+    for (const auto& process : ProcFs::listProcesses()) parents.insert(process.pid, process.parentPid);
+    const auto noPrefix = [](qint64) { return std::optional<ResidentGuide::WindowProcess>{}; };
+    qint64 launcherPid = -1;
+    const auto session = [&](const QVariantList& sessions, const QJsonArray& windows, qint64 focused) {
+      return ResidentGuide::processSession(sessions, windows, focused, noPrefix, &ProcFs::processAlive,
+                                           [&](qint64 pid) { return pid == launcherPid; }, parents);
+    };
     const QJsonArray clients{QJsonObject{{"pid", wrapperPid}}};
     // Focused, and behind another window.
-    QCOMPARE(ResidentGuide::processSession(candidates, clients, wrapperPid, processes)
+    QCOMPARE(session(candidates, clients, wrapperPid)
                  .value("path").toString(), QStringLiteral("/roms/game"));
     QProcess other;
     other.start(QStringLiteral("sleep"), {QStringLiteral("30")});
     QVERIFY(other.waitForStarted());
     const qint64 otherPid = other.processId();
-    QCOMPARE(ResidentGuide::processSession(candidates, clients, otherPid, processes)
+    QCOMPARE(session(candidates, clients, otherPid)
                  .value("path").toString(), QStringLiteral("/roms/game"));
     // Not under an unrelated window, and never for a reused pid.
-    QVERIFY(ResidentGuide::processSession(candidates, {QJsonObject{{"pid", otherPid}}}, otherPid,
-                                          processes).isEmpty());
+    QVERIFY(session(candidates, {QJsonObject{{"pid", otherPid}}}, otherPid).isEmpty());
     // The focused window decides; behind it, a game's own window wins over one it runs under.
     qint64 otherStart = -1;
     for (const auto& process : ProcFs::listProcesses())
@@ -437,14 +443,17 @@ private slots:
     const QVariantList both{candidates.first(),
                             QVariantMap{{"pid", otherPid}, {"procStart", otherStart}, {"path", "/roms/other"}}};
     const QJsonArray bothWindows{QJsonObject{{"pid", wrapperPid}}, QJsonObject{{"pid", otherPid}}};
-    QCOMPARE(ResidentGuide::processSession(both, bothWindows, wrapperPid, processes)
+    QCOMPARE(session(both, bothWindows, wrapperPid)
                  .value("path").toString(), QStringLiteral("/roms/game"));
-    QCOMPARE(ResidentGuide::processSession(both, bothWindows, 0, processes)
+    QCOMPARE(session(both, bothWindows, 0)
                  .value("path").toString(), QStringLiteral("/roms/other"));
     other.kill();
     other.waitForFinished();
     const QVariantList reused{QVariantMap{{"pid", child.pid}, {"procStart", child.procStart + 1}}};
-    QVERIFY(ResidentGuide::processSession(reused, clients, wrapperPid, processes).isEmpty());
+    QVERIFY(session(reused, clients, wrapperPid).isEmpty());
+    // A launcher's own process is never followed, even under a wrapper's window.
+    launcherPid = child.pid;
+    QVERIFY(session(candidates, clients, wrapperPid).isEmpty());
     wrapper.kill();
     wrapper.waitForFinished();
     ::kill(static_cast<pid_t>(child.pid), SIGKILL);
