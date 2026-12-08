@@ -28,23 +28,9 @@ inline void write(const QString& path, const QByteArray& data) {
 class FakeHyprctl {
 public:
   FakeHyprctl() {
-    const QString script = QStringLiteral(R"(#!/bin/sh
-printf '%s|' "$@" >> '%1/calls'; printf '\n' >> '%1/calls'
-case "$1 $2" in
-  "eval return 1") cat '%1/available' ;;
-  "-j clients") [ -e '%1/stalled' ] && exit 1; cat '%1/clients' ;;
-  "-j activewindow") cat '%1/active' ;;
-  eval*) cat '%1/eval'
-    # A tag that worked shows on the window, as it does in Hyprland.
-    case "$2" in *window.tag*)
-      grep -q '^ok' '%1/eval' || exit 0
-      a=$(printf '%s' "$2" | sed -n 's/.*address:\(0x[0-9a-fA-F]*\).*/\1/p')
-      sed -i "/\"address\":\"$a\"/{s/\"tags\":\[\]/\"tags\":[\"game\"]/;t;s/\"tags\":\[/\"tags\":[\"game\",/}" '%1/clients' ;;
-    esac ;;
-esac
-)")
-                               .arg(dir.path());
-    write(dir.filePath("hyprctl"), script.toUtf8());
+    QFile script(QStringLiteral(OMAKADE_FIXTURE_DIR "/fake-hyprctl.sh"));
+    QVERIFY(script.open(QIODevice::ReadOnly));
+    write(dir.filePath("hyprctl"), script.readAll());
     QFile::setPermissions(dir.filePath("hyprctl"),
                           QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     write(dir.filePath("available"), "ok\n");

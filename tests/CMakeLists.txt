@@ -1308,6 +1308,8 @@ set_tests_properties(omakade_game_stopper_tests PROPERTIES TIMEOUT 30)
 # Tagging the windows of games Omakade starts, against a fake hyprctl.
 qt_add_executable(omakade_game_window_tagger_tests GameWindowTaggerTests.cpp)
 target_link_libraries(omakade_game_window_tagger_tests PRIVATE omakade_core Qt6::Test)
+target_compile_definitions(omakade_game_window_tagger_tests PRIVATE
+  OMAKADE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_test(NAME omakade_game_window_tagger_tests COMMAND omakade_game_window_tagger_tests)
 set_tests_properties(omakade_game_window_tagger_tests PROPERTIES TIMEOUT 30)
 
