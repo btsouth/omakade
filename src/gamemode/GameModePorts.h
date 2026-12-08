@@ -93,6 +93,10 @@ struct GameModeStream {
   // node id or module-stream-restore.id is not a safe token.
   QString token;
   bool muted = false;
+  // The owner's parent, its parent and so on, each with its start time, from one process
+  // snapshot. A game run inside a wrapper such as Gamescope plays its sound from a child of
+  // the process that owns its window. Not recorded in the recovery journal.
+  QVector<GameModeProcess> ancestors;
   [[nodiscard]] bool sameStream(const GameModeStream& other) const {
     return index == other.index && process == other.process && !token.isEmpty() &&
            token == other.token;

@@ -1,4 +1,5 @@
 #include "gamemode/GameModeDesktop.h"
+#include <QHash>
 #include "tracking/HyprlandEval.h"
 #include "tracking/ProcFs.h"
 #include <QFileInfo>
@@ -837,16 +838,23 @@ bool PactlGameModeAudio::streams(QVector<GameModeStream>* streams, QString* erro
   if (!parseStreams(json, streams, error))
     return false;
   const auto processes = ProcFs::listProcesses(true);
+  QHash<qint64, const ProcessSnapshot*> byPid;
+  for (const auto& process : processes)
+    byPid.insert(process.pid, &process);
   for (auto& stream : *streams) {
-    for (const auto& process : processes) {
-      if (process.pid == stream.process.pid &&
-          ProcFs::processAlive(process.pid, process.procStart)) {
-        stream.process.procStart = process.procStart;
-        stream.process.steamAppId = process.steamAppId;
-        stream.process.winePrefix = process.winePrefix;
-        stream.process.flatpakAppId = process.flatpakAppId;
+    const auto* process = byPid.value(stream.process.pid);
+    if (!process || !ProcFs::processAlive(process->pid, process->procStart))
+      continue;
+    stream.process.procStart = process->procStart;
+    stream.process.steamAppId = process->steamAppId;
+    stream.process.winePrefix = process->winePrefix;
+    stream.process.flatpakAppId = process->flatpakAppId;
+    // Its ancestry from the same snapshot, so a parent and its start time belong together.
+    for (int depth = 0; depth < 16 && process->parentPid > 1; ++depth) {
+      process = byPid.value(process->parentPid);
+      if (!process)
         break;
-      }
+      stream.ancestors.append(GameModeProcess{process->pid, process->procStart, {}, {}, {}});
     }
   }
   return true;

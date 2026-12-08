@@ -1,6 +1,7 @@
 #pragma once
 #include "guide/InGameGuide.h"
 #include "highlights/HighlightService.h"
+#include "tracking/ProcFs.h"
 #include <QLocalServer>
 #include <QJsonArray>
 #include <QElapsedTimer>
@@ -38,6 +39,13 @@ public:
   // window is the active one. Empty when none is.
   [[nodiscard]] static QVariantMap windowSession(const QJsonArray& published, const QJsonArray& clients,
                                                  const QJsonObject& active, bool focusedOnly);
+  // The running session whose process owns a window, the focused window's first, then any
+  // other window's. Failing that, one running a few processes under a window's process, as a
+  // game inside Gamescope runs under Gamescope's window. `processes` is one snapshot from
+  // ProcFs::listProcesses(). Empty when none.
+  [[nodiscard]] static QVariantMap processSession(const QVariantList& candidates,
+                                                  const QJsonArray& clients, qint64 focusedPid,
+                                                  const QVector<ProcessSnapshot>& processes);
 signals:
   void snapshotReady();
 private:

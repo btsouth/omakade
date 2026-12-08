@@ -557,6 +557,8 @@ bool GameModeController::muteGames(QString* error) {
       if (!m_compositor->processAlive(game.process))
         continue;
       if (stream.process == game.process ||
+          (stream.process.valid() && game.process.valid() &&
+           stream.ancestors.contains(game.process)) ||
           (stream.process.valid() && !game.process.steamAppId.isEmpty() &&
            game.process.steamAppId != QStringLiteral("0") &&
            stream.process.steamAppId == game.process.steamAppId)) {
