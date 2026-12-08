@@ -71,6 +71,9 @@ public:
   // nothing is attributable, in which case notesFor says what is missing.
   Q_INVOKABLE QVariantList preview(const QVariantMap& game) const;
   Q_INVOKABLE QStringList notesFor(const QVariantMap& game) const;
+  // The line above a stop's targets. A followed window is only closed, never forced, so
+  // when every game is one the line says so.
+  Q_INVOKABLE static QString confirmHeading(const QVariantList& games);
   // Games with something to stop right now, each as {title, source, appId,
   // installation, lines}, for the global action and its confirmation.
   Q_INVOKABLE QVariantList liveGames() const;

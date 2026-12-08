@@ -3,6 +3,7 @@
 #include "sources/steam/SteamScanner.h"
 #include "tracking/ProcFs.h"
 
+#include <algorithm>
 #include <QCoreApplication>
 #include <QFutureWatcher>
 #include <QHash>
@@ -190,6 +191,14 @@ QVariantList GameStopService::preview(const QVariantMap& game) const {
     return windowSessionFor(source, mapString(game, QStringLiteral("appId"))).isEmpty() ? QVariantList{}
                                                                                        : QVariantList{kWindowLine};
   return linesFor(identityFor(game));
+}
+
+QString GameStopService::confirmHeading(const QVariantList& games) {
+  const bool windowsOnly = !games.isEmpty() && std::all_of(games.cbegin(), games.cend(), [](const QVariant& game) {
+    return WindowSession::isWindowSessionSource(game.toMap().value(QStringLiteral("source")).toString());
+  });
+  return windowsOnly ? QStringLiteral("Omakade will close:")
+                     : QStringLiteral("These processes will be asked to close, and forced after a few seconds if they do not:");
 }
 
 QStringList GameStopService::notesFor(const QVariantMap& game) const {

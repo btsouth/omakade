@@ -137,7 +137,7 @@ ActionMenu {
                  && (stopPanel.hasSomethingToStop() || stopPanel.mode === "all"
                      || stopPanel.notes.length === 0)
         text: stopPanel.scanning ? "Checking running games…" : stopPanel.hasSomethingToStop()
-              ? "These processes will be asked to close, and forced after a few seconds if they do not:"
+              ? GameStop.confirmHeading(stopPanel.mode === "all" ? stopPanel.games : [stopPanel.game])
               : (stopPanel.mode === "all"
                  ? "No game on this machine can be attributed to something running."
                  : "Nothing attributable to this game is running.")

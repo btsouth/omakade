@@ -391,6 +391,12 @@ private slots:
     QVERIFY(GameStopService::identityFor(row).installPath.isEmpty());
     QCOMPARE(stop.preview(row).size(), 1);
     QCOMPARE(stop.liveGames().size(), 1);
+    // Its confirmation promises a close, never a forced end.
+    QCOMPARE(GameStopService::confirmHeading({row}), QStringLiteral("Omakade will close:"));
+    QCOMPARE(GameStopService::confirmHeading(stop.liveGames()), QStringLiteral("Omakade will close:"));
+    const QVariantMap steam{{"source", "Steam"}, {"appId", "620"}};
+    QVERIFY(GameStopService::confirmHeading({row, steam}).contains("forced"));
+    QVERIFY(GameStopService::confirmHeading({}).contains("forced"));
     QSignalSpy finished(&stop, &GameStopService::finished);
     QVERIFY(stop.stop(row));
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
