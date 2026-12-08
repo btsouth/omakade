@@ -185,7 +185,8 @@ LauncherScanResult GameVibesScanner::scan(const Options& options) {
     LauncherGameRecord record{.gameId = name,
                               .title = info.title.isEmpty() ? name : info.title,
                               .system = {},
-                              .subtitle = info.description,
+                              .subtitle = info.description.isEmpty() ? QStringLiteral("Game Vibes")
+                                                                     : info.description,
                               .path = folder.directory,
                               .serial = {},
                               .coverPath = icon.isFile() && !icon.isSymLink() ? icon.absoluteFilePath() : QString{},
