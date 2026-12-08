@@ -3,7 +3,8 @@
 Profiles recognize emulator processes and game paths in command-line arguments, and
 on Hyprland also match an emulator's window title against titles Omakade already
 knows. Steam games are recognized by the reaper process Steam starts each one under,
-and Xodus Nexus games by their Wine prefix. A listed profile is not evidence that every
+Xodus Nexus games by their Wine prefix, and Epic Games launcher games by their prefix and
+the app name on their command line. A listed profile is not evidence that every
 launcher, wrapper, or internal game change works. Recording does not inject code, control emulators, or detect pauses.
 
 | Area | Automated evidence | Remaining acceptance |
@@ -23,6 +24,7 @@ launcher, wrapper, or internal game change works. Recording does not inject code
 | Durable recovery | Bounded journal framing, owner-bound unresolved identity, first-read outage recovery, replace isolation, replay after restart and commit without acknowledgment, dead/changed/same-process reconciliation, retryable final close, deletion before replay, replacement sync-failure probes, capacity, corruption and unavailable storage | A real crash during a refused write on a supported host |
 | Recorder ownership | Private daemon start, duplicate rejection, termination and restart | Installed service behavior on supported hosts |
 | Imported totals | Source parser and baseline fixtures | Updated emulator formats and unusual library layouts |
+| Epic Games launcher | The game's own prefix under the launcher's data folder plus its `-epicapp=` value, the runner script, `steam.exe`, Wine helpers, another launcher's prefix and unknown apps refused, the oldest program standing for the game, the session recorded against the install folder and named by the library's title, and a login code in the game's arguments kept out of logs, the database, the journal and the stop plan | A long session and a game that restarts itself through its own launcher |
 | Discord Rich Presence | Frame encoding, handshake and command payloads, socket search including sandboxed clients, and a real round trip over a live socket covering the handshake, a command, connection reuse and clearing | A real Discord or Vesktop client showing the presence for a real game |
 
 New configurations default to recording off. Existing explicit choices persist;
@@ -68,6 +70,13 @@ unfocus checks every window of the reaper's process tree, since the reaper itsel
 owns none. Heroic, Lutris, Faugus, Battle.net, direct GOG, Kyty, native ports, Game
 Vibes and manual games are not recorded. Game Vibes games show in the in-game guide while
 Omakade follows their window, but get no play time and no Now Playing row.
+
+An Epic Games launcher game is recognized by its Wine prefix,
+`~/.local/share/com.epicgames.eglv2/compat/compatdata/<app>/pfx`, together with the
+`-epicapp=<app>` argument the launcher passes, and recorded against the install folder
+Omakade's Epic Games source lists. The game runs outside the process Omakade starts, so
+with recording off it gets no Now Playing entry or guide session. Its command line also
+carries a login code; the recorder reads only the app name and keeps nothing else.
 
 Paused emulator time counts while its process remains matched. Imported and
 recorded totals are reconciled per game: recorded time never lowers a total, and

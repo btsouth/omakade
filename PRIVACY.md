@@ -12,7 +12,10 @@ timestamps, configured playlists, thumbnails, and runtime logs from RetroArch,
 Battle.net Agent product databases plus last-played stamps inside Wine,
 Proton, and Bottles prefixes, and the game list in Xodus Nexus's
 `launcher-state.json` (titles, install folders and saved covers; never its sign-in
-tokens). It also reads configured emulator paths and game metadata from PCSX2,
+tokens), and from Epic's Linux launcher its `installations.jsonl` and the titles in its
+catalog and library caches (never its sign-in data). While recording is on, the recorder
+reads only the `-epicapp=` value from a running Epic game's command line; the login code
+the launcher passes beside it is never stored or logged. It also reads configured emulator paths and game metadata from PCSX2,
 Ryujinx, Lichii, Cemu, shadPS4, and Dolphin. From Lichii that is the game folders and
 recent files in `qt-config.ini`, its play time counters and its launch history. Switch
 title/icon extraction reads installed Ryujinx, Lichii, yuzu or `~/.switch` keys locally;
