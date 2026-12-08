@@ -17,9 +17,9 @@ constexpr int kRetryMs = 1000;
 constexpr int kDebounceMs = 50;
 
 bool hasGameTag(const QJsonArray& tags) {
-  // A tag a window rule applied reads "game*", so any tag starting with game counts.
+  // A tag a window rule applied reads "game*"; Omarchy's rules match either form.
   for (const auto& tag : tags)
-    if (tag.toString().startsWith(QLatin1String("game")))
+    if (tag.toString() == QLatin1String("game") || tag.toString() == QLatin1String("game*"))
       return true;
   return false;
 }
@@ -40,10 +40,14 @@ GameWindowTagger::GameWindowTagger(TrackedGames games, QObject* parent)
       m_eventBuffer.clear();
     while (m_eventBuffer.contains('\n')) {
       const auto end = m_eventBuffer.indexOf('\n');
-      const auto event = m_eventBuffer.left(end).split('>').first();
+      const auto line = m_eventBuffer.left(end);
+      const auto event = line.split('>').first();
       m_eventBuffer.remove(0, end + 1);
       if (event == "openwindow")
         m_debounce.start();
+      // Hyprland can give a later window a closed window's address.
+      if (event == "closewindow")
+        forget(QStringLiteral("0x") + QString::fromUtf8(line.mid(line.indexOf(">>") + 2)));
     }
   });
 }
@@ -144,7 +148,6 @@ void GameWindowTagger::stop() {
   m_debounce.stop();
   m_retry.stop();
   m_readFailures = 0;
-  m_tagged.clear();
   m_givenUp.clear();
   m_failures.clear();
 }
@@ -170,16 +173,33 @@ void GameWindowTagger::scan() {
   QByteArray clients;
   if (!HyprlandEval::run(QStringLiteral("hyprctl"),
                          {QStringLiteral("-j"), QStringLiteral("clients")}, &clients)) {
-    // A stalled compositor keeps what was tagged and tries again shortly.
+    // A stalled compositor keeps what was given up and tries again shortly, then waits for
+    // the next window.
     if (++m_readFailures <= kMaxRetries)
       m_retry.start();
+    else if (m_readFailures == kMaxRetries + 1)
+      qWarning() << "Could not read Hyprland's windows to tag games.";
     return;
   }
   m_readFailures = 0;
+  // Windows already tagged are skipped by their tag, so only given-up windows are kept here,
+  // and only while their address is still in use.
+  QSet<QString> present;
+  for (const auto& client : QJsonDocument::fromJson(clients).array())
+    present.insert(client.toObject().value(QLatin1String("address")).toString());
+  for (const auto& address :
+       QSet<QString>(m_givenUp) + QSet<QString>(m_failures.keyBegin(), m_failures.keyEnd()))
+    if (!present.contains(address))
+      forget(address);
   const auto targets = windowsToTag(clients, tracked, ProcFs::listProcesses(),
-                                    QCoreApplication::applicationPid(), m_tagged + m_givenUp);
+                                    QCoreApplication::applicationPid(), m_givenUp);
   for (const auto& target : targets)
     tag(target);
+}
+
+void GameWindowTagger::forget(const QString& address) {
+  m_givenUp.remove(address);
+  m_failures.remove(address);
 }
 
 void GameWindowTagger::tag(const Target& target) {
@@ -194,7 +214,6 @@ void GameWindowTagger::tag(const Target& target) {
     }
     return;
   }
-  m_tagged.insert(target.address);
   m_failures.remove(target.address);
   if (!target.active)
     return;

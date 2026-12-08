@@ -1,5 +1,10 @@
 #include "CoreTests.h"
 #include "CoreTestSupport.h"
+#include "FakeHyprctl.h"
+#include "tracking/GameWindowTagger.h"
+#include "tracking/ProcFs.h"
+
+#include <csignal>
 
 using namespace CoreTestSupport;
 
@@ -323,6 +328,33 @@ void CoreTests::launcherTracksRunningGames() {
   QCOMPARE(running.count(), 1);  // A second game does not toggle the flag.
   QTRY_VERIFY_WITH_TIMEOUT(!launcher.gameRunning(), 10000);
   QCOMPARE(running.count(), 2);
+}
+
+void CoreTests::taggerFollowsEveryTrackedGame() {
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  const auto state = redirectVariable("XDG_STATE_HOME", directory.filePath("state").toUtf8());
+  const auto data = redirectVariable("XDG_DATA_HOME", directory.filePath("data").toUtf8());
+  FakeHyprland::FakeHyprctl hyprctl;
+  GameLauncher launcher;
+  GameWindowTagger tagger([&launcher] { return launcher.trackedGames(); });
+  QObject::connect(&launcher, &GameLauncher::trackedGamesChanged, &tagger,
+                   &GameWindowTagger::gamesChanged);
+  // A Heroic game is tracked but never tagged, so it alone leaves the tagger idle.
+  launcher.m_launchIdentity = {{"source", "Heroic"}, {"appId", "first"}, {"path", "first"}};
+  QVERIFY(launcher.startTracked(LaunchCommand{QStringLiteral("sleep"), {QStringLiteral("30")}}));
+  launcher.m_launchIdentity = {{"source", "Dolphin"}, {"appId", "second"}, {"path", "second"}};
+  QVERIFY(launcher.startTracked(LaunchCommand{QStringLiteral("sleep"), {QStringLiteral("30")}}));
+  const auto games = launcher.trackedGames();
+  const auto stop = qScopeGuard([&games] {
+    for (const auto& game : games)
+      (void)ProcFs::sendSignal(game.toMap().value("pid").toLongLong(), SIGKILL);
+  });
+  QCOMPARE(games.size(), 2);
+  const qint64 pid = games.last().toMap().value("pid").toLongLong();
+  hyprctl.set("clients", "[" + FakeHyprland::client("0xd5", pid) + "]");
+  tagger.scan();
+  QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 1);
 }
 
 void CoreTests::launcherReportsGamesThatCloseRightAway() {

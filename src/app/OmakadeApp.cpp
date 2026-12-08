@@ -1190,7 +1190,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   // Tags the windows of games Omakade starts, so Omarchy's game rules apply to them.
   GameWindowTagger gameWindowTagger([&launcher] { return launcher.trackedGames(); });
   if (!isolatedTest)
-    QObject::connect(&launcher, &GameLauncher::gameRunningChanged, &gameWindowTagger,
+    QObject::connect(&launcher, &GameLauncher::trackedGamesChanged, &gameWindowTagger,
                      &GameWindowTagger::gamesChanged);
   QQmlApplicationEngine engine;
   app.engine = &engine;

@@ -89,6 +89,7 @@ private slots:
   void organizationPersistsAndFilters();
   void lutrisLauncherBuildsSafeCommands();
   void launcherTracksRunningGames();
+  void taggerFollowsEveryTrackedGame();
   void launcherReportsGamesThatCloseRightAway();
   void launchLogKeepsNewestOutputUnderCap();
   void staleMangoConfigsAreSweptOnlyWhenUnused();

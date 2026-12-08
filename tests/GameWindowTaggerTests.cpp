@@ -1,6 +1,8 @@
 #include "tracking/GameWindowTagger.h"
 #include "tracking/ProcFs.h"
 
+#include "FakeHyprctl.h"
+
 #include <QFile>
 #include <QProcess>
 #include <QScopeGuard>
@@ -19,12 +21,9 @@ ProcessSnapshot process(qint64 pid, qint64 procStart, qint64 parent, const QStri
   return snapshot;
 }
 
-QByteArray client(const QString& address, qint64 pid, const QString& tags = {}, int focus = 3,
-                  bool mapped = true) {
-  return QStringLiteral(R"({"address":"%1","pid":%2,"mapped":%3,"tags":[%4],"focusHistoryID":%5})")
-      .arg(address, QString::number(pid), mapped ? "true" : "false", tags, QString::number(focus))
-      .toUtf8();
-}
+using FakeHyprland::client;
+using FakeHyprland::FakeHyprctl;
+using FakeHyprland::write;
 
 QStringList addresses(const QVector<GameWindowTagger::Target>& targets) {
   QStringList list;
@@ -33,73 +32,6 @@ QStringList addresses(const QVector<GameWindowTagger::Target>& targets) {
   return list;
 }
 
-void write(const QString& path, const QByteArray& data) {
-  QFile file(path);
-  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-  file.write(data);
-}
-
-// A hyprctl on PATH that answers from files and records every call, one per line.
-class FakeHyprctl {
-public:
-  FakeHyprctl() {
-    const QString script = QStringLiteral(R"(#!/bin/sh
-printf '%s|' "$@" >> '%1/calls'; printf '\n' >> '%1/calls'
-case "$1 $2" in
-  "eval return 1") cat '%1/available' ;;
-  "-j clients") [ -e '%1/stalled' ] && exit 1; cat '%1/clients' ;;
-  "-j activewindow") cat '%1/active' ;;
-  eval*) cat '%1/eval' ;;
-esac
-)")
-                               .arg(dir.path());
-    write(dir.filePath("hyprctl"), script.toUtf8());
-    QFile::setPermissions(dir.filePath("hyprctl"),
-                          QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
-    write(dir.filePath("available"), "ok\n");
-    write(dir.filePath("eval"), "ok\n");
-    write(dir.filePath("active"), "{}");
-    write(dir.filePath("clients"), "[]");
-    write(dir.filePath("calls"), {});
-    oldPath = qgetenv("PATH");
-    hadSignature = qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE");
-    oldSignature = qgetenv("HYPRLAND_INSTANCE_SIGNATURE");
-    oldRuntime = qgetenv("XDG_RUNTIME_DIR");
-    qputenv("PATH", (dir.path() + QLatin1Char(':')).toUtf8() + oldPath);
-    qputenv("HYPRLAND_INSTANCE_SIGNATURE", "fixture");
-    // No event socket here, so only explicit scans read the windows.
-    qputenv("XDG_RUNTIME_DIR", dir.path().toUtf8());
-  }
-  ~FakeHyprctl() {
-    qputenv("PATH", oldPath);
-    qputenv("XDG_RUNTIME_DIR", oldRuntime);
-    if (hadSignature)
-      qputenv("HYPRLAND_INSTANCE_SIGNATURE", oldSignature);
-    else
-      qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
-  }
-  void set(const QString& name, const QByteArray& data) { write(dir.filePath(name), data); }
-  QStringList calls() const {
-    QFile file(dir.filePath("calls"));
-    if (!file.open(QIODevice::ReadOnly))
-      return {};
-    return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-  }
-  int count(const QString& prefix) const {
-    int n = 0;
-    for (const auto& call : calls())
-      n += call.startsWith(prefix) ? 1 : 0;
-    return n;
-  }
-
-  QTemporaryDir dir;
-
-private:
-  QByteArray oldPath, oldSignature, oldRuntime;
-  bool hadSignature = false;
-};
-
-// A real child process a fake window can belong to.
 struct Child {
   QProcess process;
   qint64 procStart = -1;
@@ -156,10 +88,11 @@ private slots:
         "," + client("0xa4", 200) + "," + client("0xa5", 300) + "," + client("0xa6", 400) + "," +
         client("0xa7", 100, R"("game")") + "," + client("0xa8", 101, R"("fullscreen","game*")") +
         "," + client("0xa9", 101, {}, 3, false) + "," + client("nope", 100) + "," +
-        client("0xaa", 401) + "," + client("0xab", 999) + "]";
+        client("0xaa", 401) + "," + client("0xab", 999) + "," +
+        client("0xac", 101, R"("gamescope")") + "]";
     const auto targets =
         GameWindowTagger::windowsToTag(json, tracked, processes, 400, {QStringLiteral("0xaa")});
-    QCOMPARE(addresses(targets), (QStringList{"0xa1", "0xa2"}));
+    QCOMPARE(addresses(targets), (QStringList{"0xa1", "0xa2", "0xac"}));
     QVERIFY(targets.at(0).active);
     QVERIFY(!targets.at(1).active);
     QVERIFY(GameWindowTagger::windowsToTag(json, {}, processes, 400, {}).isEmpty());
@@ -254,6 +187,40 @@ private slots:
     QVERIFY(QFile::remove(hyprctl.dir.filePath("stalled")));
     tagger.scan();
     QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 1);
+  }
+
+  void reusedAddressIsTaggedAgain() {
+    FakeHyprctl hyprctl;
+    Child child;
+    const qint64 pid = child.process.processId();
+    hyprctl.set("clients", "[" + client("0xc7", pid) + "]");
+    GameWindowTagger tagger([&child] { return child.games(); });
+    tagger.gamesChanged();
+    tagger.scan();
+    QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 1);
+    // A splash window closed and the game's main window opened at the same address.
+    hyprctl.set("clients", "[" + client("0xc7", pid) + "]");
+    tagger.scan();
+    QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 2);
+  }
+
+  void givenUpAddressIsTriedAgainOnceFreed() {
+    FakeHyprctl hyprctl;
+    Child child;
+    const qint64 pid = child.process.processId();
+    hyprctl.set("eval", "error\n");
+    hyprctl.set("clients", "[" + client("0xb9", pid) + "]");
+    GameWindowTagger tagger([&child] { return child.games(); });
+    tagger.gamesChanged();
+    for (int i = 0; i < 5; ++i)
+      tagger.scan();
+    QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 4);
+    hyprctl.set("clients", "[]");
+    tagger.scan();
+    hyprctl.set("eval", "ok\n");
+    hyprctl.set("clients", "[" + client("0xb9", pid) + "]");
+    tagger.scan();
+    QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 5);
   }
 };
 

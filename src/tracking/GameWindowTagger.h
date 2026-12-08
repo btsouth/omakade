@@ -52,7 +52,7 @@ public:
   [[nodiscard]] static QString tagScript(const QString& address);
   [[nodiscard]] static QString focusScript(const QString& address);
 
-  // Call when a game starts or stops. Starts listening for new windows while a tagged game
+  // Call when a tracked game starts or ends. Starts listening for new windows while a tagged game
   // runs and stops when none does.
   void gamesChanged();
   // Reads the windows once and tags the new game windows.
@@ -62,7 +62,7 @@ private:
   void stop();
   void connectEvents();
   void tag(const Target& target);
-  void retryLater();
+  void forget(const QString& address);
 
   TrackedGames m_games;
   bool m_active = false;
@@ -72,7 +72,6 @@ private:
   QTimer m_debounce;
   QTimer m_retry;
   int m_readFailures = 0;
-  QSet<QString> m_tagged;
   QSet<QString> m_givenUp;
   QHash<QString, int> m_failures;
 };

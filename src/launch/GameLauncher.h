@@ -166,6 +166,9 @@ signals:
   void lastErrorChanged();
   void setupChanged();
   void gameRunningChanged();
+  // Every time a game starts being tracked or a tracked one ends, not only when the first
+  // starts or the last ends.
+  void trackedGamesChanged();
   // A game in watchesEarlyExit() closed within the early exit window, and nothing its
   // launch started is still running. `game` carries its source, appId and path, and
   // logPath when its output was kept.
