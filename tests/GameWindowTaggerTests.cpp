@@ -163,6 +163,9 @@ private slots:
     QVERIFY(targets.at(0).active);
     QVERIFY(!targets.at(1).active);
     QVERIFY(GameWindowTagger::windowsToTag(json, {}, processes, 400, {}).isEmpty());
+    // Omakade's own windows are never tagged, wherever it runs from.
+    QCOMPARE(addresses(GameWindowTagger::windowsToTag(json, tracked, processes, 101, {"0xaa"})),
+             QStringList{"0xa1"});
     QVERIFY(GameWindowTagger::windowsToTag("{", tracked, processes, 400, {}).isEmpty());
   }
 
