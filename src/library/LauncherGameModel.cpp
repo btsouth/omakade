@@ -275,7 +275,7 @@ QVariant LauncherGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::Source:
     return m_definition.source;
   case GameRoles::LaunchTarget:
-    return m_definition.launchTarget ? m_definition.launchTarget(record) : launchTarget(record);
+    return m_launchTarget ? m_launchTarget(record) : launchTarget(record);
   case GameRoles::Flatpak:
     return false;
   case GameRoles::Hidden:

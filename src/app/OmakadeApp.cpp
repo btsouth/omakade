@@ -514,10 +514,10 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
             .source = QStringLiteral("Epic Games"),
             .key = QStringLiteral("epic"),
             .description = QStringLiteral("Game installed by the Epic Games launcher."),
-            .scan = [] { return EpicLauncherScanner::scan(EpicLauncherScanner::defaultOptions()); },
-            // The launcher starts its games from its own link, built from the ids at launch.
-            .launchTarget = [](const LauncherGameRecord& game) { return game.serial; }},
+            .scan = [] { return EpicLauncherScanner::scan(EpicLauncherScanner::defaultOptions()); }},
         steamLibrary->databasePath(), playSessionStore.get());
+    // The launcher starts its games from its own link, built from the ids at launch.
+    epicGames->setLaunchTarget([](const LauncherGameRecord& game) { return game.serial; });
     epicLibrary = epicGames.get();
     consolePortals = std::make_unique<ConsolePortalModel>();
     consolePortals->addRomModel(retroArchGames.get());

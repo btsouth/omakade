@@ -22,9 +22,6 @@ public:
     QString key;
     QString description;
     std::function<LauncherScanResult()> scan;
-    // The launch target a game carries, when the source starts its games its own way
-    // rather than with the command the scan found.
-    std::function<QString(const LauncherGameRecord&)> launchTarget;
   };
 
   LauncherGameModel(Definition definition, const QString& omakadeDatabasePath,
@@ -43,6 +40,11 @@ public:
   Q_INVOKABLE void toggleHidden(int row);
   Q_INVOKABLE void refresh();
   void applyScan(const LauncherScanResult& result);
+  // The launch target a game carries, for a source that starts its games its own way rather
+  // than with the command the scan found.
+  void setLaunchTarget(std::function<QString(const LauncherGameRecord&)> target) {
+    m_launchTarget = std::move(target);
+  }
 
   // The launch target a game carries, in the manual game format GameLauncher validates.
   [[nodiscard]] static QString launchTarget(const LauncherGameRecord& game);
@@ -62,6 +64,7 @@ private:
   [[nodiscard]] QString table() const { return m_definition.key + QStringLiteral("_games"); }
 
   Definition m_definition;
+  std::function<QString(const LauncherGameRecord&)> m_launchTarget;
   QVector<Game> m_games;
   QFutureWatcher<LauncherScanResult> m_scanWatcher;
 };

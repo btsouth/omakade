@@ -188,16 +188,16 @@ private slots:
     QTemporaryDir directory;
     const QString root = directory.path() + "/com.epicgames.eglv2";
     // Not installed at all.
-    LauncherScanResult result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}});
+    LauncherScanResult result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}, .imageCache = {}});
     QVERIFY(result.roots.isEmpty());
     QVERIFY(result.games.isEmpty());
     // The launcher is installed but has never run.
-    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = "/usr/bin/EpicGamesLauncher"});
+    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = "/usr/bin/EpicGamesLauncher", .imageCache = {}});
     QCOMPARE(result.roots, QStringList{"/usr/bin/EpicGamesLauncher"});
     QVERIFY(!result.incomplete);
     // It has run but installed nothing yet.
     QVERIFY(QDir().mkpath(root));
-    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}});
+    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}, .imageCache = {}});
     QCOMPARE(result.roots, QStringList{root});
     QVERIFY(result.games.isEmpty());
     QVERIFY(!result.incomplete);
@@ -206,13 +206,13 @@ private slots:
     QVERIFY(registry.open(QIODevice::WriteOnly));
     QVERIFY(registry.resize(EpicLauncherScanner::kMaxRegistryBytes + 1));
     registry.close();
-    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}});
+    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}, .imageCache = {}});
     QVERIFY(result.incomplete);
     QVERIFY(result.games.isEmpty());
     // So does one with more lines than the scanner reads.
     write(root + "/installations.jsonl",
           QByteArray(EpicLauncherScanner::kMaxRegistryLines + 1, '\n'));
-    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}});
+    result = EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}, .imageCache = {}});
     QVERIFY(result.incomplete);
   }
 
@@ -409,9 +409,9 @@ private slots:
                                   .directory = {}, .desktopEntry = {}, .link = {}};
     {
       LauncherGameModel model(
-          {.source = EpicGames::kSource, .key = "epic", .description = {}, .scan = {},
-           .launchTarget = [](const LauncherGameRecord& record) { return record.serial; }},
+          {.source = EpicGames::kSource, .key = "epic", .description = {}, .scan = {}},
           databasePath);
+      model.setLaunchTarget([](const LauncherGameRecord& record) { return record.serial; });
       model.applyScan({.games = {game}, .roots = {"/home/me/.local/share/com.epicgames.eglv2"},
                        .warnings = {}, .incomplete = false});
       QCOMPARE(model.rowCount(), 1);
