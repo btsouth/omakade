@@ -84,19 +84,23 @@ class GamingToolsTests : public QObject {
   QByteArray m_path;
 
   // Every fake tool and the game write their arguments and environment, then the tools
-  // run what follows them.
+  // run what follows them. Each record appears whole, renamed into place, and the
+  // environment last: the test waits for it, then reads the rest.
   void makeTools(const QString& directory, bool withGamescope) {
     QDir().mkpath(directory);
-    const QByteArray record = "printf '%s\\n' \"$@\" > \"$TOOLS_RECORDS/$(basename \"$0\").argv\"\n"
-                              "env > \"$TOOLS_RECORDS/$(basename \"$0\").env\"\n";
+    const QByteArray record =
+        "name=\"$TOOLS_RECORDS/$(basename \"$0\")\"\n"
+        "printf '%s\\n' \"$@\" > \"$name.argv.part\" && mv \"$name.argv.part\" \"$name.argv\"\n"
+        "env > \"$name.env.part\" && mv \"$name.env.part\" \"$name.env\"\n";
     writeScript(directory + "/gamemoderun", record + "exec \"$@\"\n");
     writeScript(directory + "/mangohud", record + "exec \"$@\"\n");
     if (withGamescope)
       writeScript(directory + "/gamescope",
                   record + "while [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n");
     // The game, an emulator and Flatpak only record, and keep MangoHud's settings.
-    const QByteArray game = record +
-        "[ -n \"$MANGOHUD_CONFIGFILE\" ] && cp \"$MANGOHUD_CONFIGFILE\" \"$TOOLS_RECORDS/$(basename \"$0\").conf\"\n"
+    const QByteArray game =
+        "[ -n \"$MANGOHUD_CONFIGFILE\" ] && cp \"$MANGOHUD_CONFIGFILE\" \"$TOOLS_RECORDS/$(basename \"$0\").conf\"\n" +
+        record +
         // Runs until the test is done looking, so its launch files are still there.
         "i=0; while [ ! -e \"$TOOLS_RECORDS/release\" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done\n"
         "exit 0\n";
