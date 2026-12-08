@@ -285,7 +285,7 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
       const QSet<qint64> tree = ProcFs::processTree(processes, process.pid);
       bool inside = false;
       for (const ProcessSnapshot& member : processes) {
-        if (!tree.contains(member.pid) || ProcFs::isGamescope(member) || isProtected(member))
+        if (!tree.contains(member.pid) || ProcFs::isGamescopeHelper(member) || isProtected(member))
           continue;
         addOneTarget(member, confidence,
                      reason + QStringLiteral(" It runs in Gamescope, which closes once it has."));

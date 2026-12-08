@@ -188,17 +188,19 @@ void Tree::signal(int number, qint64 exceptPid) {
   for (auto it = m_entries.crbegin(); it != m_entries.crend(); ++it) if (it->pid != exceptPid) ::syscall(SYS_pidfd_send_signal, it->fd, number, nullptr, 0);
 }
 void Tree::signalGame(int number, qint64 exceptPid) {
-  std::vector<bool> wrapper(m_entries.size());
-  bool game = false;
+  std::vector<bool> helper(m_entries.size());
+  bool gamescope = false, game = false;
   for (size_t i = 0; i < m_entries.size(); ++i) {
     QFile comm(QStringLiteral("/proc/%1/comm").arg(m_entries[i].pid));
     ProcessSnapshot process;
     if (comm.open(QIODevice::ReadOnly)) process.comm = QString::fromLocal8Bit(comm.read(64)).trimmed();
-    wrapper[i] = ProcFs::isGamescope(process);
-    game = game || !wrapper[i];
+    gamescope = gamescope || ProcFs::isGamescope(process);
+    helper[i] = ProcFs::isGamescopeHelper(process);
+    game = game || !helper[i];
   }
+  // Gamescope's Xwayland is its game's display, so it outlasts the game too.
   for (size_t i = m_entries.size(); i-- > 0;)
-    if (m_entries[i].pid != exceptPid && !(game && wrapper[i]))
+    if (m_entries[i].pid != exceptPid && !(gamescope && game && helper[i]))
       ::syscall(SYS_pidfd_send_signal, m_entries[i].fd, number, nullptr, 0);
 }
 bool Tree::alive() const {

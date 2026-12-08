@@ -121,22 +121,29 @@ class GamingToolsTests : public QObject {
   struct FakeGamescope {
     QProcess process;
     qint64 pid = 0, start = -1;
-    ProcessSnapshot game;
+    ProcessSnapshot game, display;
   };
   void startFakeGamescope(FakeGamescope& fake, const QString& mark) {
     const QString name = m_temp.filePath("gamescope-wl");
+    const QString display = m_temp.filePath("Xwayland");
     QFile::remove(name);
+    QFile::remove(display);
     QVERIFY(QFile::link(QStandardPaths::findExecutable(QStringLiteral("sh")), name));
-    fake.process.start(name, {QStringLiteral("-c"),
-                              QStringLiteral("trap 'echo got >> \"%1\"' TERM; sleep 30 & wait; wait").arg(mark)});
+    // Its display server, named like Gamescope's Xwayland. Gamescope ends it once the game
+    // has ended, and writes down how it ended: 137 for that, 143 for a stop sent to it.
+    QVERIFY(QFile::link(QStandardPaths::findExecutable(QStringLiteral("sleep")), display));
+    fake.process.start(name, {QStringLiteral("-c"), QStringLiteral(
+        "trap 'echo got >> \"%1\"' TERM; \"%2\" 30 & x=$!; sleep 30 & wait $!; "
+        "kill -KILL $x 2>/dev/null; wait $x; echo $? > \"%1.display\"; wait").arg(mark, display)});
     QVERIFY(fake.process.waitForStarted());
     fake.pid = fake.process.processId();
     QTRY_VERIFY_WITH_TIMEOUT(([&] {
       for (const auto& process : ProcFs::listProcesses()) {
         if (process.pid == fake.pid) fake.start = process.procStart;
         if (process.parentPid == fake.pid && process.comm == QStringLiteral("sleep")) fake.game = process;
+        if (process.parentPid == fake.pid && process.comm == QStringLiteral("Xwayland")) fake.display = process;
       }
-      return fake.start >= 0 && fake.game.pid > 0;
+      return fake.start >= 0 && fake.game.pid > 0 && fake.display.pid > 0;
     }()), 5000);
   }
 
@@ -456,6 +463,7 @@ private slots:
     fake.process.kill();
     fake.process.waitForFinished();
     ::kill(static_cast<pid_t>(fake.game.pid), SIGKILL);
+    ::kill(static_cast<pid_t>(fake.display.pid), SIGKILL);
   }
 
   void guideQuitLeavesGamescopeToCloseItself() {
@@ -468,6 +476,9 @@ private slots:
     // The game ends, then Gamescope by itself, never told to stop.
     QTRY_VERIFY_WITH_TIMEOUT(!tree.alive(), 5000);
     QVERIFY(!QFile::exists(mark));
+    QFile display(mark + ".display");
+    QVERIFY(display.open(QIODevice::ReadOnly));
+    QCOMPARE(display.readAll().trimmed(), QByteArray("137"));
     fake.process.waitForFinished();
   }
 

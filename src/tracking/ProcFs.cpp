@@ -188,4 +188,9 @@ bool isGamescope(const ProcessSnapshot& process) {
   return names.contains(process.comm) || names.contains(QFileInfo(process.exePath).fileName());
 }
 
+bool isGamescopeHelper(const ProcessSnapshot& process) {
+  return isGamescope(process) || process.comm == QLatin1String("Xwayland") ||
+         QFileInfo(process.exePath).fileName() == QLatin1String("Xwayland");
+}
+
 } // namespace ProcFs

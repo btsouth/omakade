@@ -61,6 +61,9 @@ namespace ProcFs {
 // True for Gamescope and the reaper it starts its game under. Both close by themselves once
 // the game inside has, and a game whose Gamescope goes first can abort.
 [[nodiscard]] bool isGamescope(const ProcessSnapshot& process);
+// Gamescope, its reaper, or the Xwayland server it runs its game's display on. Stopping a
+// game in Gamescope leaves these to close after the game.
+[[nodiscard]] bool isGamescopeHelper(const ProcessSnapshot& process);
 
 // True for a launcher or a Wine system process, such as Steam, Heroic or wineserver, by its
 // name or its executable. Their windows are never a game's own window.
