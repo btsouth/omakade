@@ -115,8 +115,16 @@ void runConsolePortalTest(QQuickWindow* window, QGuiApplication* application) {
       const QVector<VisibleCard> cards = visibleCards();
       QVector<QPointF> positions;
       positions.reserve(cards.size());
-      for (const VisibleCard& card : cards) positions.append(card.position);
-      if (!positions.isEmpty() && havePrevious && positions == previous) break;
+      QSet<QString> distinct;
+      for (const VisibleCard& card : cards) {
+        positions.append(card.position);
+        distinct.insert(QStringLiteral("%1,%2").arg(card.position.x()).arg(card.position.y()));
+      }
+      // GridView can hold two frames still while new delegates still sit at the origin, so
+      // also wait for every card to have its own place. A real stale delegate stays put
+      // and the check after this still fails it.
+      const bool laidOut = distinct.size() == positions.size();
+      if (!positions.isEmpty() && laidOut && havePrevious && positions == previous) break;
       previous = std::move(positions);
       havePrevious = true;
     }
