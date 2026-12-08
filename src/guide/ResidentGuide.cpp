@@ -177,15 +177,17 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   }
   const auto publishedMetadata = result.session.value("metadata").toMap();
   for (auto it = publishedMetadata.cbegin(); it != publishedMetadata.cend(); ++it) result.metadata.insert(it.key(), it.value());
+  // A game inside a wrapper such as Gamescope shows in the wrapper's window.
+  const qint64 windowPid = result.session.value("windowPid", result.session.value("pid")).toLongLong();
   result.focused = !result.session.isEmpty() &&
                    (windowSession ? active.value("address").toString() == result.session.value("address").toString()
-                                  : result.session.value("pid").toLongLong() == active.value("pid").toInteger());
+                                  : windowPid == active.value("pid").toInteger());
   if (!result.session.isEmpty() && !result.session.contains("path"))
     result.session.insert("path", result.session.value("source") == "Steam" ? result.session.value("appId") : result.session.value("installPath"));
   for (const auto& value : clients) {
     const auto client = value.toObject();
     if (windowSession ? client != windowOf(result.session)
-                      : client.value("pid").toInteger() != result.session.value("pid").toLongLong()) continue;
+                      : client.value("pid").toInteger() != windowPid) continue;
     result.window.address = client.value("address").toString();
     const int monitor = client.value("monitor").toInt(-1);
     for (const auto& value : monitors) if (value.toObject().value("id").toInt(-2) == monitor) result.output = value.toObject().value("name").toString();
@@ -514,7 +516,11 @@ QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const 
   for (const auto& candidate : candidates) {
     const auto session = candidate.toMap();
     const qint64 pid = session.value("pid").toLongLong();
-    if (under(focusedPid, pid) && !launcher(pid) && live(session)) return session;
+    if (under(focusedPid, pid) && !launcher(pid) && live(session)) {
+      auto matched = session;
+      matched.insert("windowPid", focusedPid);
+      return matched;
+    }
   }
   // A running game behind another window remains a guide target. Require its actual window,
   // or the window of the wrapper it runs in.
@@ -525,7 +531,11 @@ QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const 
       if (launcher(pid) || !live(session)) continue;
       for (const auto& value : clients) {
         const qint64 windowPid = value.toObject().value("pid").toInteger();
-        if (descend ? under(windowPid, pid) : windowPid == pid) return session;
+        if (descend ? under(windowPid, pid) : windowPid == pid) {
+          auto matched = session;
+          if (descend) matched.insert("windowPid", windowPid);
+          return matched;
+        }
       }
     }
   return {};

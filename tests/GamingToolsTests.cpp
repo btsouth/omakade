@@ -425,14 +425,18 @@ private slots:
     };
     const QJsonArray clients{QJsonObject{{"pid", wrapperPid}}};
     // Focused, and behind another window.
-    QCOMPARE(session(candidates, clients, wrapperPid)
-                 .value("path").toString(), QStringLiteral("/roms/game"));
+    const auto focused = session(candidates, clients, wrapperPid);
+    QCOMPARE(focused.value("path").toString(), QStringLiteral("/roms/game"));
+    // The game keeps its own process for Quit and shows in the wrapper's window.
+    QCOMPARE(focused.value("pid").toLongLong(), child.pid);
+    QCOMPARE(focused.value("windowPid").toLongLong(), wrapperPid);
     QProcess other;
     other.start(QStringLiteral("sleep"), {QStringLiteral("30")});
     QVERIFY(other.waitForStarted());
     const qint64 otherPid = other.processId();
-    QCOMPARE(session(candidates, clients, otherPid)
-                 .value("path").toString(), QStringLiteral("/roms/game"));
+    const auto behind = session(candidates, clients, otherPid);
+    QCOMPARE(behind.value("path").toString(), QStringLiteral("/roms/game"));
+    QCOMPARE(behind.value("windowPid").toLongLong(), wrapperPid);
     // Not under an unrelated window, and never for a reused pid.
     QVERIFY(session(candidates, {QJsonObject{{"pid", otherPid}}}, otherPid).isEmpty());
     // The focused window decides; behind it, a game's own window wins over one it runs under.
