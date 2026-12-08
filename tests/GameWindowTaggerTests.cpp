@@ -47,7 +47,7 @@ public:
 printf '%s|' "$@" >> '%1/calls'; printf '\n' >> '%1/calls'
 case "$1 $2" in
   "eval return 1") cat '%1/available' ;;
-  "-j clients") cat '%1/clients' ;;
+  "-j clients") [ -e '%1/stalled' ] && exit 1; cat '%1/clients' ;;
   "-j activewindow") cat '%1/active' ;;
   eval*) cat '%1/eval' ;;
 esac
@@ -239,16 +239,16 @@ private slots:
     QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 4);
   }
 
-  void badReadKeepsTaggedWindows() {
+  void stalledReadKeepsTaggedWindows() {
     FakeHyprctl hyprctl;
     Child child;
     hyprctl.set("clients", "[" + client("0xb5", child.process.processId()) + "]");
     GameWindowTagger tagger([&child] { return child.games(); });
     tagger.gamesChanged();
     QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 1);
-    hyprctl.set("clients", "not json");
+    hyprctl.set("stalled", {});
     tagger.scan();
-    hyprctl.set("clients", "[" + client("0xb5", child.process.processId()) + "]");
+    QVERIFY(QFile::remove(hyprctl.dir.filePath("stalled")));
     tagger.scan();
     QCOMPARE(hyprctl.count("eval|hl.dispatch(hl.dsp.window.tag"), 1);
   }
