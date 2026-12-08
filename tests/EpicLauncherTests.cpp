@@ -208,8 +208,8 @@ private slots:
 
   void launchLinksTakeOnlyValidIds() {
     QCOMPARE(EpicLauncherScanner::launchUri(QStringLiteral("%1:%2:%3").arg(kNamespace, kItem, kApp)),
-             QStringLiteral("com.epicgames.launcher://apps/%1%3A%2%3A%3?action=launch")
-                 .arg(kNamespace, kItem, kApp));
+             QStringLiteral("com.epicgames.launcher://apps/") + kNamespace + "%3A" + kItem + "%3A" +
+                 kApp + "?action=launch");
     QCOMPARE(EpicLauncherScanner::launchUri(QStringLiteral("Fortnite")),
              QStringLiteral("com.epicgames.launcher://apps/Fortnite?action=launch"));
     for (const QString& bad :
