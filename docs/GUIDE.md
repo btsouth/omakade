@@ -155,8 +155,9 @@ when `omarchy-games-vibes-launch` is installed; turn it off or rescan it in
 **Settings → Sources**.
 
 Play opens the game in Game Vibes Studio's window, or switches that window to it when it is
-already open. Omakade follows that window: the game shows in Now Playing and the in-game
-guide while it is open. Quit in the guide and Stop in the library close the window, and
+already open. Omakade follows that window: while it is open the game has a Stop button in
+the library and shows in the in-game guide. It does not show in Home's Now Playing, which
+lists recorded sessions only. Quit in the guide and Stop in the library close the window, and
 nothing else. The window can belong to your own browser, so Omakade never pauses or ends
 a process for it, and the guide does not pause these games. If the window has not opened
 after 20 seconds, Omakade says so with what Game Vibes printed.

@@ -66,8 +66,8 @@ Steam's own total stays the game's library total: recorded Steam sessions add da
 play to Stats and play history, and never raise or lower Steam's figure. Pause on
 unfocus checks every window of the reaper's process tree, since the reaper itself
 owns none. Heroic, Lutris, Faugus, Battle.net, direct GOG, Kyty, native ports, Game
-Vibes and manual games are not recorded. Game Vibes games show in Now Playing while
-Omakade follows their window, but get no play time.
+Vibes and manual games are not recorded. Game Vibes games show in the in-game guide while
+Omakade follows their window, but get no play time and no Now Playing row.
 
 Paused emulator time counts while its process remains matched. Imported and
 recorded totals are reconciled per game: recorded time never lowers a total, and
