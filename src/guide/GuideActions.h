@@ -9,9 +9,10 @@
 namespace GuideActions {
 QVariantMap performanceSource(qint64 pid, qint64 start);
 QJsonObject performance(const QVariantMap& source);
-QString mangoConfig(const QString& socket, const QString& level, int limit);
+// MangoHud loads hidden for the guide's stats; `visible` shows its overlay as well.
+QString mangoConfig(const QString& socket, const QString& level, int limit, bool visible = false);
 QProcessEnvironment mangoEnvironment(QProcessEnvironment base, bool installed,
-                                     const QString& config);
+                                     const QString& config, bool visible = false);
 // Pins an exact process tree for graceful termination and later explicit escalation.
 class Tree final {
 public:
@@ -20,6 +21,10 @@ public:
   bool adopt(const QJsonArray& identities);
   QJsonArray identities() const;
   void signal(int number, qint64 exceptPid = -1);
+  // Asks the game to stop. Gamescope ignores this and a game whose Gamescope goes first can
+  // abort, but Gamescope closes by itself once its game has, so it is left out while the
+  // tree holds anything else.
+  void signalGame(int number, qint64 exceptPid = -1);
   bool alive() const;
   void clear();
 private:

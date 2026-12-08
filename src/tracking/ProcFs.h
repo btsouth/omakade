@@ -58,6 +58,10 @@ namespace ProcFs {
 // signal could not be sent, so callers never report a stop that did not happen.
 [[nodiscard]] bool sendSignal(qint64 pid, int signal);
 
+// True for Gamescope and the reaper it starts its game under. Both close by themselves once
+// the game inside has, and a game whose Gamescope goes first can abort.
+[[nodiscard]] bool isGamescope(const ProcessSnapshot& process);
+
 // True for a launcher or a Wine system process, such as Steam, Heroic or wineserver, by its
 // name or its executable. Their windows are never a game's own window.
 [[nodiscard]] bool isLauncherProcess(const ProcessSnapshot& process);

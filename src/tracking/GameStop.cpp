@@ -260,8 +260,8 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
   };
 
   QSet<QString> claimed;
-  const auto addProcessTarget = [&result, &claimed](const ProcessSnapshot& process,
-                                                    Confidence confidence, const QString& reason) {
+  const auto addOneTarget = [&result, &claimed](const ProcessSnapshot& process,
+                                                Confidence confidence, const QString& reason) {
     const QString key = processKey(process.pid, process.procStart);
     if (claimed.contains(key)) {
       return;
@@ -276,6 +276,24 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
     target.label = processLabel(process);
     target.reason = reason;
     result.targets.append(target);
+  };
+  // Gamescope ignores a polite stop, and a game whose Gamescope goes first can abort, but
+  // Gamescope closes by itself once its game has. So the game inside it is asked to stop.
+  const auto addProcessTarget = [&](const ProcessSnapshot& process, Confidence confidence,
+                                    const QString& reason) {
+    if (ProcFs::isGamescope(process)) {
+      const QSet<qint64> tree = ProcFs::processTree(processes, process.pid);
+      bool inside = false;
+      for (const ProcessSnapshot& member : processes) {
+        if (!tree.contains(member.pid) || ProcFs::isGamescope(member) || isProtected(member))
+          continue;
+        addOneTarget(member, confidence,
+                     reason + QStringLiteral(" It runs in Gamescope, which closes once it has."));
+        inside = true;
+      }
+      if (inside) return;
+    }
+    addOneTarget(process, confidence, reason);
   };
 
   const auto processByPid = [&processes](qint64 pid) -> const ProcessSnapshot* {

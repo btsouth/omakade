@@ -113,8 +113,8 @@ QJsonObject performance(const QVariantMap& source) {
   return result;
 }
 
-QString mangoConfig(const QString& socket, const QString& level, int limit) {
-  QString config = "no_display\ncontrol=" + socket + "\nfps_limit=" + QString::number(qMax(0, limit)) + '\n';
+QString mangoConfig(const QString& socket, const QString& level, int limit, bool visible) {
+  QString config = QString(visible ? "" : "no_display\n") + "control=" + socket + "\nfps_limit=" + QString::number(qMax(0, limit)) + '\n';
   if (level == "full") config += "full\n";
   else {
     config += "fps\ncpu_stats=0\ngpu_stats=0\n";
@@ -122,11 +122,11 @@ QString mangoConfig(const QString& socket, const QString& level, int limit) {
   }
   return config;
 }
-QProcessEnvironment mangoEnvironment(QProcessEnvironment base, bool installed, const QString& config) {
+QProcessEnvironment mangoEnvironment(QProcessEnvironment base, bool installed, const QString& config, bool visible) {
   if (installed && !config.isEmpty()) {
     base.insert("MANGOHUD", "1");
     base.insert("MANGOHUD_CONFIGFILE", config);
-    base.insert("MANGOHUD_CONFIG", "read_cfg,no_display");
+    base.insert("MANGOHUD_CONFIG", visible ? "read_cfg" : "read_cfg,no_display");
     base.remove("MANGOHUD_FPS_LIMIT");
   }
   return base;
@@ -186,6 +186,20 @@ QJsonArray Tree::identities() const {
 }
 void Tree::signal(int number, qint64 exceptPid) {
   for (auto it = m_entries.crbegin(); it != m_entries.crend(); ++it) if (it->pid != exceptPid) ::syscall(SYS_pidfd_send_signal, it->fd, number, nullptr, 0);
+}
+void Tree::signalGame(int number, qint64 exceptPid) {
+  std::vector<bool> wrapper(m_entries.size());
+  bool game = false;
+  for (size_t i = 0; i < m_entries.size(); ++i) {
+    QFile comm(QStringLiteral("/proc/%1/comm").arg(m_entries[i].pid));
+    ProcessSnapshot process;
+    if (comm.open(QIODevice::ReadOnly)) process.comm = QString::fromLocal8Bit(comm.read(64)).trimmed();
+    wrapper[i] = ProcFs::isGamescope(process);
+    game = game || !wrapper[i];
+  }
+  for (size_t i = m_entries.size(); i-- > 0;)
+    if (m_entries[i].pid != exceptPid && !(game && wrapper[i]))
+      ::syscall(SYS_pidfd_send_signal, m_entries[i].fd, number, nullptr, 0);
 }
 bool Tree::alive() const {
   for (const auto& e : m_entries) if (::syscall(SYS_pidfd_send_signal, e.fd, 0, nullptr, 0) == 0) {
