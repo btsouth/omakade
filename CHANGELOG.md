@@ -1,34 +1,50 @@
 # Changelog
 
-## Unreleased
+## 1.20.0
+
+Omarchy 4.6's gaming features in one library: Game Vibes, Epic's Linux launcher, the
+`~/Games/roms` folder and game window rules, plus GameMode, MangoHud and Gamescope for the
+games Omakade starts.
+
+### New sources
+
+- Omarchy's Game Vibes games, shipped and your own in `~/Games/vibes`, appear in the library
+  with their icons and open in Game Vibes Studio. Omakade follows the Studio window: the
+  in-game guide shows the game, and Quit and Stop close that window and nothing else,
+  since it may be your own browser. Games played with a keyboard show a Keyboard label on
+  their Game Mode cards.
+- Games installed by Epic's Linux launcher (the Epic Games Launcher preview on Omarchy
+  4.6) appear in the library under Epic Games and start through the launcher. With
+  session recording on, they get play time, Now Playing, the in-game guide and Stop from
+  Omakade. With recording off they launch, but none of those follow the game.
+- ROMs in Omarchy's `~/Games/roms` folder are found automatically, in console folders
+  like the EmuDeck ones and loose when their extension belongs to one console. A folder
+  reached through both `~/Games/roms` and `~/Emulation/roms` shows its games once.
+
+### Launch tools
 
 - GameMode, the MangoHud overlay and Gamescope for games Omakade starts itself. Settings
   turns GameMode and the overlay on for every such game, and each game's Launch Setup can
   turn either off or on and run the game in Gamescope at the display's size. Steam games
   get a launch options line to copy, and other launchers a pointer to their own settings.
-- In Game Mode, parking a game whose sound comes from a process under its window, such as
-  a game inside Gamescope, now mutes it.
+- In Game Mode, parking a game that runs inside Gamescope now mutes it.
 - The in-game guide finds a game the session recorder follows when its window belongs to
   a wrapper such as Gamescope.
-- ROMs in Omarchy's `~/Games/roms` folder are found automatically, in console folders
-  like the EmuDeck ones and loose when their extension belongs to one console. A folder
-  reached through both `~/Games/roms` and `~/Emulation/roms` shows its games once.
-- On Omarchy 4.6, games Omakade starts itself, such as emulators, native ports and
-  manual games, get Omarchy's game window rules: the screen stays awake while they are
-  fullscreen and the touchpad keeps working while you type. Steam, Heroic, Lutris,
-  Faugus and Xodus Nexus games are left to their launchers.
-- Omarchy's Game Vibes games, shipped and your own in `~/Games/vibes`, appear in the library
-  with their icons and open in Game Vibes Studio. Omakade follows the Studio window: the
-  in-game guide shows the game, and Quit and Stop close that window and nothing else,
-  since it may be your own browser.
-- Game Vibes games played with a keyboard show a Keyboard label on their Game Mode cards.
-- Vector covers are drawn sharp at the card's size, and icons are shown whole instead of
-  cropped.
+
+### Omarchy 4.6
+
+- Games Omakade starts itself, such as emulators, native ports and manual games, get
+  Omarchy's game window rules: the screen stays awake while they are fullscreen and the
+  touchpad keeps working while you type. Steam, Heroic, Lutris, Faugus, Epic Games and
+  Xodus Nexus games are left to their launchers.
+
+### Other changes
+
+- Vector (SVG) covers, such as Game Vibes icons, are drawn sharp at the card's size and
+  shown whole instead of cropped.
 - Backups now name the Kyty and native ports settings when they differ.
-- Games installed by Epic's Linux launcher (the Epic Games Launcher preview on Omarchy
-  4.6) appear in the library under Epic Games and start through the launcher.
-- With session recording on, Epic games get play time, Now Playing, the in-game guide and
-  Stop from Omakade. With recording off they launch, but none of those follow the game.
+- A backup made with 1.20 can't be restored by 1.19.2 or older, because it carries the new
+  source settings. Backups from older versions restore fine on 1.20.
 
 ## 1.19.2
 

@@ -11,7 +11,7 @@
   <description>
     <p>
       Omakade is a local-first game library for Omarchy. It discovers installed
-      Steam, GOG, Lutris, Heroic, Faugus, RetroArch, PCSX2, Ryujinx, Kyty, native ports, Game Vibes, Battle.net, and Xodus Nexus games, uses local artwork,
+      Steam, Epic Games, GOG, Lutris, Heroic, Faugus, RetroArch, PCSX2, Ryujinx, Kyty, native ports, Game Vibes, Battle.net, and Xodus Nexus games, uses local artwork,
       follows the active Omarchy theme, and delegates launching back to the owning platform.
     </p>
     <p>
@@ -31,6 +31,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.20.0" date="2026-12-08">
+      <description>
+        <p>Omarchy's Game Vibes games, games from Epic's Linux launcher and ROMs in ~/Games/roms appear in the library.</p>
+        <p>GameMode, the MangoHud overlay and Gamescope can be turned on for every game Omakade starts, or per game.</p>
+        <p>On Omarchy 4.6, games Omakade starts get Omarchy's game window rules, so the screen stays awake while they are fullscreen.</p>
+      </description>
+    </release>
     <release version="1.19.2" date="2026-12-04">
       <description>
         <p>The in-game guide opens on Omarchy 4.6, on the game's display or the focused one.</p>

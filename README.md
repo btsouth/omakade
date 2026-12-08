@@ -19,9 +19,12 @@ dozen emulators, played with a keyboard, mouse or controller.
 
 - **One library** for installed games, plus your owned Steam and Heroic libraries
 - **Consoles:** RetroArch, PCSX2, RPCS3, PPSSPP, Ryujinx, Lichii, Cemu, melonDS, shadPS4,
-  Dolphin, Xenia and Kyty, with [native PC ports](docs/NATIVE-PORTS.md) found for you
+  Dolphin, Xenia and Kyty, with ROMs in `~/Games/roms` and [native PC ports](docs/NATIVE-PORTS.md)
+  found for you
 - **[Game Vibes](docs/GUIDE.md#game-vibes):** Omarchy's own browser games and the ones you
   make in `~/Games/vibes`
+- **[Launch tools](docs/GUIDE.md#gamemode-mangohud-and-gamescope):** GameMode, the MangoHud
+  overlay and Gamescope, for every game Omakade starts or just one
 - **[Game Mode](docs/GAME-MODE.md):** a controller-first fullscreen mode for the couch,
   on any display and sound output, that puts your desktop back when you leave
 - **[In-game guide](docs/GAME-GUIDE.md)** over any game, and
@@ -64,8 +67,8 @@ On Omarchy, normal system updates prefer OPR's copy. To take a newer release ear
 Or install a release package directly:
 
 ```bash
-curl -fLO https://github.com/btsouth/omakade/releases/download/v1.19.2/omakade-1.19.2-1-x86_64.pkg.tar.zst
-sudo pacman -U ./omakade-1.19.2-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/btsouth/omakade/releases/download/v1.20.0/omakade-1.20.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./omakade-1.20.0-1-x86_64.pkg.tar.zst
 ```
 
 For ARM64, replace `x86_64` with `aarch64`. To check a package was built by this
