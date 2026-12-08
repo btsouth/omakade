@@ -3626,10 +3626,12 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           keyboard += index.data(GameRoles::KeyboardOnly).toBool() ? 1 : 0;
         }
         int shownBadges = 0, hiddenBadges = 0;
-        for (auto* item : quickWindow->contentItem()->findChildren<QQuickItem*>()) {
-          if (!item->objectName().startsWith(QStringLiteral("couchKeyboardBadge"))) continue;
-          (item->isVisible() ? shownBadges : hiddenBadges)++;
-        }
+        const auto countBadges = [&](auto&& self, QQuickItem* item) -> void {
+          if (item->objectName().startsWith(QStringLiteral("couchKeyboardBadge")))
+            (item->isVisible() ? shownBadges : hiddenBadges)++;
+          for (auto* child : item->childItems()) self(self, child);
+        };
+        countBadges(countBadges, quickWindow->contentItem());
         const bool couch = quickWindow->property("couchMode").toBool();
         if (games < 2 || keyboard < 1 || keyboard >= games ||
             (couch && (shownBadges < 1 || hiddenBadges < 1)) || (!couch && shownBadges != 0)) {

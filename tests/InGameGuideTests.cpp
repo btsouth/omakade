@@ -881,8 +881,11 @@ void InGameGuideTests::windowSessionIsNeverSignalled() {
     const auto bytes = stat.readAll(); return bytes.at(bytes.lastIndexOf(')') + 2);
   };
   const auto evals = [&bin] { QFile file(bin.filePath("evals")); return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0; };
+  // hyprctl is found on this process's PATH as well as the desktop environment's.
+  const auto path = qgetenv("PATH");
+  const auto restorePath = qScopeGuard([path] { qputenv("PATH", path); });
+  qputenv("PATH", bin.path().toLocal8Bit() + ':' + path);
   auto environment = QProcessEnvironment::systemEnvironment();
-  environment.insert("PATH", bin.path() + ':' + environment.value("PATH"));
 
   InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
   guide.setDesktopEnvironment(environment);
