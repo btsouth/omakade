@@ -44,6 +44,29 @@ private slots:
       }
     }
   }
+
+  // A small-viewBox icon is drawn at the card's size, not stretched up from 64 px, while
+  // raster art is still only ever scaled down.
+  void vectorIconsAreDrawnAtTheSizeAsked() {
+    QTemporaryDir dir;
+    const QString svg = dir.filePath("icon.svg");
+    QFile file(svg);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\">"
+               "<rect width=\"64\" height=\"64\" fill=\"#17232d\"/></svg>");
+    file.close();
+    const QString png = dir.filePath("small.png");
+    QImage small(QSize(64, 64), QImage::Format_RGB32);
+    small.fill(Qt::red);
+    QVERIFY(small.save(png));
+    CoverImageProvider provider;
+    QSize size;
+    QCOMPARE(provider.requestImage("f" + svg, &size, QSize(320, 480)).size(), QSize(320, 320));
+    QCOMPARE(size, QSize(320, 320));
+    QCOMPARE(provider.requestImage("f" + png, &size, QSize(320, 480)).size(), QSize(64, 64));
+    // A huge request is capped rather than drawn at any size asked.
+    QCOMPARE(provider.requestImage("f" + svg, &size, QSize(9000, 9000)).size(), QSize(64, 64));
+  }
 };
 QTEST_MAIN(CoverArtworkTests)
 #include "CoverArtworkTests.moc"

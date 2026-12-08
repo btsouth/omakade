@@ -504,6 +504,12 @@ import "Counts.js" as Counts
                           error: NativePortLibrary ? NativePortLibrary.errorText : "",
                           paths: NativePortLibrary ? NativePortLibrary.detectedPaths : [],
                           lastScan: NativePortLibrary ? NativePortLibrary.lastScan : 0 },
+                        { name: "GAME VIBES", source: "Game Vibes", enabled: Preferences.gameVibesEnabled,
+                          status: GameVibesLibrary ? GameVibesLibrary.statusText : "Unavailable",
+                          error: GameVibesLibrary ? GameVibesLibrary.errorText : "",
+                          paths: GameVibesLibrary ? GameVibesLibrary.detectedPaths : [],
+                          lastScan: GameVibesLibrary ? GameVibesLibrary.lastScan : 0,
+                          note: "Most Game Vibes games are played with a keyboard and mouse; their couch cards say Keyboard." },
                         { name: "DOLPHIN", enabled: Preferences.dolphinEnabled,
                           status: DolphinLibrary ? DolphinLibrary.statusText : "Unavailable",
                           error: DolphinLibrary ? DolphinLibrary.errorText : "",
@@ -629,6 +635,10 @@ import "Counts.js" as Counts
                                         Preferences.nativePortsEnabled = !Preferences.nativePortsEnabled
                                         nowEnabled = Preferences.nativePortsEnabled
                                         if (Preferences.nativePortsEnabled) NativePortLibrary.refresh()
+                                    } else if (modelData.name === "GAME VIBES") {
+                                        Preferences.gameVibesEnabled = !Preferences.gameVibesEnabled
+                                        nowEnabled = Preferences.gameVibesEnabled
+                                        if (Preferences.gameVibesEnabled) GameVibesLibrary.refresh()
                                     } else if (modelData.name === "DOLPHIN") {
                                         Preferences.dolphinEnabled = !Preferences.dolphinEnabled
                                         nowEnabled = Preferences.dolphinEnabled
@@ -674,6 +684,7 @@ import "Counts.js" as Counts
                                     else if (modelData.name === "LICHII") LichiiLibrary.refresh()
                                     else if (modelData.name === "KYTY") KytyLibrary.refresh()
                                     else if (modelData.name === "NATIVE PORTS") NativePortLibrary.refresh()
+                                    else if (modelData.name === "GAME VIBES" && GameVibesLibrary) GameVibesLibrary.refresh()
                                     else if (modelData.name === "DOLPHIN") DolphinLibrary.refresh()
                                     else if (modelData.name === "ROMM") RommLibrary.refresh()
                                     else RetroArchLibrary.refresh()
@@ -684,6 +695,17 @@ import "Counts.js" as Counts
                             Layout.fillWidth: true
                             text: displayStatus + (detail ? " · " + host.scanTime(modelData.lastScan) : "")
                             color: Theme.foreground
+                            font.family: Theme.fontFamily
+                            font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            objectName: "sourceNote"
+                            Layout.fillWidth: true
+                            visible: !!modelData.note
+                            text: modelData.note || ""
+                            textFormat: Text.PlainText
+                            color: Theme.mutedText
                             font.family: Theme.fontFamily
                             font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
                             wrapMode: Text.Wrap

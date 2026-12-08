@@ -88,6 +88,7 @@ struct Fixtures {
   bool heroicOwnedDispatchComplete = false;
   std::shared_ptr<std::atomic<int>> kytyRefreshes = std::make_shared<std::atomic<int>>(0);
   std::shared_ptr<std::atomic<int>> portRefreshes = std::make_shared<std::atomic<int>>(0);
+  std::shared_ptr<std::atomic<int>> vibesRefreshes = std::make_shared<std::atomic<int>>(0);
   std::unique_ptr<QTemporaryDir> relocationFixtureDirectory;
   std::unique_ptr<QStandardItemModel> relocationFixture;
   std::unique_ptr<QTemporaryDir> consoleFixture;

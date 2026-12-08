@@ -2,6 +2,7 @@
 
 #include "tracking/GameStop.h"
 #include "tracking/GameStopper.h"
+#include "tracking/WindowSession.h"
 
 #include <QObject>
 #include <QStringList>
@@ -50,6 +51,13 @@ public:
   // Snapshots and liveness for tests. Both default to procfs.
   void setSnapshotProvider(std::function<QVector<ProcessSnapshot>()> provider);
   void setLiveness(GameStop::Stopper::LivenessFn liveness);
+  // Games followed by their window, such as Game Vibes, as GameLauncher::trackedGames()
+  // publishes them. Stopping one closes its window; nothing of it is ever signalled.
+  using WindowSessionsFn = std::function<QVariantList()>;
+  // Closes one such window and says how that went. Defaults to WindowSession::close.
+  using WindowCloseFn = std::function<WindowSession::CloseResult(const QVariantMap& session)>;
+  void setWindowSessions(WindowSessionsFn sessions);
+  void setWindowCloser(WindowCloseFn closer);
 
   [[nodiscard]] bool busy() const { return m_busy; }
   [[nodiscard]] QString message() const { return m_message; }
@@ -63,6 +71,9 @@ public:
   // nothing is attributable, in which case notesFor says what is missing.
   Q_INVOKABLE QVariantList preview(const QVariantMap& game) const;
   Q_INVOKABLE QStringList notesFor(const QVariantMap& game) const;
+  // The line above a stop's targets. A followed window is only closed, never forced, so
+  // when every game is one the line says so.
+  Q_INVOKABLE static QString confirmHeading(const QVariantList& games);
   // Games with something to stop right now, each as {title, source, appId,
   // installation, lines}, for the global action and its confirmation.
   Q_INVOKABLE QVariantList liveGames() const;
@@ -90,6 +101,8 @@ signals:
 
 private:
   void beginStop(const QVector<GameStop::GameIdentity>& games);
+  // The followed window of this game, or empty.
+  [[nodiscard]] QVariantMap windowSessionFor(const QString& source, const QString& appId) const;
   void publish(const GameStopOutcome& outcome);
 
   std::shared_ptr<std::atomic_bool> m_discoveryCancel = std::make_shared<std::atomic_bool>(false);
@@ -97,6 +110,8 @@ private:
   bool m_scanning = false;
   bool m_refreshAgain = false;
   RowsProvider m_rows;
+  WindowSessionsFn m_windowSessions;
+  WindowCloseFn m_windowCloser;
   std::function<QVector<ProcessSnapshot>()> m_snapshot;
   GameStop::Stopper::LivenessFn m_liveness;
   ProcessProfileSet m_profiles;

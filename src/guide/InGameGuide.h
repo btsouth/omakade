@@ -87,6 +87,9 @@ private:
   void toast(const QString& title, const QString& detail = {});
   void finishClose(bool hide);
   void restoreWindow(std::function<void(bool)> done);
+  // Quit and force quit for a game followed by its window: both close the window, and
+  // nothing is ever signalled.
+  void quitWindow(bool force);
   // Steam reads the controllers itself, so it sees the Home press that opens the guide. With
   // its Guide Button Chords on, the default, it opens its overlay in the paused game, which
   // shows on resume. Omakade cannot take that press back, so it says once per game how to

@@ -126,6 +126,8 @@ QStringList BackupArchive::settingNames() {
           "kyty_auto",
           "native_ports_enabled",
           "native_ports_auto",
+          "game_vibes_enabled",
+          "game_vibes_auto",
           "shadps4_enabled",
           "cemu_enabled",
           "melonds_enabled",

@@ -2,6 +2,7 @@
 
 #include "launch/LaunchCommand.h"
 
+#include <QJsonArray>
 #include <QList>
 #include <QObject>
 #include <QProcessEnvironment>
@@ -39,6 +40,12 @@ public:
   // Sources whose games Omakade starts with a stored command: manual games, Kyty games and
   // installed native ports.
   [[nodiscard]] static bool isDirectSourceName(const QString& source);
+  // Sources whose games Omakade follows by their window, never by a process: Game Vibes,
+  // whose window may belong to the user's own browser. Nothing of theirs is ever signalled.
+  [[nodiscard]] static bool isWindowSessionSource(const QString& source);
+  // Sources whose library entry carries the command Omakade runs: the direct sources and
+  // the window session sources.
+  [[nodiscard]] static bool storesLaunchCommand(const QString& source);
   [[nodiscard]] static QString routeForReview(const QVariantMap& installation);
   [[nodiscard]] static QString effectivePath(const QVariantMap& installation,
                                              const QVariantMap& setup);
@@ -56,7 +63,13 @@ public:
   // True while a game process started by launch() is still alive. Games are started detached,
   // so this is polled from /proc rather than reported by QProcess.
   [[nodiscard]] bool gameRunning() const;
+  // Every game Omakade follows. A process carries its pid and start time; a window session
+  // carries kind "window", its window's address and class, and never a pid.
   [[nodiscard]] QVariantList trackedGames() const;
+  // How long a window session waits for its window before the launch counts as failed, and
+  // how often it reads the compositor's windows while one is followed.
+  void setWindowSessionTimeout(int milliseconds) { m_windowTimeoutMs = milliseconds; }
+  void setWindowPollInterval(int milliseconds) { m_windowTimer.setInterval(milliseconds); }
   // The process the last launch() started itself, or 0 when it handed off to another
   // client such as Steam, or started nothing.
   Q_INVOKABLE qint64 lastLaunchedPid() const { return m_lastLaunchedPid; }
@@ -216,6 +229,22 @@ private:
   bool startCommand(const LaunchCommand& command, bool track, const QString& workingDirectory = {},
                     const QProcessEnvironment& environment = QProcessEnvironment());
   void trackProcess(qint64 pid, bool watchEarlyExit, const QString& logPath);
+  bool launchWindowSession(const QString& source, const QString& id, const QString& launchTarget);
+  void pollWindowSessions();
+  void applyWindowClients(bool ok, const QJsonArray& clients);
+  struct WindowTracked {
+    QVariantMap installation;
+    QString address;
+    QString windowClass;
+    qint64 startedAt = 0;
+    qint64 deadlineMs = 0;
+    QString logPath;
+    qint64 logOffset = 0;
+  };
+  QList<WindowTracked> m_windowSessions;
+  QTimer m_windowTimer;
+  bool m_windowPolling = false;
+  int m_windowTimeoutMs = 20000;
   void pollTrackedProcesses();
   struct TrackedProcess {
     qint64 pid = 0;

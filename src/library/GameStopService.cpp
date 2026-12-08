@@ -3,6 +3,7 @@
 #include "sources/steam/SteamScanner.h"
 #include "tracking/ProcFs.h"
 
+#include <algorithm>
 #include <QCoreApplication>
 #include <QFutureWatcher>
 #include <QHash>
@@ -64,6 +65,33 @@ GameStopService::GameStopService(QObject* parent) : QObject(parent) {
   m_liveness = [](qint64 pid, qint64 procStart) { return ProcFs::processAlive(pid, procStart); };
   m_ownSink = std::make_shared<GameStop::SystemSignalSink>();
   m_sink = m_ownSink.get();
+  m_windowCloser = [](const QVariantMap& session) {
+    return WindowSession::close(session.value(QStringLiteral("address")).toString(),
+                                session.value(QStringLiteral("source")).toString(), 3000);
+  };
+}
+
+void GameStopService::setWindowSessions(WindowSessionsFn sessions) { m_windowSessions = std::move(sessions); }
+
+void GameStopService::setWindowCloser(WindowCloseFn closer) {
+  if (closer) m_windowCloser = std::move(closer);
+}
+
+QVariantMap GameStopService::windowSessionFor(const QString& source, const QString& appId) const {
+  if (!m_windowSessions || !WindowSession::isWindowSessionSource(source)) return {};
+  for (const QVariant& value : m_windowSessions()) {
+    const QVariantMap session = value.toMap();
+    if (WindowSession::isWindowSession(session) &&
+        session.value(QStringLiteral("source")).toString() == source &&
+        session.value(QStringLiteral("appId")).toString() == appId &&
+        WindowSession::validAddress(session.value(QStringLiteral("address")).toString()))
+      return session;
+  }
+  return {};
+}
+
+namespace {
+const QString kWindowLine = QStringLiteral("Close the Game Vibes window. Nothing else is closed.");
 }
 
 GameStopService::~GameStopService() {
@@ -106,6 +134,14 @@ GameStop::GameIdentity GameStopService::identityFor(const QVariantMap& game) {
   identity.runner = mapString(game, QStringLiteral("runner"));
   identity.flatpak = game.value(QStringLiteral("flatpak")).toBool();
   const QString launchTarget = mapString(game, QStringLiteral("launchTarget"));
+  // Followed by its window alone: its folder, its launcher and the browser that shows it
+  // are never attributed to it, so no process can be signalled for it.
+  if (WindowSession::isWindowSessionSource(source)) {
+    identity.installPath.clear();
+    identity.runner.clear();
+    identity.flatpak = false;
+    return identity;
+  }
 
   if (isEmulatorSource(source)) {
     identity.emulator = source;
@@ -150,10 +186,23 @@ QVariantList GameStopService::linesFor(const GameStop::GameIdentity& game) const
 }
 
 QVariantList GameStopService::preview(const QVariantMap& game) const {
+  const QString source = mapString(game, QStringLiteral("source"));
+  if (WindowSession::isWindowSessionSource(source))
+    return windowSessionFor(source, mapString(game, QStringLiteral("appId"))).isEmpty() ? QVariantList{}
+                                                                                       : QVariantList{kWindowLine};
   return linesFor(identityFor(game));
 }
 
+QString GameStopService::confirmHeading(const QVariantList& games) {
+  const bool windowsOnly = !games.isEmpty() && std::all_of(games.cbegin(), games.cend(), [](const QVariant& game) {
+    return WindowSession::isWindowSessionSource(game.toMap().value(QStringLiteral("source")).toString());
+  });
+  return windowsOnly ? QStringLiteral("Omakade will close:")
+                     : QStringLiteral("These processes will be asked to close, and forced after a few seconds if they do not:");
+}
+
 QStringList GameStopService::notesFor(const QVariantMap& game) const {
+  if (WindowSession::isWindowSessionSource(mapString(game, QStringLiteral("source")))) return {};
   const GameStop::Plan plan = GameStop::plan(identityFor(game), m_snapshot(), m_profiles, m_guards);
   return plan.notes;
 }
@@ -161,14 +210,33 @@ QStringList GameStopService::notesFor(const QVariantMap& game) const {
 namespace {
 QVariantList findLiveGames(const QVariantList& rows, const QVector<ProcessSnapshot>& processes,
                           const ProcessProfileSet& profiles, const GameStop::Guards& guards,
-                          const std::shared_ptr<std::atomic_bool>& cancelled = {}) {
+                          const std::shared_ptr<std::atomic_bool>& cancelled = {},
+                          const QVariantList& windowSessions = {}) {
   QVariantList games;
+  // A followed window is live while it is followed; its row comes first, and never reaches
+  // the process attribution below.
+  for (const QVariant& entry : rows) {
+    const QVariantMap row = entry.toMap();
+    const QString source = row.value(QStringLiteral("source")).toString();
+    if (!WindowSession::isWindowSessionSource(source)) continue;
+    for (const QVariant& value : windowSessions) {
+      const QVariantMap session = value.toMap();
+      if (session.value(QStringLiteral("source")).toString() != source ||
+          session.value(QStringLiteral("appId")).toString() != row.value(QStringLiteral("appId")).toString())
+        continue;
+      QVariantMap game = row;
+      game.insert(QStringLiteral("lines"), QVariantList{kWindowLine});
+      games.append(game);
+      break;
+    }
+  }
   QSet<QString> seen;
   QSet<QString> shownScopes;
   const auto emulatorMatches = ProcessMatcher::match(processes, profiles);
   for (const QVariant& entry : rows) {
     if (cancelled && cancelled->load()) return {};
     const QVariantMap row = entry.toMap();
+    if (WindowSession::isWindowSessionSource(row.value(QStringLiteral("source")).toString())) continue;
     const GameStop::GameIdentity identity = GameStopService::identityFor(row);
     const QString key = identity.source + QLatin1Char('\n') + identity.appId;
     if (seen.contains(key)) {
@@ -203,7 +271,9 @@ QVariantList findLiveGames(const QVariantList& rows, const QVector<ProcessSnapsh
 } // namespace
 
 QVariantList GameStopService::liveGames() const {
-  return m_rows ? findLiveGames(m_rows(), m_snapshot(), m_profiles, m_guards) : QVariantList{};
+  return m_rows ? findLiveGames(m_rows(), m_snapshot(), m_profiles, m_guards, {},
+                                m_windowSessions ? m_windowSessions() : QVariantList{})
+                : QVariantList{};
 }
 
 void GameStopService::refreshLiveGames(bool afterCurrent) {
@@ -218,6 +288,7 @@ void GameStopService::refreshLiveGames(bool afterCurrent) {
   const auto profiles = m_profiles;
   const auto guards = m_guards;
   const auto cancelled = m_discoveryCancel;
+  const QVariantList windowSessions = m_windowSessions ? m_windowSessions() : QVariantList{};
   m_scanning = true;
   emit liveGamesChanged();
   auto* watcher = new QFutureWatcher<QVariantList>(this);
@@ -233,9 +304,9 @@ void GameStopService::refreshLiveGames(bool afterCurrent) {
     m_runningGames = result;
     emit liveGamesChanged();
   });
-  watcher->setFuture(QtConcurrent::run([rows, snapshot, profiles, guards, cancelled] {
+  watcher->setFuture(QtConcurrent::run([rows, snapshot, profiles, guards, cancelled, windowSessions] {
     if (cancelled->load()) return QVariantList{};
-    return findLiveGames(rows, snapshot(), profiles, guards, cancelled);
+    return findLiveGames(rows, snapshot(), profiles, guards, cancelled, windowSessions);
   }));
 }
 
@@ -252,7 +323,9 @@ bool GameStopService::stop(const QVariantMap& game) {
     return false;
   }
   const GameStop::GameIdentity identity = identityFor(game);
-  if (GameStop::plan(identity, m_snapshot(), m_profiles, m_guards).isEmpty()) {
+  if (WindowSession::isWindowSessionSource(identity.source)) {
+    if (windowSessionFor(identity.source, identity.appId).isEmpty()) return false;
+  } else if (GameStop::plan(identity, m_snapshot(), m_profiles, m_guards).isEmpty()) {
     return false;
   }
   beginStop(QVector<GameStop::GameIdentity>{identity});
@@ -301,6 +374,12 @@ void GameStopService::beginStop(const QVector<GameStop::GameIdentity>& games) {
   GameStop::SignalSink* sink = m_sink;
   const int gracePeriodMs = m_gracePeriodMs;
   const std::shared_ptr<std::atomic_bool> cancel = m_cancel;
+  // Each followed window to close, by game, read here on the interface thread.
+  QHash<int, QVariantMap> windows;
+  for (qsizetype at = 0; at < games.size(); ++at)
+    if (WindowSession::isWindowSessionSource(games.at(at).source))
+      windows.insert(int(at), windowSessionFor(games.at(at).source, games.at(at).appId));
+  const WindowCloseFn closeWindow = m_windowCloser;
 
   auto* watcher = new QFutureWatcher<GameStopOutcome>(this);
   connect(watcher, &QFutureWatcher<GameStopOutcome>::finished, this, [this, watcher] {
@@ -309,14 +388,33 @@ void GameStopService::beginStop(const QVector<GameStop::GameIdentity>& games) {
     publish(outcome);
   });
   watcher->setFuture(QtConcurrent::run(
-      [games, snapshot, liveness, profiles, guards, sink, ownedSink, gracePeriodMs, cancel] {
+      [games, snapshot, liveness, profiles, guards, sink, ownedSink, gracePeriodMs, cancel, windows, closeWindow] {
         GameStopOutcome outcome;
         bool signalledAnything = false;
         bool failed = false;
         QSet<QString> handledTargets;
 
-        for (const GameStop::GameIdentity& game : games) {
+        for (qsizetype at = 0; at < games.size(); ++at) {
+          const GameStop::GameIdentity& game = games.at(at);
           if (cancel->load()) break;
+          // A followed window is closed, and that is all: its process may be the user's own
+          // browser, so it is never part of a plan and never signalled.
+          if (WindowSession::isWindowSessionSource(game.source)) {
+            const QVariantMap session = windows.value(int(at));
+            if (!game.title.isEmpty()) outcome.lines.append(game.title);
+            const auto closed = session.isEmpty() ? WindowSession::CloseResult::NotFound : closeWindow(session);
+            if (closed == WindowSession::CloseResult::Closed) {
+              signalledAnything = true;
+              outcome.lines.append(QStringLiteral("The Game Vibes window closed."));
+            } else if (closed == WindowSession::CloseResult::NotFound) {
+              outcome.lines.append(QStringLiteral("The Game Vibes window was already closed."));
+            } else {
+              signalledAnything = signalledAnything || closed == WindowSession::CloseResult::StillOpen;
+              failed = true;
+              outcome.lines.append(QStringLiteral("The Game Vibes window is still open."));
+            }
+            continue;
+          }
           GameStop::Plan plan = GameStop::plan(game, snapshot(), profiles, guards);
           for (qsizetype i = plan.targets.size(); i-- > 0;) {
             const auto& target = plan.targets.at(i);

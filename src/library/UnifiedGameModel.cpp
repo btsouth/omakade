@@ -335,7 +335,7 @@ QVector<ReviewAvailability::Entry> UnifiedGameModel::reviewAvailabilitySnapshot(
       entry.path = GameLauncher::effectivePath(installation, setup);
       entry.sourceError = m_sourceErrors.value(entry.source);
       entry.emulator = GameLauncher::isEmulatorSourceName(entry.source);
-      entry.manual = GameLauncher::isDirectSourceName(entry.source);
+      entry.manual = GameLauncher::storesLaunchCommand(entry.source);
       const QVariant installed = index.data(GameRoles::Installed);
       entry.installedKnown = installed.isValid();
       entry.installed = installed.toBool();
@@ -459,6 +459,9 @@ QVariant UnifiedGameModel::data(const QModelIndex& index, int role) const {
     if(!path.isEmpty()) return path;
   }
   if (role == GameRoles::MetadataKey) return gameKey(source);
+  // Only Game Vibes says this; every other source's games take any input.
+  if (role == GameRoles::KeyboardOnly)
+    return source.model->index(source.row, 0).data(role).toBool();
   if (role == GameRoles::NeedsIdentification) {
     const auto metadata = m_metadata ? m_metadata->entry(gameKey(source)) : QVariantMap{};
     const auto sourceIndex = source.model->index(source.row, 0);
@@ -679,6 +682,7 @@ QHash<int, QByteArray> UnifiedGameModel::roleNames() const {
   roles.insert(GameRoles::Installed, "installed");
   roles.insert(GameRoles::System, "system");
   roles.insert(GameRoles::IsPortal, "isPortal");
+  roles.insert(GameRoles::KeyboardOnly, "keyboardOnly");
   return roles;
 }
 
@@ -845,7 +849,7 @@ QVariantList UnifiedGameModel::installations(int row) const {
     bool available = (!installation.contains(QStringLiteral("installed")) ||
                             installation.value(QStringLiteral("installed")).toBool()) &&
                            (installPath.isEmpty() || GameLauncher::contentAvailable(installPath));
-    if (available && GameLauncher::isDirectSourceName(installation.value(QStringLiteral("source")).toString())) {
+    if (available && GameLauncher::storesLaunchCommand(installation.value(QStringLiteral("source")).toString())) {
       QString executable, directory, error;
       QStringList arguments;
       available = ManualGameModel::validateLaunch(installation.value(QStringLiteral("launchTarget")).toString(),

@@ -9,6 +9,14 @@
   manual games, get Omarchy's game window rules: the screen stays awake while they are
   fullscreen and the touchpad keeps working while you type. Steam, Heroic, Lutris,
   Faugus and Xodus Nexus games are left to their launchers.
+- Omarchy's Game Vibes games, shipped and your own in `~/Games/vibes`, appear in the library
+  with their icons and open in Game Vibes Studio. Omakade follows the Studio window: the
+  in-game guide shows the game, and Quit and Stop close that window and nothing else,
+  since it may be your own browser.
+- Game Vibes games played with a keyboard show a Keyboard label on their Game Mode cards.
+- Vector covers are drawn sharp at the card's size, and icons are shown whole instead of
+  cropped.
+- Backups now name the Kyty and native ports settings when they differ.
 
 ## 1.19.2
 

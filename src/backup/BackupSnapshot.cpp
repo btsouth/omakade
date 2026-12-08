@@ -71,6 +71,7 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
       {"shadps4_games", "'shadPS4'", "game_id", "COALESCE(flatpak_app_id, '')"},
       {"kyty_games", "'Kyty'", "game_id", "''"},
       {"native_port_games", "'Ports'", "game_id", "''"},
+      {"game_vibes_games", "'Game Vibes'", "game_id", "''"},
       {"manual_games", "'Manual'", "id", "''", "WHERE active = 1"}};
   for (const auto& source : sources) {
     if (!tables.contains(source.table))

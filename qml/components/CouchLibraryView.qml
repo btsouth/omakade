@@ -42,6 +42,7 @@ FocusScope {
         { label: "LICHII", value: "Lichii", enabled: Preferences.lichiiEnabled, scanner: LichiiLibrary },
         { label: "KYTY", value: "Kyty", enabled: Preferences.kytyEnabled, scanner: KytyLibrary },
         { label: "PORTS", value: "Ports", enabled: Preferences.nativePortsEnabled, scanner: NativePortLibrary },
+        { label: "GAME VIBES", value: "Game Vibes", enabled: Preferences.gameVibesEnabled, scanner: GameVibesLibrary },
         { label: "DOLPHIN", value: "Dolphin", enabled: Preferences.dolphinEnabled, scanner: DolphinLibrary },
         // Manual games always have a model, so this matches the desktop button directly.
         { label: "MANUAL", value: "Manual", enabled: !!ManualLibrary && ManualLibrary.count > 0 }
@@ -901,6 +902,7 @@ FocusScope {
             required property string completionStatus
             required property color accentStart
             required property color accentEnd
+            required property bool keyboardOnly
 
             width: 160 * root.uiScale
             height: gameStrip.height
@@ -908,7 +910,7 @@ FocusScope {
             Accessible.name: title
             Accessible.description: GameAccessibility.cardDescription({
                 source: source || subtitle, favorite: favorite,
-                completionStatus: completionStatus, installed: installed
+                completionStatus: completionStatus, installed: installed, keyboardOnly: keyboardOnly
             })
             Accessible.role: Accessible.ListItem
             Accessible.onPressAction: if (index >= 0) root.gameActivated(index)
@@ -958,6 +960,37 @@ FocusScope {
                     color: Qt.alpha(Theme.brightForeground, 0.86)
                     font.family: Theme.fontFamily
                     font.pixelSize: 42 * root.uiScale
+                }
+
+                // Keyboard and mouse only, such as most Game Vibes games: said before it is
+                // launched with a pad in hand. The guide's Quit still gets a pad user out.
+                Rectangle {
+                    objectName: "couchKeyboardBadgeA"
+                    visible: card.keyboardOnly
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 8 * root.uiScale
+                    height: (UiMetrics.caption + 10) * root.uiScale
+                    width: keyboardLabelA.implicitWidth + 18 * root.uiScale
+                    radius: height / 2
+                    // Opaque, like the desktop status pill, so it reads on any artwork.
+                    color: Theme.darkerBackground
+                    border.color: Qt.alpha(Theme.brightForeground, 0.20)
+                    Text {
+                        id: keyboardLabelA
+                        anchors.centerIn: parent
+                        text: "KEYBOARD"
+                        textFormat: Text.PlainText
+                        color: {
+                            Theme.brightForeground
+                            Theme.darkerBackground
+                            return Theme.readableOn(Theme.darkerBackground)
+                        }
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.caption * root.uiScale
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.5
+                    }
                 }
 
                 Rectangle {
@@ -1125,6 +1158,7 @@ FocusScope {
             required property string completionStatus
             required property color accentStart
             required property color accentEnd
+            required property bool keyboardOnly
 
             readonly property bool current: gameGrid.currentIndex === index
 
@@ -1137,7 +1171,8 @@ FocusScope {
             Accessible.name: title
             Accessible.description: GameAccessibility.cardDescription({
                 source: source || subtitle, playtime: hours > 0 ? hours + "h" : "", rating: rating,
-                favorite: favorite, completionStatus: completionStatus, installed: installed
+                favorite: favorite, completionStatus: completionStatus, installed: installed,
+                keyboardOnly: keyboardOnly
             })
             Accessible.role: Accessible.ListItem
             Accessible.onPressAction: if (index >= 0) root.gameActivated(index)
@@ -1208,6 +1243,37 @@ FocusScope {
                     color: Qt.alpha(Theme.brightForeground, 0.88)
                     font.family: Theme.fontFamily
                     font.pixelSize: 48 * root.uiScale
+                }
+
+                // Keyboard and mouse only, such as most Game Vibes games: said before it is
+                // launched with a pad in hand. The guide's Quit still gets a pad user out.
+                Rectangle {
+                    objectName: "couchKeyboardBadgeB"
+                    visible: gridCard.keyboardOnly
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.margins: 8 * root.uiScale
+                    height: (UiMetrics.caption + 10) * root.uiScale
+                    width: keyboardLabelB.implicitWidth + 18 * root.uiScale
+                    radius: height / 2
+                    // Opaque, like the desktop status pill, so it reads on any artwork.
+                    color: Theme.darkerBackground
+                    border.color: Qt.alpha(Theme.brightForeground, 0.20)
+                    Text {
+                        id: keyboardLabelB
+                        anchors.centerIn: parent
+                        text: "KEYBOARD"
+                        textFormat: Text.PlainText
+                        color: {
+                            Theme.brightForeground
+                            Theme.darkerBackground
+                            return Theme.readableOn(Theme.darkerBackground)
+                        }
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.caption * root.uiScale
+                        font.weight: Font.Bold
+                        font.letterSpacing: 0.5
+                    }
                 }
 
                 Rectangle {

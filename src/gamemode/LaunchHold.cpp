@@ -2,6 +2,7 @@
 
 #include "launch/GameLauncher.h"
 #include "launch/SteamLauncher.h"
+#include "tracking/WindowSession.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -197,6 +198,7 @@ LaunchHoldTarget LaunchHold::targetFor(const QVariantMap& game) {
   target.installPath = game.value(QStringLiteral("installPath")).toString();
   target.directProcess = GameLauncher::isDirectSourceName(source) ||
                          GameLauncher::isEmulatorSourceName(source);
+  if (GameLauncher::isWindowSessionSource(source)) target.windowSource = source;
   // Xodus Nexus starts a game from a copy of its folder, so only the prefix places it.
   const QString prefix = game.value(QStringLiteral("launchTarget")).toString();
   if (source == QStringLiteral("Xodus Nexus") && !prefix.isEmpty())
@@ -334,6 +336,7 @@ SteamPromptState LaunchHold::readSteamPrompt(const QString& appId, const QDateTi
 
 bool LaunchHold::isGameWindow(const GameModeHeldWindow& window, const LaunchHoldTarget& target,
                               const ProcessLookup& lookup) {
+  if (!target.windowSource.isEmpty()) return WindowSession::matchesClass(window.windowClass, target.windowSource);
   const bool steam = !target.steamAppId.isEmpty() && target.steamAppId != QStringLiteral("0");
   const QFileInfo install(target.installPath);
   const bool hasInstall = !target.installPath.isEmpty() && install.exists();
@@ -473,6 +476,17 @@ void LaunchHold::scan() {
           scan.steam = steamPrompt(target.steamAppId, begun);
         scan.ok = compositor->heldWindows(&scan.windows, nullptr);
         scan.windows.removeIf([&](const auto& window) { return ignored.contains(window.address); });
+        // Game Vibes switches its open window to the game instead of opening another, so
+        // that window is the game, held or not.
+        if (!target.windowSource.isEmpty()) {
+          QVector<GameModeHeldWindow> open;
+          if (scan.ok && compositor->openWindows(&open, nullptr))
+            for (const auto& window : std::as_const(open))
+              if (isGameWindow(window, target, lookup)) {
+                scan.game = window.address;
+                return scan;
+              }
+        }
         for (const auto& window : std::as_const(scan.windows)) {
           if (isGameWindow(window, target, lookup)) {
             scan.game = window.address;

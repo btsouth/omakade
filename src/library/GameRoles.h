@@ -61,6 +61,8 @@ enum Role {
   // An installed game whose library drive is unplugged or unreadable. The source keeps it and
   // review availability reports it as disconnected storage.
   StorageUnavailable,
+  // A game that reads only the keyboard and mouse. Couch views label its card.
+  KeyboardOnly,
 };
 
 inline QString formatPlaytime(qint64 seconds) {
@@ -115,6 +117,7 @@ inline QHash<int, QByteArray> names() {
       {Popularity, "popularity"},
       {ReviewReasons, "reviewReasons"},
       {ReasonDetails, "reasonDetails"},
+      {KeyboardOnly, "keyboardOnly"},
   };
 }
 } // namespace GameRoles

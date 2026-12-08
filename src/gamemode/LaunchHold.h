@@ -27,6 +27,10 @@ struct LaunchHoldTarget {
   // A prefix only this game runs in, as Xodus Nexus gives each game. Any program in it
   // is the game, wherever it runs from.
   QString winePrefix;
+  // A game followed by its window, such as Game Vibes: its window is the one this source's
+  // class names, wherever it opens, and an open one is the game at once. Never matched by
+  // a process: the window may be the user's own browser.
+  QString windowSource;
 };
 
 // What Steam's launch of the game is waiting on, from Steam's own log.

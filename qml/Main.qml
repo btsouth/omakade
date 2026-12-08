@@ -113,6 +113,7 @@ ApplicationWindow {
                                             || (LichiiLibrary ? LichiiLibrary.scanning : false)
                                             || (KytyLibrary ? KytyLibrary.scanning : false)
                                             || (NativePortLibrary ? NativePortLibrary.scanning : false)
+                                            || (GameVibesLibrary ? GameVibesLibrary.scanning : false)
                                             || (BattleNetLibrary ? BattleNetLibrary.scanning : false)
                                             || (XodusLibrary ? XodusLibrary.scanning : false)
     readonly property int ownedGameCount: SteamAccount
@@ -686,6 +687,7 @@ ApplicationWindow {
         if (LichiiLibrary && Preferences.lichiiEnabled) LichiiLibrary.refresh()
         if (KytyLibrary && Preferences.kytyEnabled) KytyLibrary.refresh()
         if (NativePortLibrary && Preferences.nativePortsEnabled) NativePortLibrary.refresh()
+        if (GameVibesLibrary && Preferences.gameVibesEnabled) GameVibesLibrary.refresh()
         if (DolphinLibrary && Preferences.dolphinEnabled) DolphinLibrary.refresh()
         if (BattleNetLibrary && Preferences.battleNetEnabled) BattleNetLibrary.refresh()
         if (XodusLibrary && Preferences.xodusEnabled) XodusLibrary.refresh()
@@ -1722,6 +1724,7 @@ ApplicationWindow {
             "Xenia": [XeniaLibrary, "xeniaDetected"], "Lichii": [LichiiLibrary, "lichiiDetected"],
             "Kyty": [KytyLibrary, "detected"],
             "Ports": [NativePortLibrary, "detected"], "Battle.net": [BattleNetLibrary, "battleNetDetected"],
+            "Game Vibes": [GameVibesLibrary, "detected"],
             "Xodus Nexus": [XodusLibrary, "xodusDetected"]
         }
         const entry = sources[source]
@@ -1854,13 +1857,13 @@ ApplicationWindow {
                 launchFeedback.cancel()
             }
             root.showLaunchClosed(root.launchTitles[root.launchTitleKey(game.source, game.appId)] || "",
-                                  game.logPath || "")
+                                  game.logPath || "", game.reason === "notOpened" ? (game.message || "") : "")
         }
     }
 
     // Says a game closed right after it started, with its log. A Starting screen still
     // waiting for that game would wait for nothing, so it ends.
-    function showLaunchClosed(title, logPath) {
+    function showLaunchClosed(title, logPath, notOpened) {
         if (LaunchHold.active && LaunchHold.title === title) LaunchHold.cancel()
         if (LaunchWatch.active && LaunchWatch.title === title) LaunchWatch.cancel()
         const current = root.activeFocusItem
@@ -1868,6 +1871,7 @@ ApplicationWindow {
             ? current : libraryMoreButton
         launchClosedNotice.gameTitle = title
         launchClosedNotice.logPath = logPath
+        launchClosedNotice.notOpened = notOpened || ""
         if (launchClosedNotice.opened) launchClosedNotice.close()
         launchClosedNotice.open()
     }
@@ -2816,6 +2820,8 @@ ApplicationWindow {
                             ? "Kyty was not found"
                             : root.emptySourceFilter === "Ports" && NativePortLibrary && !NativePortLibrary.detected
                             ? "No native ports were found"
+                            : root.emptySourceFilter === "Game Vibes" && GameVibesLibrary && !GameVibesLibrary.detected
+                            ? "Game Vibes was not found"
                             : root.emptySourceFilter === "Dolphin" && DolphinLibrary && !DolphinLibrary.dolphinDetected
                             ? "Dolphin was not found"
                             : root.emptySourceFilter === "Battle.net" && BattleNetLibrary && !BattleNetLibrary.battleNetDetected
@@ -2867,6 +2873,8 @@ ApplicationWindow {
                               ? KytyLibrary.errorText
                               : root.emptySourceFilter === "Ports" && NativePortLibrary && NativePortLibrary.errorText.length > 0
                               ? NativePortLibrary.errorText
+                              : root.emptySourceFilter === "Game Vibes" && GameVibesLibrary && GameVibesLibrary.errorText.length > 0
+                              ? GameVibesLibrary.errorText
                               : root.emptySourceFilter === "Dolphin" && DolphinLibrary && DolphinLibrary.errorText.length > 0
                               ? DolphinLibrary.errorText
                               : root.emptySourceFilter === "GOG" && HeroicLibrary && HeroicLibrary.errorText.length > 0
@@ -3944,6 +3952,24 @@ ApplicationWindow {
                 }
             }
             GlassButton {
+                id: gameVibesSourceButton
+                objectName: "gameVibesSourceButton"
+                text: "GAME VIBES"
+                compact: true
+                visible: root.sourceListed("Game Vibes", Preferences.gameVibesEnabled, GameVibesLibrary)
+                property string sourceName: "Game Vibes"
+                selectable: true
+                selected: Library.sourceFilters.indexOf("Game Vibes") >= 0
+                onClicked: {
+                    Library.sourceFilters = ["Game Vibes"]
+                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                }
+                onSecondaryClicked: {
+                    Library.toggleSource("Game Vibes")
+                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                }
+            }
+            GlassButton {
                 id: dolphinSourceButton
                 objectName: "dolphinSourceButton"
                 text: "DOLPHIN"
@@ -4309,10 +4335,13 @@ ApplicationWindow {
         objectName: "launchClosedNotice"
         property string gameTitle: ""
         property string logPath: ""
+        // Set when a game followed by its window, such as Game Vibes, never showed one: what
+        // its launcher printed, or a plain sentence.
+        property string notOpened: ""
         readonly property real textScale: root.couchMode ? Math.max(1, Math.min(2, root.height / 900)) : 1
         host: root
         anchorItem: libraryMoreButton
-        title: "GAME CLOSED"
+        title: notOpened ? "GAME DID NOT OPEN" : "GAME CLOSED"
         fixedHeader: true
         showHeaderCloseButton: false
         headerTextScale: textScale
@@ -4324,7 +4353,7 @@ ApplicationWindow {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: (launchClosedNotice.gameTitle || "The game") + " closed right after starting."
+            text: launchClosedNotice.notOpened || ((launchClosedNotice.gameTitle || "The game") + " closed right after starting.")
             color: Theme.foreground
             font.family: Theme.fontFamily
             font.pixelSize: UiMetrics.body * launchClosedNotice.textScale
@@ -4335,7 +4364,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: launchClosedNotice.logPath
-                  ? "Its log has what it printed before it closed."
+                  ? (launchClosedNotice.notOpened ? "Its log has what Game Vibes printed."
+                                                  : "Its log has what it printed before it closed.")
                   : "Omakade could not keep a log for it."
             color: Theme.mutedText
             font.family: Theme.fontFamily

@@ -104,7 +104,11 @@ installed.
 Paths under `~/.config` and `~/.local/share` follow `XDG_CONFIG_HOME` and
 `XDG_DATA_HOME` when you set them. Kyty and native ports have their own folders; see
 [Kyty and native ports](GUIDE.md#kyty-and-native-ports) and
-[Native ports](NATIVE-PORTS.md).
+[Native ports](NATIVE-PORTS.md). Game Vibes reads `$OMARCHY_PATH/default/games/vibes`
+(`/usr/share/omarchy` when `OMARCHY_PATH` is unset) and `~/Games/vibes`, and needs
+`omarchy-games-vibes-launch` from Omarchy 4.6 or later. When a Game Vibes game does not
+open, the message and its log in `~/.local/state/omakade/launch-logs` show what Game
+Vibes printed; [Game Vibes](GUIDE.md#game-vibes) covers what Omakade can see.
 
 A Flatpak emulator can only open games in folders its sandbox can read. If a game
 is listed but will not start, grant the Flatpak access to that folder, for example

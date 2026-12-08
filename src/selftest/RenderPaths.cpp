@@ -107,6 +107,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   ControllerInput& controller = *app.controller;
   LauncherGameModel*& kytyLibrary = *app.kytyLibrary;
   LauncherGameModel*& nativePortLibrary = *app.nativePortLibrary;
+  LauncherGameModel*& gameVibesLibrary = *app.gameVibesLibrary;
   QString& libraryDatabasePath = *app.libraryDatabasePath;
   ManualGameModel& manualGames = *app.manualGames;
   UnifiedGameModel& unifiedGames = *app.unifiedGames;
@@ -132,6 +133,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   bool& heroicOwnedDispatchComplete = harness.fixtures.heroicOwnedDispatchComplete;
   std::shared_ptr<std::atomic<int>>& kytyRefreshes = harness.fixtures.kytyRefreshes;
   std::shared_ptr<std::atomic<int>>& portRefreshes = harness.fixtures.portRefreshes;
+  std::shared_ptr<std::atomic<int>>& vibesRefreshes = harness.fixtures.vibesRefreshes;
   std::unique_ptr<QTemporaryDir>& relocationFixtureDirectory = harness.fixtures.relocationFixtureDirectory;
   std::unique_ptr<QStandardItemModel>& relocationFixture = harness.fixtures.relocationFixture;
     if (sourceRescanFixture) {
@@ -141,30 +143,33 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       auto phase = std::make_shared<int>(0);
       auto ticks = std::make_shared<int>(0);
       QObject::connect(check, &QTimer::timeout, quickWindow,
-                       [&, quickWindow, check, phase, ticks, kytyRefreshes, portRefreshes] {
+                       [&, quickWindow, check, phase, ticks, kytyRefreshes, portRefreshes, vibesRefreshes] {
         if (++*ticks > 150) {
           qCritical() << "Source rescan fixture timed out";
           application.exit(EXIT_FAILURE);
           check->stop();
           return;
         }
-        if (kytyLibrary->scanning() || nativePortLibrary->scanning()) return;
+        if (kytyLibrary->scanning() || nativePortLibrary->scanning() || gameVibesLibrary->scanning()) return;
         const int expectedKyty = *phase >= 1 ? 1 : 0;
         const int expectedPorts = *phase >= 2 ? 1 : 0;
-        if (kytyRefreshes->load() != expectedKyty || portRefreshes->load() != expectedPorts) {
+        const int expectedVibes = *phase >= 3 ? 1 : 0;
+        if (kytyRefreshes->load() != expectedKyty || portRefreshes->load() != expectedPorts ||
+            vibesRefreshes->load() != expectedVibes) {
           qCritical() << "Global rescan ignored source enablement" << *phase
-                      << kytyRefreshes->load() << portRefreshes->load();
+                      << kytyRefreshes->load() << portRefreshes->load() << vibesRefreshes->load();
           application.exit(EXIT_FAILURE);
           check->stop();
           return;
         }
-        if (*phase == 3) {
+        if (*phase == 4) {
           quickWindow->setProperty("sourceRescanComplete", true);
           check->stop();
           return;
         }
         preferences.setKytyEnabled(*phase == 0);
         preferences.setNativePortsEnabled(*phase == 1);
+        preferences.setGameVibesEnabled(*phase == 2);
         ++*phase;
         if (!QMetaObject::invokeMethod(quickWindow, "rescanLibraries")) {
           application.exit(EXIT_FAILURE);
@@ -3026,7 +3031,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       }
     }
     const auto render = [quickWindow, screenshotPath, renderOverlay, &application, &controller,
-                         heroicOwnedFixture, &heroicOwnedDispatchComplete] {
+                         heroicOwnedFixture, &heroicOwnedDispatchComplete, &library] {
       if (renderOverlay == "source-rescan" &&
           !quickWindow->property("sourceRescanComplete").toBool()) {
         qCritical() << "Source rescan enablement checks did not complete";
@@ -3605,6 +3610,31 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           ++tiles;
         }
         if (tiles != 6) { qCritical() << "Home tiles did not load" << tiles; application.exit(EXIT_FAILURE); return; }
+      }
+      if (renderOverlay == QStringLiteral("game-vibes")) {
+        // Every Game Vibes game is listed, and in couch views a keyboard game says so on its
+        // card while a controller game does not.
+        int games = 0, keyboard = 0;
+        for (int row = 0; row < library.rowCount(); ++row) {
+          const QModelIndex index = library.index(row, 0);
+          if (index.data(GameRoles::Source).toString() != QStringLiteral("Game Vibes")) continue;
+          ++games;
+          keyboard += index.data(GameRoles::KeyboardOnly).toBool() ? 1 : 0;
+        }
+        int shownBadges = 0, hiddenBadges = 0;
+        const auto countBadges = [&](auto&& self, QQuickItem* item) -> void {
+          if (item->objectName().startsWith(QStringLiteral("couchKeyboardBadge")))
+            (item->isVisible() ? shownBadges : hiddenBadges)++;
+          for (auto* child : item->childItems()) self(self, child);
+        };
+        countBadges(countBadges, quickWindow->contentItem());
+        const bool couch = quickWindow->property("couchMode").toBool();
+        if (games < 2 || keyboard < 1 || keyboard >= games ||
+            (couch && (shownBadges < 1 || hiddenBadges < 1)) || (!couch && shownBadges != 0)) {
+          qCritical() << "Game Vibes games or their keyboard labels are missing" << couch << games
+                      << keyboard << shownBadges << hiddenBadges;
+          application.exit(EXIT_FAILURE); return;
+        }
       }
       // A run that was asked for a card and not for a screenshot ends when the card has been
       // written, so there is nothing to grab here and no reason to end the run early.

@@ -7,6 +7,7 @@
 #include "tracking/SessionDatabase.h"
 #include "tracking/SteamInstalls.h"
 #include "tracking/ProcFs.h"
+#include "tracking/WindowSession.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -74,11 +75,24 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     QFile comm("/proc/" + pid + "/comm");
     if (comm.open(QIODevice::ReadOnly) && QList<QByteArray>{"hyprlock", "swaylock", "gtklock", "waylock"}.contains(comm.readAll().trimmed())) { locked = true; break; }
   }
-  if (key == previousKey && (previous.session.isEmpty() || ProcFs::processAlive(previous.session.value("pid").toLongLong(), previous.session.value("procStart").toLongLong()))) {
+  // A window session lives as long as its window, and the clients are part of the key.
+  if (key == previousKey && (previous.session.isEmpty() || WindowSession::isWindowSession(previous.session) ||
+                             ProcFs::processAlive(previous.session.value("pid").toLongLong(), previous.session.value("procStart").toLongLong()))) {
     previous.locked = locked; return previous;
   }
   Snapshot result; result.locked = locked;
-  auto candidates = published.toVariantList();
+  // Games followed by their window carry no pid and are matched by their window alone: the
+  // window may be the user's own browser, so no pid rule may ever pick one.
+  QVariantList candidates;
+  for (const auto& value : published)
+    if (!WindowSession::isWindowSession(value.toObject())) candidates.append(value.toObject().toVariantMap());
+  const auto windowOf = [&clients](const QVariantMap& session) {
+    const auto address = session.value("address").toString();
+    const auto client = WindowSession::find(clients, session.value("source").toString(), address);
+    return client.value("address").toString() == address ? client : QJsonObject{};
+  };
+  // The focused window first, before any process.
+  result.session = ResidentGuide::windowSession(published, clients, active, true);
   const auto connection = "omakade-guide-snapshot-" + QUuid::createUuid().toString();
   {
     auto database = QSqlDatabase::addDatabase("QSQLITE", connection);
@@ -92,7 +106,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
           {"elapsedSeconds", row.seconds + qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - (row.heartbeatAt > 0 ? row.heartbeatAt : row.startedAt))}});
       }
       const auto focused = active.value("pid").toInteger();
-      for (const auto& candidate : candidates) {
+      if (result.session.isEmpty()) for (const auto& candidate : candidates) {
         const auto session = candidate.toMap();
         if (session.value("pid").toLongLong() == focused && ProcFs::processAlive(focused, session.value("procStart").toLongLong())) { result.session = session; break; }
       }
@@ -123,6 +137,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   // GUI launch tracking works even when recording or the database is unavailable.
   if (result.session.isEmpty()) for (const auto& candidate : published) {
     const auto session = candidate.toObject().toVariantMap();
+    if (WindowSession::isWindowSession(session)) continue;
     if (!ProcFs::processAlive(session.value("pid").toLongLong(), session.value("procStart").toLongLong())) continue;
     for (const auto& value : clients) if (value.toObject().value("pid").toInteger() == session.value("pid").toLongLong()) { result.session = session; break; }
     if (!result.session.isEmpty()) break;
@@ -132,7 +147,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     QJsonArray launchers;
     for (const auto& candidate : published) {
       const auto session = candidate.toObject();
-      if (!session.value("winePrefix").toString().isEmpty() &&
+      if (!WindowSession::isWindowSession(session) && !session.value("winePrefix").toString().isEmpty() &&
           ProcFs::processAlive(session.value("pid").toInteger(), session.value("procStart").toInteger()))
         launchers.append(session);
     }
@@ -140,10 +155,14 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
       result.session = ResidentGuide::prefixSession(launchers, clients, active.value("pid").toInteger(),
                                                     &ResidentGuide::readWindowProcess);
   }
+  // A game window behind another window remains a guide target while it is open.
+  if (result.session.isEmpty()) result.session = ResidentGuide::windowSession(published, clients, active, false);
+  const bool windowSession = WindowSession::isWindowSession(result.session);
   // A game the recorder found by its process still gets the library's title and art when the
   // library launched that same process; otherwise a PS4 game reads as its title ID.
-  if (!result.session.isEmpty() && !result.session.contains("metadata")) for (const auto& candidate : published) {
+  if (!result.session.isEmpty() && !windowSession && !result.session.contains("metadata")) for (const auto& candidate : published) {
     const auto session = candidate.toObject().toVariantMap();
+    if (WindowSession::isWindowSession(session)) continue;
     if (session.value("pid").toLongLong() != result.session.value("pid").toLongLong() ||
         session.value("procStart").toLongLong() != result.session.value("procStart").toLongLong()) continue;
     result.session.insert("metadata", session.value("metadata"));
@@ -151,12 +170,15 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   }
   const auto publishedMetadata = result.session.value("metadata").toMap();
   for (auto it = publishedMetadata.cbegin(); it != publishedMetadata.cend(); ++it) result.metadata.insert(it.key(), it.value());
-  result.focused = !result.session.isEmpty() && result.session.value("pid").toLongLong() == active.value("pid").toInteger();
+  result.focused = !result.session.isEmpty() &&
+                   (windowSession ? active.value("address").toString() == result.session.value("address").toString()
+                                  : result.session.value("pid").toLongLong() == active.value("pid").toInteger());
   if (!result.session.isEmpty() && !result.session.contains("path"))
     result.session.insert("path", result.session.value("source") == "Steam" ? result.session.value("appId") : result.session.value("installPath"));
   for (const auto& value : clients) {
     const auto client = value.toObject();
-    if (client.value("pid").toInteger() != result.session.value("pid").toLongLong()) continue;
+    if (windowSession ? client != windowOf(result.session)
+                      : client.value("pid").toInteger() != result.session.value("pid").toLongLong()) continue;
     result.window.address = client.value("address").toString();
     const int monitor = client.value("monitor").toInt(-1);
     for (const auto& value : monitors) if (value.toObject().value("id").toInt(-2) == monitor) result.output = value.toObject().value("name").toString();
@@ -164,7 +186,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     if (!result.session.isEmpty() && result.session.value("name").toString().isEmpty()) result.session.insert("name", client.value("title").toString());
     break;
   }
-  if (!result.session.isEmpty()) {
+  if (!result.session.isEmpty() && !windowSession) {
     static QHash<QString, QVariantMap> performanceSources;
     const auto identity = QString::number(result.session.value("pid").toLongLong()) + ":" + QString::number(result.session.value("procStart").toLongLong());
     if (!performanceSources.contains(identity)) {
@@ -471,6 +493,25 @@ QVariantMap ResidentGuide::prefixSession(const QJsonArray& published, const QJso
       session.insert("procStart", process->procStart);
       return session;
     }
+  }
+  return {};
+}
+
+QVariantMap ResidentGuide::windowSession(const QJsonArray& published, const QJsonArray& clients,
+                                         const QJsonObject& active, bool focusedOnly) {
+  for (const auto& value : published) {
+    const auto session = value.toObject();
+    if (!WindowSession::isWindowSession(session)) continue;
+    const auto address = session.value("address").toString();
+    if (!WindowSession::validAddress(address)) continue;
+    const auto client = WindowSession::find(clients, session.value("source").toString(), address);
+    if (client.value("address").toString() != address) continue;
+    if (focusedOnly && active.value("address").toString() != address) continue;
+    auto result = session.toVariantMap();
+    // Nothing of a window session is a process to follow, whatever was published with it.
+    result.remove("pid");
+    result.remove("procStart");
+    return result;
   }
   return {};
 }

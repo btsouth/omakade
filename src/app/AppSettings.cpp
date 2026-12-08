@@ -111,6 +111,8 @@ QJsonObject AppSettings::backupSettings() const {
           {"kyty_auto", m_kytyAuto},
           {"native_ports_enabled", m_nativePortsEnabled},
           {"native_ports_auto", m_nativePortsAuto},
+          {"game_vibes_enabled", m_gameVibesEnabled},
+          {"game_vibes_auto", m_gameVibesAuto},
           {"shadps4_enabled", m_shadps4Enabled},
           {"cemu_enabled", m_cemuEnabled},
           {"melonds_enabled", m_melondsEnabled},
@@ -163,6 +165,8 @@ void AppSettings::assignBackupSettings(const QJsonObject& settings) {
   m_kytyAuto = settings.value("kyty_auto").toBool();
   m_nativePortsEnabled = settings.value("native_ports_enabled").toBool();
   m_nativePortsAuto = settings.value("native_ports_auto").toBool();
+  m_gameVibesEnabled = settings.value("game_vibes_enabled").toBool();
+  m_gameVibesAuto = settings.value("game_vibes_auto").toBool();
   m_shadps4Enabled = settings.value("shadps4_enabled").toBool();
   m_cemuEnabled = settings.value("cemu_enabled").toBool();
   m_melondsEnabled = settings.value("melonds_enabled").toBool();
@@ -235,6 +239,7 @@ bool AppSettings::applyBackupSettings(const QJsonObject& settings, bool replace)
   // Archives written before these settings existed have no opinion about them.
   for (const auto& key :
        QStringList{"kyty_enabled", "kyty_auto", "native_ports_enabled", "native_ports_auto",
+                   "game_vibes_enabled", "game_vibes_auto",
                    "shadps4_enabled", "cemu_enabled", "melonds_enabled", "rpcs3_enabled",
                    "ppsspp_enabled", "dolphin_enabled", "shadps4_auto", "cemu_auto",
                    "melonds_auto", "rpcs3_auto", "ppsspp_auto", "dolphin_auto",
@@ -757,6 +762,17 @@ void AppSettings::setKytyEnabled(bool value) {
   emit sourcesChanged();
 }
 
+void AppSettings::setGameVibesEnabled(bool value) {
+  const bool wasAuto = m_gameVibesAuto;
+  m_gameVibesAuto = false;
+  if (m_gameVibesEnabled == value && !wasAuto) {
+    return;
+  }
+  m_gameVibesEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
 void AppSettings::setNativePortsEnabled(bool value) {
   const bool wasAuto = m_nativePortsAuto;
   m_nativePortsAuto = false;
@@ -1239,6 +1255,10 @@ void AppSettings::load() {
       QStringLiteral("(?m)^native_ports_enabled\\s*=\\s*(true|false)\\s*$"));
   m_nativePortsAuto = !nativePortsKey.match(contents).hasMatch();
   m_nativePortsEnabled = readEnabled(QStringLiteral("native_ports_enabled"), false);
+  const QRegularExpression gameVibesKey(
+      QStringLiteral("(?m)^game_vibes_enabled\\s*=\\s*(true|false)\\s*$"));
+  m_gameVibesAuto = !gameVibesKey.match(contents).hasMatch();
+  m_gameVibesEnabled = readEnabled(QStringLiteral("game_vibes_enabled"), false);
   const QRegularExpression dolphinKey(QStringLiteral("(?m)^dolphin_enabled\\s*=\\s*(true|false)\\s*$"));
   m_dolphinAuto = !dolphinKey.match(contents).hasMatch();
   m_dolphinEnabled = readEnabled(QStringLiteral("dolphin_enabled"), false);
@@ -1413,6 +1433,10 @@ bool AppSettings::save() {
   if (!m_nativePortsAuto) {
     contents += QStringLiteral("native_ports_enabled = %1\n")
                     .arg(m_nativePortsEnabled ? QStringLiteral("true") : QStringLiteral("false"));
+  }
+  if (!m_gameVibesAuto) {
+    contents += QStringLiteral("game_vibes_enabled = %1\n")
+                    .arg(m_gameVibesEnabled ? QStringLiteral("true") : QStringLiteral("false"));
   }
   if (!m_dolphinAuto) {
     contents += QStringLiteral("dolphin_enabled = %1\n")

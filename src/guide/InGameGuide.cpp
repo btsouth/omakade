@@ -15,6 +15,7 @@
 #include "tracking/PlaySessionStore.h"
 #include "tracking/ProcFs.h"
 #include "tracking/SessionStopper.h"
+#include "tracking/WindowSession.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -54,6 +55,22 @@ QString executable(const QString& name) {
 QString preferenceKey(const QVariantMap& session) {
   return QString::fromLatin1(session.value("source").toString().toUtf8().toHex()) + '/' +
          QString::fromLatin1(session.value("path").toString().toUtf8().toHex());
+}
+// The same game: the same process, or for a game followed by its window, the same window
+// showing the same game.
+bool sameGame(const QVariantMap& a, const QVariantMap& b) {
+  const bool window = WindowSession::isWindowSession(a);
+  if (window != WindowSession::isWindowSession(b)) return false;
+  if (window)
+    return a.value("address") == b.value("address") && a.value("source") == b.value("source") &&
+           a.value("appId") == b.value("appId");
+  return a.value("pid") == b.value("pid") && a.value("procStart") == b.value("procStart");
+}
+// Still running. A window session lives while its window does, which the snapshot follows:
+// it has no process of its own to look at.
+bool sessionLive(const QVariantMap& session) {
+  return WindowSession::isWindowSession(session) ||
+         ProcFs::processAlive(session.value("pid").toLongLong(), session.value("procStart").toLongLong());
 }
 } // namespace
 
@@ -176,7 +193,10 @@ void InGameGuide::refreshGame() {
     if (m_launcher) sessions.append(m_launcher->trackedGames());
     for (const auto& value : sessions) {
       const auto candidate = value.toMap();
-      if (candidate.value("pid").toLongLong() == focusedPid) { chosen = candidate; break; }
+      const bool focused = WindowSession::isWindowSession(candidate)
+                               ? candidate.value("address").toString() == active.value("address").toString()
+                               : candidate.value("pid").toLongLong() == focusedPid;
+      if (focused) { chosen = candidate; break; }
     }
     if (chosen.isEmpty() && !sessions.isEmpty()) chosen = sessions.first().toMap();
     if (m_library && !chosen.isEmpty()) {
@@ -197,7 +217,9 @@ void InGameGuide::refreshGame() {
       }
     }
     GameModeWindow window;
-    if (focusedPid == chosen.value("pid").toLongLong()) {
+    if (WindowSession::isWindowSession(chosen)) {
+      window.address = chosen.value("address").toString();
+    } else if (focusedPid == chosen.value("pid").toLongLong()) {
       window.address = active.value("address").toString();
     }
     setSnapshot(chosen, metadata, m_gameMode ? m_gameMode->sessionOutputName() : QString{}, window);
@@ -211,7 +233,7 @@ void InGameGuide::refreshGame() {
 void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& metadata,
                               const QString& output, const GameModeWindow& window) {
   if (m_opened || m_opening) return; // Pin the current guide to its original game.
-  const bool changedGame = session.value("pid") != m_session.value("pid") || session.value("procStart") != m_session.value("procStart");
+  const bool changedGame = !sameGame(session, m_session);
   auto nextMetadata = metadata;
   if (!changedGame) for (const auto& key : {QString("heroPath"), QString("logoPath")}) {
     const auto cached = m_metadata.value(key).toString();
@@ -228,12 +250,14 @@ void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& met
     QSettings preferences("Omakade", "Omakade");
     m_pauseWhileOpen = preferences.value("guide/pause/" + preferenceKey(session), !online).toBool();
     m_retroArchCombo = RetroArchHome::menuCombo(session.value("pid").toLongLong());
+    // A window session has no process to pause: it may be the user's own browser.
+    if (WindowSession::isWindowSession(session)) { m_pauseWhileOpen = false; m_retroArchCombo.clear(); }
   }
   cacheAchievements();
   if (m_enabled && changedGame) {
     auto* watcher = new QFutureWatcher<QVariantMap>(this);
     connect(watcher, &QFutureWatcher<QVariantMap>::finished, this, [this, watcher, session] {
-      if (session.value("pid") == m_session.value("pid") && session.value("procStart") == m_session.value("procStart")) {
+      if (sameGame(session, m_session)) {
         m_metadata = watcher->result();
         m_art.prefetch(session.value("source").toString(), m_metadata);
       }
@@ -315,7 +339,7 @@ void InGameGuide::cacheAchievements() {
 
 // The game's window: by its process, or for Steam games by the steam_app_<id> class.
 GameModeWindow InGameGuide::gameWindow(const QVariantMap& session) const {
-  if (session.value("pid") == m_session.value("pid") && session.value("procStart") == m_session.value("procStart")) return m_window;
+  if (sameGame(session, m_session)) return m_window;
   return {};
 }
 
@@ -355,6 +379,8 @@ QJsonObject InGameGuide::payload() const {
 bool InGameGuide::setPaused(bool paused) {
   if (!paused) { stopGuard(); return true; }
   if (m_paused || m_guard) return true;
+  // Never pause a window session: its process may be the user's whole browser.
+  if (WindowSession::isWindowSession(m_session)) return false;
   const auto pid = m_session.value("pid").toLongLong(), start = m_session.value("procStart").toLongLong();
   if (start <= 0 || !ProcFs::processAlive(pid, start)) return false;
   auto* guard = new QProcess(this); m_guard = guard; m_guardPins = {};
@@ -486,7 +512,7 @@ void InGameGuide::reopen(const QString& node) {
     // one in front: focusing the other would take fullscreen away from the game.
     for (const auto& value : QJsonDocument::fromJson(hyprctl({"-j", "clients"})).array()) {
       const auto client = value.toObject();
-      if (client.value("pid").toInteger() == pid && client.value("fullscreen").toInt() != 0 &&
+      if (pid > 0 && client.value("pid").toInteger() == pid && client.value("fullscreen").toInt() != 0 &&
           HyprlandGameModeCompositor::validAddress(client.value("address").toString())) {
         address = client.value("address").toString(); break;
       }
@@ -505,8 +531,7 @@ void InGameGuide::reopen(const QString& node) {
 }
 
 bool InGameGuide::returnPending() const {
-  return !m_returnTo.isEmpty() && m_context.value("gameModeParked").toBool() &&
-         ProcFs::processAlive(m_returnTo.value("pid").toLongLong(), m_returnTo.value("procStart").toLongLong());
+  return !m_returnTo.isEmpty() && m_context.value("gameModeParked").toBool() && sessionLive(m_returnTo);
 }
 
 void InGameGuide::restoreWindow(std::function<void(bool)> done) {
@@ -515,11 +540,16 @@ void InGameGuide::restoreWindow(std::function<void(bool)> done) {
   auto* watcher = new QFutureWatcher<bool>(this);
   connect(watcher, &QFutureWatcher<bool>::finished, this, [watcher, done] { const bool ok = watcher->result(); watcher->deleteLater(); done(ok); });
   watcher->setFuture(QtConcurrent::run([game, window, environment = m_environment] {
-    if (!window.valid() || !ProcFs::processAlive(game.value("pid").toLongLong(), game.value("procStart").toLongLong())) return false;
+    const bool windowSession = WindowSession::isWindowSession(game);
+    if (!window.valid() || !sessionLive(game)) return false;
     QProcess query; query.setProcessEnvironment(environment); query.start("hyprctl", {"-j", "clients"});
     if (!query.waitForFinished(1000)) { query.kill(); query.waitForFinished(); return false; }
     bool matches = false;
-    for (const auto& value : QJsonDocument::fromJson(query.readAllStandardOutput()).array()) {
+    const auto clients = QJsonDocument::fromJson(query.readAllStandardOutput()).array();
+    if (windowSession) {
+      matches = WindowSession::find(clients, game.value("source").toString(), window.address)
+                    .value("address").toString() == window.address;
+    } else for (const auto& value : clients) {
       const auto client = value.toObject();
       if (client.value("pid").toInteger() == game.value("pid").toLongLong() && client.value("address").toString() == window.address) matches = true;
     }
@@ -552,8 +582,7 @@ void InGameGuide::finishClose(bool hide) {
   if (hadGuide && m_restoreFocus && !m_session.isEmpty()) {
     const auto game = m_session;
     QTimer::singleShot(100, this, [this, game] {
-      if (m_opened || m_opening || (m_gameMode && m_gameMode->parked()) ||
-          !ProcFs::processAlive(game.value("pid").toLongLong(), game.value("procStart").toLongLong())) return;
+      if (m_opened || m_opening || (m_gameMode && m_gameMode->parked()) || !sessionLive(game)) return;
       const auto window = gameWindow(game);
       if (window.valid()) {
         if (m_compositor) m_compositor->focusWindow(window.address);
@@ -597,6 +626,12 @@ void InGameGuide::message(const QJsonObject& data) {
     emit desktopRequested();
   } else if ((action == "quit-confirmed" || action == "force-quit") && m_opened) {
     stopGuard();
+    // A game shown in a window that may be the user's browser: closing its window is the
+    // only way it ends, for force quit too.
+    if (WindowSession::isWindowSession(m_session) || WindowSession::isWindowSession(m_quitSession)) {
+      quitWindow(action == "force-quit");
+      return;
+    }
     if (action == "force-quit") {
       if (!m_forceReady) return;
       if (ProcFs::processAlive(m_quitSession.value("pid").toLongLong(), m_quitSession.value("procStart").toLongLong()))
@@ -624,6 +659,31 @@ void InGameGuide::message(const QJsonObject& data) {
     };
     QTimer::singleShot(m_quitPollMs, this, *check);
   }
+}
+
+void InGameGuide::quitWindow(bool force) {
+  if (force && !m_forceReady) return;
+  if (!force) m_quitSession = m_session;
+  const auto session = m_quitSession;
+  const auto token = m_token;
+  auto* watcher = new QFutureWatcher<WindowSession::CloseResult>(this);
+  connect(watcher, &QFutureWatcher<WindowSession::CloseResult>::finished, this, [this, watcher, token] {
+    const auto result = watcher->result();
+    watcher->deleteLater();
+    if (token != m_token) return;
+    if (result == WindowSession::CloseResult::Closed || result == WindowSession::CloseResult::NotFound) {
+      close();
+      return;
+    }
+    // Force quit closes the window again; it never signals anything.
+    m_forceReady = true;
+    send({{"type", "update"}, {"payload", payload()}});
+    toast("Game is still running", "Force quit asks its window to close again");
+  });
+  watcher->setFuture(QtConcurrent::run([session, environment = m_environment, wait = m_quitPollMs * 25] {
+    return WindowSession::close(session.value("address").toString(), session.value("source").toString(), wait,
+                                environment);
+  }));
 }
 
 void InGameGuide::send(const QJsonObject& data) {
@@ -724,8 +784,7 @@ void InGameGuide::poll() {
       finishClose(true);
       return;
     }
-    if (!m_session.isEmpty() && m_quitSession.isEmpty() &&
-        !ProcFs::processAlive(m_session.value("pid").toLongLong(), m_session.value("procStart").toLongLong())) {
+    if (!m_session.isEmpty() && m_quitSession.isEmpty() && !sessionLive(m_session)) {
       stopGuard(); m_session.clear(); m_metadata.clear(); m_window = {}; m_achievements = {};
     }
     send({{"type", "update"}, {"payload", payload()}});

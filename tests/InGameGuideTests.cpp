@@ -59,6 +59,7 @@ private slots:
   void perDeviceGrab();
   void padsChangingWhileOpen();
   void trackedQuit();
+  void windowSessionIsNeverSignalled();
   void guardDeathResume();
   void quitEscalation();
   void guardDiesDuringPause();
@@ -852,6 +853,64 @@ void InGameGuideTests::trackedQuit() {
   guide.m_forceReady = true;
   guide.message({{"action", "force-quit"}}); QVERIFY(game.waitForFinished());
   store.refreshNowPlaying(); QVERIFY(store.nowPlaying().isEmpty());
+}
+
+// Game Vibes shows its games in a window that may be the user's own browser. A sentinel
+// stands in for that browser: pause, quit and force quit leave it running and only ask
+// Hyprland to close the window.
+void InGameGuideTests::windowSessionIsNeverSignalled() {
+  QTemporaryDir bin; QVERIFY(bin.isValid());
+  const auto write = [&bin](const QString& name, const QByteArray& contents) {
+    QFile file(bin.filePath(name));
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+  };
+  QVERIFY(write("hyprctl",
+                "#!/bin/sh\ndir=\"$(dirname \"$0\")\"\n"
+                "if [ \"$1\" = -j ] && [ \"$2\" = clients ]; then cat \"$dir/clients.json\"; exit 0; fi\n"
+                "if [ \"$1\" = eval ]; then printf '%s\\n' \"$2\" >> \"$dir/evals\";\n"
+                "  [ -f \"$dir/close-removes\" ] && echo '[]' > \"$dir/clients.json\"; echo ok; exit 0; fi\nexit 1\n"));
+  QVERIFY(QFile::setPermissions(bin.filePath("hyprctl"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+  QProcess browser; browser.start("sleep", {"60"}); QVERIFY(browser.waitForStarted());
+  const auto pid = browser.processId();
+  const auto clients = QJsonDocument(QJsonArray{QJsonObject{{"address", "0x5a"}, {"pid", pid}, {"mapped", true},
+      {"class", "chrome-127.0.0.1__game-vibes-Default"}}}).toJson(QJsonDocument::Compact);
+  QVERIFY(write("clients.json", clients));
+  const auto state = [pid] {
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!stat.open(QIODevice::ReadOnly)) return '?';
+    const auto bytes = stat.readAll(); return bytes.at(bytes.lastIndexOf(')') + 2);
+  };
+  const auto evals = [&bin] { QFile file(bin.filePath("evals")); return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0; };
+  // hyprctl is found on this process's PATH as well as the desktop environment's.
+  const auto path = qgetenv("PATH");
+  const auto restorePath = qScopeGuard([path] { qputenv("PATH", path); });
+  qputenv("PATH", bin.path().toLocal8Bit() + ':' + path);
+  auto environment = QProcessEnvironment::systemEnvironment();
+
+  InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  guide.setDesktopEnvironment(environment);
+  guide.m_quitPollMs = 10;
+  const QVariantMap session{{"kind", "window"}, {"source", "Game Vibes"}, {"appId", "cards"}, {"path", "cards"},
+                            {"address", "0x5a"}};
+  guide.setSnapshot(session, {}, {}, {});
+  QVERIFY(!guide.m_pauseWhileOpen);
+  QVERIFY(!guide.setPaused(true));
+  QVERIFY(!guide.m_paused);
+  QTest::qWait(50); QVERIFY(state() != 'T');
+
+  // The window stays open: quit asks again only through force quit, which closes it again.
+  guide.m_opened = true; guide.m_token = "window";
+  guide.message({{"action", "quit-confirmed"}});
+  QTRY_VERIFY_WITH_TIMEOUT(guide.m_forceReady, 5000);
+  QCOMPARE(evals(), 1);
+  QVERIFY(guide.m_opened);
+  QVERIFY(write("close-removes", ""));
+  guide.message({{"action", "force-quit"}});
+  QTRY_VERIFY_WITH_TIMEOUT(!guide.m_opened, 5000);
+  QCOMPARE(evals(), 2);
+  QTest::qWait(50);
+  QVERIFY(browser.state() == QProcess::Running); QVERIFY(state() != 'T' && state() != 'Z');
+  browser.kill(); browser.waitForFinished();
 }
 
 void InGameGuideTests::guardDeathResume() {
