@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 namespace EpicLauncherScanner {
@@ -40,7 +41,11 @@ Options defaultOptions() {
   // The launcher is published for x86_64 only.
   const QString launcher;
 #endif
-  return {.dataRoot = EpicGames::dataRoot(), .launcherPath = launcher};
+  return {.dataRoot = EpicGames::dataRoot(),
+          .launcherPath = launcher,
+          .imageCache = QDir::cleanPath(
+              QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) +
+              QStringLiteral("/com.epicgames.eglv2/images"))};
 }
 
 QVector<Installation> parseInstallations(const QByteArray& contents, QStringList* warnings) {
@@ -94,16 +99,27 @@ QVector<Installation> parseInstallations(const QByteArray& contents, QStringList
   return installs;
 }
 
-QHash<QString, QString> catalogTitles(const QByteArray& contents) {
-  QHash<QString, QString> titles;
-  const QJsonObject items =
+QHash<QString, CatalogItem> catalogItems(const QByteArray& contents) {
+  static const QRegularExpression md5(
+      QRegularExpression::anchoredPattern(QStringLiteral("[0-9a-f]{32}")));
+  QHash<QString, CatalogItem> items;
+  const QJsonObject entries =
       QJsonDocument::fromJson(contents).object().value(QStringLiteral("items")).toObject();
-  for (auto it = items.begin(); it != items.end(); ++it) {
+  for (auto it = entries.begin(); it != entries.end(); ++it) {
     const QJsonObject item = it.value().toObject().value(QStringLiteral("item")).toObject();
-    const QString title = item.value(QStringLiteral("title")).toString().simplified();
-    if (!title.isEmpty()) titles.insert(it.key(), title);
+    CatalogItem entry{.title = item.value(QStringLiteral("title")).toString().simplified(),
+                      .coverMd5 = {}, .heroMd5 = {}};
+    for (const QJsonValue& value : item.value(QStringLiteral("keyImages")).toArray()) {
+      const QJsonObject image = value.toObject();
+      const QString hash = image.value(QStringLiteral("md5")).toString();
+      if (!md5.match(hash).hasMatch()) continue;
+      const QString type = image.value(QStringLiteral("type")).toString();
+      if (type == QStringLiteral("DieselGameBoxTall")) entry.coverMd5 = hash;
+      else if (type == QStringLiteral("DieselGameBox")) entry.heroMd5 = hash;
+    }
+    if (!entry.title.isEmpty() || !entry.coverMd5.isEmpty()) items.insert(it.key(), entry);
   }
-  return titles;
+  return items;
 }
 
 QHash<QString, QString> libraryTitles(const QByteArray& contents) {
@@ -153,11 +169,17 @@ LauncherScanResult scan(const Options& options) {
   }
   const QVector<Installation> installs = parseInstallations(registry, &result.warnings);
 
-  QHash<QString, QString> catalog;
+  QHash<QString, CatalogItem> catalog;
   QByteArray contents;
   if (readCapped(root + QStringLiteral("/cache/prod/catalog-cache.json"), kMaxCacheBytes,
                  &contents) == ReadResult::Ok)
-    catalog = catalogTitles(contents);
+    catalog = catalogItems(contents);
+  // Box art the launcher has already downloaded, by the md5 the catalog names it with.
+  const auto cachedImage = [&options](const QString& md5) {
+    if (md5.isEmpty() || options.imageCache.isEmpty()) return QString{};
+    const QString path = options.imageCache + QLatin1Char('/') + md5 + QStringLiteral(".jpg");
+    return QFileInfo(path).isFile() ? path : QString{};
+  };
   QHash<QString, QString> library;
   const QDir accounts(root + QStringLiteral("/cache/prod/account"));
   for (const QString& account : accounts.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
@@ -174,17 +196,18 @@ LauncherScanResult scan(const Options& options) {
   QHash<QString, qsizetype> byApp;
   for (const Installation& install : installs) {
     if (!QFileInfo(install.directory).isDir()) continue;
-    QString title = catalog.value(install.itemId);
+    const CatalogItem item = catalog.value(install.itemId);
+    QString title = item.title;
     if (title.isEmpty()) title = library.value(install.appName);
     if (title.isEmpty()) title = QFileInfo(install.directory).fileName();
     LauncherGameRecord record{.gameId = install.appName,
                               .title = title,
                               .system = {},
-                              .subtitle = {},
+                              .subtitle = EpicGames::kSource,
                               .path = install.directory,
                               .serial = fullAppId(install),
-                              .coverPath = {},
-                              .heroPath = {},
+                              .coverPath = cachedImage(item.coverMd5),
+                              .heroPath = cachedImage(item.heroMd5),
                               .executable = options.launcherPath,
                               .arguments = {},
                               .directory = {},

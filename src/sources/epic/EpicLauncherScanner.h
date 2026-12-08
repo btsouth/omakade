@@ -11,7 +11,8 @@
 // Games installed by Epic's own Linux launcher (the `epic-games-launcher-bin` preview).
 // The launcher keeps its installs in `installations.jsonl` under its data folder: a header
 // line, then one JSON record per change, the last record for an installation id winning.
-// Titles come from its catalog and library caches. Read-only, like every scanner.
+// Titles come from its catalog and library caches, and box art from the images the launcher
+// already downloaded. Read-only, like every scanner.
 namespace EpicLauncherScanner {
 
 struct Options {
@@ -19,6 +20,16 @@ struct Options {
   QString dataRoot;
   // The launcher's program, when it is installed. It counts as detection on its own.
   QString launcherPath;
+  // The launcher's image cache, `$XDG_CACHE_HOME/com.epicgames.eglv2/images`, which names
+  // each image by the md5 the catalog gives it.
+  QString imageCache;
+};
+
+struct CatalogItem {
+  QString title;
+  // The md5 of the portrait box art and of the wide one, as the catalog lists them.
+  QString coverMd5;
+  QString heroMd5;
 };
 
 struct Installation {
@@ -42,8 +53,8 @@ inline constexpr int kMaxRegistryLines = 100000;
 // with an invalid id. A torn last line is ignored; any other unreadable line is a warning.
 [[nodiscard]] QVector<Installation> parseInstallations(const QByteArray& contents,
                                                        QStringList* warnings = nullptr);
-// Item id to title, from `cache/prod/catalog-cache.json`.
-[[nodiscard]] QHash<QString, QString> catalogTitles(const QByteArray& contents);
+// Item id to title and box art, from `cache/prod/catalog-cache.json`.
+[[nodiscard]] QHash<QString, CatalogItem> catalogItems(const QByteArray& contents);
 // App name to title, from an account's `library-cache.json`.
 [[nodiscard]] QHash<QString, QString> libraryTitles(const QByteArray& contents);
 

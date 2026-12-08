@@ -15,7 +15,7 @@ x86_64 and ARM64.
 | GOG (direct) | Standard and added GOG folders | The game, or `umu-run` for Windows builds | Connections only | None | No |
 | Battle.net | Wine, Proton and Bottles prefixes, including Flatpak Bottles and Steam | The prefix's Battle.net client | Lutris's public game art | Last played only | No |
 | Xodus Nexus | Native | Nexus's own shortcut | Microsoft Store images | Recorder | No |
-| Epic Games launcher | Native (x86_64) | The launcher's own link | Connections only | Recorder | No |
+| Epic Games launcher | Native (x86_64) | The launcher's own link | The launcher's image cache | Recorder | No |
 | RetroArch and ROM folders | Native, Flatpak | RetroArch with the assigned core, or a standalone emulator | Local thumbnails, then Libretro's thumbnail server | RetroArch's logs and recorder | Yes |
 | PCSX2 | Native, Flatpak | PCSX2 | PCSX2's covers folder | PCSX2's own and recorder | Yes |
 | RPCS3 | Native; Flatpak found but not accepted | RPCS3 | The game's icon | Recorder | Yes |

@@ -151,15 +151,21 @@ private slots:
     write(root + "/installations.jsonl", registry);
     write(root + "/cache/prod/catalog-cache.json",
           QStringLiteral(R"({"items":{"%1":{"item":{"id":"%1","namespace":"%2","title":"A Short Hike",)"
-                         R"("keyImages":[]},"expiresAt":1,"cachedAt":1}},"schemaVersion":1,"locale":"en"})")
+                         R"("keyImages":[{"type":"DieselGameBox","md5":"614ee8b90f19e64c5a04f7e6a5939880"},)"
+                         R"({"type":"DieselGameBoxTall","md5":"cd5bb99336010e748745f1b33f45670d"},)"
+                         R"({"type":"Thumbnail","md5":"../../etc/passwd"}]},)"
+                         R"("expiresAt":1,"cachedAt":1}},"schemaVersion":1,"locale":"en"})")
               .arg(kItem, kNamespace)
               .toUtf8());
+    // The launcher downloaded the portrait art; the wide one is not in its cache yet.
+    const QString images = directory.path() + "/cache/com.epicgames.eglv2/images";
+    write(images + "/cd5bb99336010e748745f1b33f45670d.jpg", "jpeg");
     write(root + "/cache/prod/account/0123/library-cache.json",
           R"({"items":[{"appId":{"namespaceId":"ns-Second","itemId":"item-Second","appName":"Second"},)"
           R"("recordType":"APPLICATION","title":"The Second Game","owned":true}],"schemaVersion":3})");
 
     const LauncherScanResult result =
-        EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}});
+        EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}, .imageCache = images});
     QVERIFY(!result.incomplete);
     QCOMPARE(result.roots, QStringList{root});
     // The install whose folder is gone is not listed.
@@ -169,6 +175,10 @@ private slots:
     QCOMPARE(result.games.at(0).path, games + "/AShortHike");
     QCOMPARE(result.games.at(0).serial,
              QStringLiteral("%1:%2:%3").arg(kNamespace, kItem, kApp));
+    QCOMPARE(result.games.at(0).subtitle, EpicGames::kSource);
+    QCOMPARE(result.games.at(0).coverPath, images + "/cd5bb99336010e748745f1b33f45670d.jpg");
+    QVERIFY(result.games.at(0).heroPath.isEmpty());
+    QVERIFY(result.games.at(1).coverPath.isEmpty());
     QCOMPARE(result.games.at(1).title, QStringLiteral("The Second Game"));
     // With neither cache naming it, the folder does.
     QCOMPARE(result.games.at(2).title, QStringLiteral("Third"));
