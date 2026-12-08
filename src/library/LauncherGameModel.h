@@ -22,6 +22,9 @@ public:
     QString key;
     QString description;
     std::function<LauncherScanResult()> scan;
+    // The launch target a game carries, when the source starts its games its own way
+    // rather than with the command the scan found.
+    std::function<QString(const LauncherGameRecord&)> launchTarget;
   };
 
   LauncherGameModel(Definition definition, const QString& omakadeDatabasePath,

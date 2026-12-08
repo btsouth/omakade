@@ -1,5 +1,7 @@
 #include "launch/GameLauncher.h"
+#include "sources/epic/EpicLauncherScanner.h"
 #include "sources/xodus/XodusScanner.h"
+#include "tracking/EpicGames.h"
 #include "launch/RetroArchHome.h"
 #include "saves/SaveBackups.h"
 #include "library/ManualGameModel.h"
@@ -1202,6 +1204,11 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
   // guide finds the game's window by it.
   if (source == QStringLiteral("Xodus Nexus") && !launchTarget.isEmpty())
     m_launchIdentity.insert("winePrefix", launchTarget);
+  // Epic's launcher runs each game in a prefix named after it, as Xodus Nexus does.
+  if (source == EpicGames::kSource) {
+    const QString prefix = EpicGames::winePrefix(EpicGames::dataRoot(), id);
+    if (!prefix.isEmpty()) m_launchIdentity.insert("winePrefix", prefix);
+  }
   m_lastLaunchedPid = 0;
   const auto clearIdentity = qScopeGuard([this] { m_launchIdentity.clear(); });
   if (QStringList{"RetroArch","PCSX2","RPCS3","PPSSPP","Ryujinx","Cemu","melonDS","Dolphin","shadPS4","RomM"}
@@ -1283,6 +1290,9 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
   }
   if (source.compare(QStringLiteral("Xodus Nexus"), Qt::CaseInsensitive) == 0) {
     return launchXodus(id, false);
+  }
+  if (source == EpicGames::kSource) {
+    return launchEpic(launchTarget.isEmpty() ? id : launchTarget, false);
   }
   if (source.compare(QStringLiteral("RetroArch"), Qt::CaseInsensitive) == 0) {
     return launchRetroArch(installPath, launchTarget, flatpak, false, system);
@@ -1377,6 +1387,9 @@ bool GameLauncher::manage(const QString& source, const QString& id, bool flatpak
   }
   if (source.compare(QStringLiteral("Xodus Nexus"), Qt::CaseInsensitive) == 0) {
     return launchXodus(id, true);
+  }
+  if (source == EpicGames::kSource) {
+    return launchEpic({}, true);
   }
   if (source.compare(QStringLiteral("RetroArch"), Qt::CaseInsensitive) == 0) {
     return launchRetroArch({}, {}, flatpak, true);
@@ -1599,6 +1612,34 @@ bool GameLauncher::launchXodus(const QString& id, bool manageOnly) {
   }
   if (!startCommand(command, !manageOnly)) {
     setError(QStringLiteral("Xodus Nexus could not be started. Open Xodus Nexus and try again."));
+    return false;
+  }
+  setError({});
+  return true;
+}
+
+LaunchCommand GameLauncher::epicCommand(const QString& launcherPath, const QString& appId) {
+  if (launcherPath.isEmpty() || !QDir::isAbsolutePath(launcherPath)) return {};
+  if (appId.isEmpty()) return {launcherPath, {}};
+  const QString uri = EpicLauncherScanner::launchUri(appId);
+  if (uri.isEmpty()) return {};
+  return {launcherPath, {uri}};
+}
+
+bool GameLauncher::launchEpic(const QString& appId, bool manageOnly) {
+  if (!manageOnly && EpicLauncherScanner::launchUri(appId).isEmpty()) {
+    setError(QStringLiteral("This game has an invalid Epic Games ID. Rescan Epic Games in Settings."));
+    return false;
+  }
+  const QString launcher = EpicLauncherScanner::defaultOptions().launcherPath;
+  if (launcher.isEmpty()) {
+    setError(QStringLiteral("The Epic Games launcher is not installed."));
+    return false;
+  }
+  // The launcher is tracked as Heroic is. When it is already open, the program hands the
+  // link to it and exits at once; signing in and first-time setup are the launcher's to show.
+  if (!startCommand(epicCommand(launcher, manageOnly ? QString{} : appId), !manageOnly)) {
+    setError(QStringLiteral("The Epic Games launcher could not be started. Open it and try again."));
     return false;
   }
   setError({});

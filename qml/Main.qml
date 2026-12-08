@@ -116,6 +116,7 @@ ApplicationWindow {
                                             || (GameVibesLibrary ? GameVibesLibrary.scanning : false)
                                             || (BattleNetLibrary ? BattleNetLibrary.scanning : false)
                                             || (XodusLibrary ? XodusLibrary.scanning : false)
+                                            || (EpicLibrary ? EpicLibrary.scanning : false)
     readonly property int ownedGameCount: SteamAccount
                                           ? SteamAccount.ownedGameCount
                                           : OwnedGameCountOverride
@@ -691,6 +692,7 @@ ApplicationWindow {
         if (DolphinLibrary && Preferences.dolphinEnabled) DolphinLibrary.refresh()
         if (BattleNetLibrary && Preferences.battleNetEnabled) BattleNetLibrary.refresh()
         if (XodusLibrary && Preferences.xodusEnabled) XodusLibrary.refresh()
+        if (EpicLibrary && Preferences.epicEnabled) EpicLibrary.refresh()
     }
 
     function focusAboveGrid() {
@@ -1725,7 +1727,7 @@ ApplicationWindow {
             "Kyty": [KytyLibrary, "detected"],
             "Ports": [NativePortLibrary, "detected"], "Battle.net": [BattleNetLibrary, "battleNetDetected"],
             "Game Vibes": [GameVibesLibrary, "detected"],
-            "Xodus Nexus": [XodusLibrary, "xodusDetected"]
+            "Xodus Nexus": [XodusLibrary, "xodusDetected"], "Epic Games": [EpicLibrary, "detected"]
         }
         const entry = sources[source]
         const library = entry ? entry[0] : null
@@ -2828,6 +2830,8 @@ ApplicationWindow {
                             ? "Battle.net was not found"
                             : root.emptySourceFilter === "Xodus Nexus" && XodusLibrary && !XodusLibrary.xodusDetected
                             ? "Xodus Nexus was not found"
+                            : root.emptySourceFilter === "Epic Games" && EpicLibrary && !EpicLibrary.detected
+                            ? "The Epic Games launcher was not found"
                             : root.emptySourceFilter === "Lutris" && LutrisLibrary && !LutrisLibrary.lutrisDetected
                             ? "Lutris was not found"
                             : root.emptySourceFilter === "Steam" && SteamLibrary && !SteamLibrary.steamDetected
@@ -2887,6 +2891,8 @@ ApplicationWindow {
                               ? BattleNetLibrary.errorText
                               : root.emptySourceFilter === "Xodus Nexus" && XodusLibrary && XodusLibrary.errorText.length > 0
                               ? XodusLibrary.errorText
+                              : root.emptySourceFilter === "Epic Games" && EpicLibrary && EpicLibrary.errorText.length > 0
+                              ? EpicLibrary.errorText
                               : (Library.sourceFilters.length === 0 || Library.sourceFilters.indexOf("Steam") >= 0)
                                 && SteamLibrary && SteamLibrary.errorText.length > 0
                                 ? SteamLibrary.errorText
@@ -2894,7 +2900,7 @@ ApplicationWindow {
                                 : Library.mode === 2 ? "Games you play appear here when they match this view."
                                 : root.librarySetupAvailable
                                 ? "Omakade finds games in your launchers, emulators and ROM folders. Choose your sources in Settings, then rescan."
-                                : "Install a game in Steam, GOG, Lutris, Heroic, Faugus, RetroArch, PCSX2, RPCS3, PPSSPP, Ryujinx, shadPS4, Cemu, melonDS, Dolphin, Battle.net, or Xodus Nexus, then rescan your library."
+                                : "Install a game in Steam, GOG, Lutris, Heroic, Faugus, RetroArch, PCSX2, RPCS3, PPSSPP, Ryujinx, shadPS4, Cemu, melonDS, Dolphin, Battle.net, Xodus Nexus, or Epic Games, then rescan your library."
                 onGameActivated: index => root.openGame(index)
                 onFavoriteToggled: index => Library.toggleFavorite(index)
                 onCoverRequested: function(source, appId) {
@@ -3645,6 +3651,24 @@ ApplicationWindow {
                 }
                 onSecondaryClicked: {
                     Library.toggleSource("Xodus Nexus")
+                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                }
+            }
+            GlassButton {
+                id: epicSourceButton
+                objectName: "epicSourceButton"
+                text: "EPIC GAMES"
+                compact: true
+                visible: root.sourceListed("Epic Games", Preferences.epicEnabled, EpicLibrary)
+                property string sourceName: "Epic Games"
+                selectable: true
+                selected: Library.sourceFilters.indexOf("Epic Games") >= 0
+                onClicked: {
+                    Library.sourceFilters = ["Epic Games"]
+                    libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                }
+                onSecondaryClicked: {
+                    Library.toggleSource("Epic Games")
                     libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
                 }
             }

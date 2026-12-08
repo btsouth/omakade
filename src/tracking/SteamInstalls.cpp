@@ -1,5 +1,6 @@
 #include "tracking/SteamInstalls.h"
 
+#include "tracking/EpicGames.h"
 #include "tracking/ProcessMatcher.h"
 #include "tracking/SessionDisplay.h"
 
@@ -35,6 +36,11 @@ std::optional<QHash<QString, QString>> read(const QSqlDatabase& database) {
 
 QString sessionTitle(const QSqlDatabase& database, const QString& source,
                      const QString& gamePath) {
+  if (source == EpicGames::kSource) {
+    // Epic installs live in folders such as "AShortHike"; the library has the real title.
+    const QString title = EpicGames::title(database, gamePath);
+    if (!title.isEmpty()) return title;
+  }
   if (source != ProcessMatcher::kSteamSource || gamePath.trimmed().isEmpty())
     return SessionDisplay::titleForGamePath(gamePath);
   QSqlQuery query(database);

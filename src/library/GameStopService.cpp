@@ -1,6 +1,7 @@
 #include "library/GameStopService.h"
 
 #include "sources/steam/SteamScanner.h"
+#include "tracking/EpicGames.h"
 #include "tracking/ProcFs.h"
 
 #include <algorithm>
@@ -160,6 +161,10 @@ GameStop::GameIdentity GameStopService::identityFor(const QVariantMap& game) {
     if (!launchTarget.isEmpty()) {
       identity.winePrefixes.append(launchTarget);
     }
+  } else if (source == EpicGames::kSource) {
+    // Epic's launcher gives each game a prefix named after its app id.
+    const QString prefix = EpicGames::winePrefix(EpicGames::dataRoot(), identity.appId);
+    if (!prefix.isEmpty()) identity.winePrefixes.append(prefix);
   } else if (source.compare(QStringLiteral("Steam"), Qt::CaseInsensitive) == 0) {
     // Derive the Proton prefix from Steam's own layout rather than guessing it.
     const QString prefix = SteamScanner::protonPrefix(identity.installPath, identity.appId);

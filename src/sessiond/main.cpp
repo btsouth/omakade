@@ -11,6 +11,7 @@
 #include "tracking/SessionDatabase.h"
 #include "tracking/SessionRecorder.h"
 #include "tracking/SessionTitleIndex.h"
+#include "tracking/EpicGames.h"
 #include "tracking/SteamInstalls.h"
 
 #include <QCoreApplication>
@@ -83,6 +84,7 @@ public:
     m_discordPresence =
         presenceMatch.hasMatch() && presenceMatch.captured(1) == QStringLiteral("true");
     m_steamEnabled = SteamInstalls::sourceEnabled(contents);
+    m_epicEnabled = EpicGames::sourceEnabled(contents);
     // The Discord application id the presence is published under. Discord shows the
     // application's own name, so this only selects which one it is. The environment
     // variable read at the top of this method wins over the config file.
@@ -98,6 +100,7 @@ public:
   [[nodiscard]] bool pauseUnfocused() const { return m_pauseUnfocused; }
   [[nodiscard]] bool discordPresence() const { return m_discordPresence; }
   [[nodiscard]] bool steamEnabled() const { return m_steamEnabled; }
+  [[nodiscard]] bool epicEnabled() const { return m_epicEnabled; }
   [[nodiscard]] QString discordClientId() const { return m_discordClientId; }
 
 private:
@@ -106,6 +109,7 @@ private:
   bool m_pauseUnfocused = false;
   bool m_discordPresence = false;
   bool m_steamEnabled = true;
+  bool m_epicEnabled = true;
   QString m_discordClientId;
 };
 
@@ -280,9 +284,19 @@ int main(int argc, char* argv[]) {
     return ProcessMatcher::matchSteamLaunches(processes, steamInstalls, profiles, settledBefore,
                                               &steamState);
   };
+  // Epic games run in a prefix each under the launcher's data folder and name their app on
+  // the command line. Read fresh each poll like Steam's, keeping the last good table.
+  QHash<QString, QString> epicGames;
+  const auto epicMatches = [&](const QVector<ProcessSnapshot>& processes) {
+    if (!toggle.epicEnabled()) return QVector<SessionMatch>{};
+    if (std::optional<QHash<QString, QString>> fresh = EpicGames::read(database))
+      epicGames = std::move(*fresh);
+    return ProcessMatcher::matchEpicGames(processes, epicGames,
+                                          EpicGames::compatDataRoot(EpicGames::dataRoot()));
+  };
   // Matches found from a launcher's own process markers rather than the emulator profiles.
   const auto launcherMatches = [&](const QVector<ProcessSnapshot>& processes) {
-    return xodusMatches(processes) + steamMatches(processes);
+    return xodusMatches(processes) + steamMatches(processes) + epicMatches(processes);
   };
   const auto pollOnce = [&] {
     Poll result;

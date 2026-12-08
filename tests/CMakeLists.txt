@@ -1081,6 +1081,11 @@ target_link_libraries(omakade_xodus_tests PRIVATE omakade_core Qt6::Test)
 add_test(NAME omakade_xodus_tests COMMAND omakade_xodus_tests)
 set_tests_properties(omakade_xodus_tests PROPERTIES TIMEOUT 30)
 
+qt_add_executable(omakade_epic_launcher_tests EpicLauncherTests.cpp)
+target_link_libraries(omakade_epic_launcher_tests PRIVATE omakade_core Qt6::Test)
+add_test(NAME omakade_epic_launcher_tests COMMAND omakade_epic_launcher_tests)
+set_tests_properties(omakade_epic_launcher_tests PROPERTIES TIMEOUT 30)
+
 qt_add_executable(omakade_protondb_tests ProtonDbTests.cpp)
 target_link_libraries(omakade_protondb_tests PRIVATE omakade_core Qt6::Test)
 add_test(NAME omakade_protondb_tests COMMAND omakade_protondb_tests)
