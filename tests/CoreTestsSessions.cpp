@@ -362,6 +362,108 @@ void CoreTests::romFoldersKeepSeparateCopies() {
   QCOMPARE(model.rowCount(), 2);
 }
 
+namespace {
+QStringList foldersFor(const QVector<RomFolder>& folders, const QString& system) {
+  QStringList paths;
+  for (const RomFolder& folder : folders) {
+    if (!folder.loose && folder.system == system) {
+      paths.append(RomFolderScanner::canonicalPath(folder.path));
+    }
+  }
+  return paths;
+}
+
+QStringList scannedFiles(const RetroArchScanResult& result) {
+  QStringList files;
+  for (const RetroArchGameRecord& game : result.games) {
+    files.append(QFileInfo(game.contentPath).fileName() + QLatin1Char('|') + game.system);
+  }
+  files.sort();
+  return files;
+}
+} // namespace
+
+void CoreTests::omarchyRomFolderIsFoundOnceWithItsConsoles() {
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  const QString home = directory.path() + QStringLiteral("/home");
+  const QString roms = home + QStringLiteral("/Games/roms");
+  writeFile(roms + QStringLiteral("/snes/Chrono Trigger (USA).sfc"), "sfc");
+  writeFile(roms + QStringLiteral("/gba/Metroid Fusion.gba"), "gba");
+  writeFile(roms + QStringLiteral("/gc/Pikmin.rvz"), "rvz");
+  writeFile(roms + QStringLiteral("/notaconsole/Readme.sfc"), "sfc");
+  writeFile(roms + QStringLiteral("/x.sfc"), "sfc");
+  // The same folder through a second root must not double the games.
+  QVERIFY(QDir().mkpath(home + QStringLiteral("/Emulation")));
+  QVERIFY(QFile::link(roms, home + QStringLiteral("/Emulation/roms")));
+  const QByteArray previousHome = qgetenv("HOME");
+  const auto restoreHome = qScopeGuard([&] { qputenv("HOME", previousHome); });
+  qputenv("HOME", home.toUtf8());
+
+  const QVector<RomFolder> folders = RomFolderScanner::discoverAutoFolders();
+  const QString canonicalRoms = RomFolderScanner::canonicalPath(roms);
+  QCOMPARE(foldersFor(folders, QStringLiteral("snes")),
+           QStringList{canonicalRoms + QStringLiteral("/snes")});
+  QCOMPARE(foldersFor(folders, QStringLiteral("gba")),
+           QStringList{canonicalRoms + QStringLiteral("/gba")});
+  QVERIFY(foldersFor(folders, QStringLiteral("gamecube")).isEmpty());
+  for (const RomFolder& folder : folders) {
+    QVERIFY2(!folder.path.endsWith(QStringLiteral("/notaconsole")), qPrintable(folder.path));
+  }
+
+  const RetroArchScanResult scanned = RomFolderScanner::scan(folders);
+  QCOMPARE(scannedFiles(scanned),
+           (QStringList{QStringLiteral("Chrono Trigger (USA).sfc|Nintendo - Super Nintendo Entertainment System"),
+                        QStringLiteral("Metroid Fusion.gba|Nintendo - Game Boy Advance"),
+                        QStringLiteral("x.sfc|Nintendo - Super Nintendo Entertainment System")}));
+
+  // GameCube games stay with Dolphin, which finds the folder once.
+  const DolphinScanResult dolphin = DolphinScanner::scan({}, {}, true);
+  QCOMPARE(dolphin.folders.size(), 1);
+  QCOMPARE(RomFolderScanner::canonicalPath(dolphin.folders.first()),
+           canonicalRoms + QStringLiteral("/gc"));
+  QCOMPARE(dolphin.games.size(), 1);
+
+  // Kyty looks in Omarchy's ps5 folder.
+  QVERIFY(QDir().mkpath(roms + QStringLiteral("/ps5")));
+  QVERIFY(KytyScanner::defaultOptions().gameDirectories.contains(roms + QStringLiteral("/ps5")));
+}
+
+void CoreTests::omarchyLooseRomsNeedAnExtensionWithOneConsole() {
+  QTemporaryDir directory;
+  QVERIFY(directory.isValid());
+  const QString home = directory.path() + QStringLiteral("/home");
+  const QString roms = home + QStringLiteral("/Games/roms");
+  for (const QString& name :
+       {QStringLiteral("Mario.SFC"), QStringLiteral("Zelda.smc"), QStringLiteral("Pokemon.gb"),
+        QStringLiteral("Wario.gbc"), QStringLiteral("Metroid.gba"), QStringLiteral("Contra.nes"),
+        QStringLiteral("Goldeneye.z64"), QStringLiteral("Sonic.md"),
+        // Several consoles use these.
+        QStringLiteral("Disc.iso"), QStringLiteral("Track.bin"), QStringLiteral("Game.cue"),
+        QStringLiteral("Game.chd"), QStringLiteral("Game.m3u"), QStringLiteral("Pack.zip"),
+        QStringLiteral("Pack.7z"),
+        // No console, or one with its own emulator source.
+        QStringLiteral("notes.txt"), QStringLiteral("Zelda.nsp")}) {
+    writeFile(roms + QLatin1Char('/') + name, "rom");
+  }
+  writeFile(roms + QStringLiteral("/stuff/Deep.sfc"), "sfc");
+  // EmuDeck's roots keep needing a console folder.
+  writeFile(home + QStringLiteral("/Emulation/roms/Loose.sfc"), "sfc");
+  const QByteArray previousHome = qgetenv("HOME");
+  const auto restoreHome = qScopeGuard([&] { qputenv("HOME", previousHome); });
+  qputenv("HOME", home.toUtf8());
+
+  QCOMPARE(scannedFiles(RomFolderScanner::scan(RomFolderScanner::discoverAutoFolders())),
+           (QStringList{QStringLiteral("Contra.nes|Nintendo - Nintendo Entertainment System"),
+                        QStringLiteral("Goldeneye.z64|Nintendo - Nintendo 64"),
+                        QStringLiteral("Mario.SFC|Nintendo - Super Nintendo Entertainment System"),
+                        QStringLiteral("Metroid.gba|Nintendo - Game Boy Advance"),
+                        QStringLiteral("Pokemon.gb|Nintendo - Game Boy"),
+                        QStringLiteral("Sonic.md|Sega - Mega Drive - Genesis"),
+                        QStringLiteral("Wario.gbc|Nintendo - Game Boy Color"),
+                        QStringLiteral("Zelda.smc|Nintendo - Super Nintendo Entertainment System")}));
+}
+
 void CoreTests::rommCatalogMapsOnlySupportedConfinedLocalFiles() {
   QTemporaryDir library;
   QTemporaryDir outside;

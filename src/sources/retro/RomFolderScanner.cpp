@@ -1,6 +1,7 @@
 #include "sources/retro/RomFolderScanner.h"
 
 #include "sources/ScannerUtils.h"
+#include "sources/retro/EmulationRoots.h"
 
 #include "library/ConsoleCatalog.h"
 
@@ -34,6 +35,48 @@ bool hasExtension(const QString& fileName, const QStringList& extensions) {
     }
   }
   return false;
+}
+
+// The console a loose file belongs to, when its extension names exactly one.
+// Disc images, cue sheets, playlists and archives are used by many consoles,
+// including some the catalog does not list, so they never name one.
+const ConsoleDefinition* consoleForLooseFile(const QString& fileName) {
+  static const QStringList shared = {
+      QStringLiteral("iso"), QStringLiteral("bin"), QStringLiteral("cue"), QStringLiteral("chd"),
+      QStringLiteral("img"), QStringLiteral("ccd"), QStringLiteral("m3u"), QStringLiteral("zip"),
+      QStringLiteral("7z")};
+  if (hasExtension(fileName, shared)) {
+    return nullptr;
+  }
+  const ConsoleDefinition* match = nullptr;
+  for (const ConsoleDefinition& console : ConsoleCatalog::all()) {
+    if (!hasExtension(fileName, console.extensions)) {
+      continue;
+    }
+    if (match != nullptr) {
+      return nullptr;
+    }
+    match = &console;
+  }
+  return match != nullptr && !match->dedicatedSource ? match : nullptr;
+}
+
+RetroArchGameRecord recordFor(const QString& filePath, const ConsoleDefinition& console) {
+  QString title = displayTitle(QFileInfo(filePath).fileName());
+  if (title.isEmpty()) {
+    title = QFileInfo(filePath).completeBaseName();
+  }
+  return RetroArchGameRecord{.gameId = identityFor(filePath),
+                             .title = title,
+                             .contentPath = filePath,
+                             .corePath = {},
+                             .coreName = {},
+                             .coverPath = ScannerUtils::sidecarCover(filePath),
+                             .heroPath = {},
+                             .system = console.libretroPlaylist,
+                             .playtimeSeconds = 0,
+                             .lastPlayed = 0,
+                             .flatpak = false};
 }
 } // namespace
 
@@ -79,14 +122,7 @@ QVector<RomFolder> RomFolderScanner::parseEncoded(const QStringList& encoded) {
 
 QVector<RomFolder> RomFolderScanner::discoverAutoFolders() {
   QStringList encoded;
-  const QString home = QDir::homePath();
-  const QStringList roots = {
-      home + QStringLiteral("/Emulation/roms"),
-      home + QStringLiteral("/Emulation/Games"),
-      QStringLiteral("/data/Emulation/roms"),
-      QStringLiteral("/data/Emulation/Games"),
-  };
-  for (const QString& root : roots) {
+  for (const QString& root : EmulationRoots::all()) {
     const QDir directory(root);
     if (!directory.exists()) {
       continue;
@@ -108,7 +144,14 @@ QVector<RomFolder> RomFolderScanner::discoverAutoFolders() {
       encoded.append(encode(entry.absoluteFilePath(), console->id));
     }
   }
-  return parseEncoded(encoded);
+  // Omarchy tells people to put ROMs straight into ~/Games/roms as well as into
+  // console folders, so its loose files are scanned by extension.
+  QVector<RomFolder> folders = parseEncoded(encoded);
+  const QString omarchyRoms = EmulationRoots::omarchyRoms();
+  if (QFileInfo(omarchyRoms).isDir()) {
+    folders.append({.path = omarchyRoms, .system = {}, .loose = true});
+  }
+  return folders;
 }
 
 RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
@@ -122,6 +165,19 @@ RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
       continue;
     }
     result.roots.append(folder.path);
+    if (folder.loose) {
+      const QFileInfoList files = QDir(folder.path).entryInfoList(QDir::Files, QDir::Name);
+      for (const QFileInfo& file : files) {
+        const QString filePath = canonicalPath(file.absoluteFilePath());
+        const ConsoleDefinition* console = consoleForLooseFile(filePath);
+        if (console == nullptr || seenPaths.contains(filePath)) {
+          continue;
+        }
+        result.games.append(recordFor(filePath, *console));
+        seenPaths.insert(filePath);
+      }
+      continue;
+    }
     const ConsoleDefinition* console = ConsoleCatalog::find(folder.system);
     if (console == nullptr || console->dedicatedSource || console->extensions.isEmpty()) {
       continue;
@@ -132,21 +188,7 @@ RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
       if (seenPaths.contains(filePath) || !hasExtension(filePath, console->extensions)) {
         continue;
       }
-      QString title = displayTitle(QFileInfo(filePath).fileName());
-      if (title.isEmpty()) {
-        title = QFileInfo(filePath).completeBaseName();
-      }
-      result.games.append(RetroArchGameRecord{.gameId = identityFor(filePath),
-                                              .title = title,
-                                              .contentPath = filePath,
-                                              .corePath = {},
-                                              .coreName = {},
-                                              .coverPath = ScannerUtils::sidecarCover(filePath),
-                                              .heroPath = {},
-                                              .system = console->libretroPlaylist,
-                                              .playtimeSeconds = 0,
-                                              .lastPlayed = 0,
-                                              .flatpak = false});
+      result.games.append(recordFor(filePath, *console));
       seenPaths.insert(filePath);
     }
   }

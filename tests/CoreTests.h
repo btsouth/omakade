@@ -213,6 +213,8 @@ private slots:
   void consolePortalsDoNotMergeDifferentFiles();
   void romFoldersMergeWithPlaylistsByCanonicalPath();
   void romFoldersKeepSeparateCopies();
+  void omarchyRomFolderIsFoundOnceWithItsConsoles();
+  void omarchyLooseRomsNeedAnExtensionWithOneConsole();
   void rommCatalogMapsOnlySupportedConfinedLocalFiles();
   void malformedRommCatalogIsRejected();
   void cartridgeLaunchResolverPrefersPlaylistCoreThenStandalone();

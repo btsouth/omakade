@@ -4,6 +4,7 @@
 
 #include "library/ConsoleCatalog.h"
 #include "sources/FlatpakInstall.h"
+#include "sources/retro/EmulationRoots.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -84,10 +85,7 @@ QStringList iniGameFolders(const QString& root, bool* readable) {
 
 QStringList autoGameFolders() {
   QStringList folders;
-  const QString home = QDir::homePath();
-  const QStringList roots = {home + QStringLiteral("/Emulation/roms"), home + QStringLiteral("/Emulation/Games"),
-                             QStringLiteral("/data/Emulation/roms"), QStringLiteral("/data/Emulation/Games")};
-  for (const QString& root : roots) {
+  for (const QString& root : EmulationRoots::all()) {
     const QDir directory(root);
     if (!directory.exists()) {
       continue;
@@ -191,7 +189,21 @@ DolphinScanResult DolphinScanner::scan(const QStringList& roots, const QStringLi
   if (autoDiscover) {
     folders += autoGameFolders();
   }
-  folders.removeDuplicates();
+  // One folder reached through two roots (~/Games/roms linked to ~/Emulation/roms)
+  // is scanned once.
+  {
+    QStringList unique;
+    QSet<QString> seenFolders;
+    for (const QString& folder : std::as_const(folders)) {
+      const QString canonical = QFileInfo(folder).canonicalFilePath();
+      const QString key = canonical.isEmpty() ? QDir::cleanPath(folder) : canonical;
+      if (!seenFolders.contains(key)) {
+        seenFolders.insert(key);
+        unique.append(folder);
+      }
+    }
+    folders = unique;
+  }
   const bool flatpakOnly = !roots.isEmpty() &&
                            std::all_of(roots.cbegin(), roots.cend(), [](const QString& root) {
                              return root.contains(QStringLiteral("/.var/app/org.DolphinEmu.dolphin-emu/"));
