@@ -1,4 +1,5 @@
 #include "gamemode/GameModeDesktop.h"
+#include "tracking/HyprlandEval.h"
 #include "tracking/ProcFs.h"
 #include <QFileInfo>
 #include <limits>
@@ -11,29 +12,7 @@
 #include <QStandardPaths>
 
 namespace {
-constexpr int kCommandTimeoutMs = 2500;
-
-// Runs one command to completion. False when it is missing, stalls, or exits non-zero.
-bool run(const QString& program, const QStringList& arguments, QByteArray* output = nullptr) {
-  const QString executable = QStandardPaths::findExecutable(program);
-  if (executable.isEmpty()) {
-    return false;
-  }
-  QProcess process;
-  process.start(executable, arguments);
-  if (!process.waitForStarted(kCommandTimeoutMs)) {
-    return false;
-  }
-  if (!process.waitForFinished(kCommandTimeoutMs)) {
-    process.kill();
-    process.waitForFinished(kCommandTimeoutMs);
-    return false;
-  }
-  if (output != nullptr) {
-    *output = process.readAllStandardOutput();
-  }
-  return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
-}
+using HyprlandEval::run;
 
 void setError(QString* error, const QString& text) {
   if (error != nullptr) {
@@ -59,11 +38,7 @@ QString heldFocusScript() {
 bool HyprlandGameModeCompositor::available() {
   int known = m_available.load();
   if (known < 0) {
-    QByteArray output;
-    const bool usable = !qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE").isEmpty() &&
-                        run(QStringLiteral("hyprctl"),
-                            {QStringLiteral("eval"), QStringLiteral("return 1")}, &output) &&
-                        output.trimmed() == "ok";
+    const bool usable = HyprlandEval::available();
     known = usable ? 1 : 0;
     m_available.store(known);
   }
@@ -168,24 +143,11 @@ GameModeWindow HyprlandGameModeCompositor::parseWindow(const QByteArray& clients
 }
 
 QString HyprlandGameModeCompositor::luaString(const QString& value) {
-  QString quoted = QStringLiteral("\"");
-  for (const QChar character : value) {
-    const char16_t code = character.unicode();
-    if (code == u'\\' || code == u'"') {
-      quoted += QLatin1Char('\\');
-      quoted += character;
-    } else if (code < 0x20 || code == 0x7f) {
-      quoted += QStringLiteral("\\%1").arg(static_cast<int>(code), 3, 10, QLatin1Char('0'));
-    } else {
-      quoted += character;
-    }
-  }
-  return quoted + QLatin1Char('"');
+  return HyprlandEval::luaString(value);
 }
 
 bool HyprlandGameModeCompositor::validAddress(const QString& address) {
-  static const QRegularExpression pattern(QStringLiteral("^0x[0-9a-fA-F]{1,16}$"));
-  return pattern.match(address).hasMatch();
+  return HyprlandEval::validAddress(address);
 }
 
 QString HyprlandGameModeCompositor::outputScript(const QString& name, bool enabled) {
@@ -268,13 +230,7 @@ QString HyprlandGameModeCompositor::returnScript(const QString& address, const Q
 }
 
 bool HyprlandGameModeCompositor::eval(const QString& script, QString* error) {
-  QByteArray output;
-  const bool ran = run(QStringLiteral("hyprctl"), {QStringLiteral("eval"), script}, &output);
-  if (ran && output.trimmed() == "ok") {
-    return true;
-  }
-  setError(error, QString::fromUtf8(output).trimmed());
-  return false;
+  return HyprlandEval::eval(script, error);
 }
 
 QVector<GameModeOutput> HyprlandGameModeCompositor::outputs(QString* error) {
@@ -740,13 +696,7 @@ bool HyprlandGameModeCompositor::gameWindows(const QString& workspace, qint64 ow
         continue;
       found = true;
       // These are excluded as witnesses, never expanded into their descendants.
-      const QString executable = QFileInfo(process.exePath).fileName().toLower();
-      const QString comm = process.comm.toLower();
-      const QStringList launchers{
-          "steam",     "steamwebhelper", "heroic",       "lutris",       "faugus-launcher",
-          "legendary", "battle.net.exe", "explorer.exe", "services.exe", "wineserver",
-          "xodus-nexus", "xodus-cli"};
-      if (launchers.contains(comm) || launchers.contains(executable))
+      if (ProcFs::isLauncherProcess(process))
         break;
       const GameModeProcess identity{pid, process.procStart, process.steamAppId, process.winePrefix,
                                      process.flatpakAppId};

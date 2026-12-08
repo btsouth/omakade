@@ -5,6 +5,10 @@
 - ROMs in Omarchy's `~/Games/roms` folder are found automatically, in console folders
   like the EmuDeck ones and loose when their extension belongs to one console. A folder
   reached through both `~/Games/roms` and `~/Emulation/roms` shows its games once.
+- On Omarchy 4.6, games Omakade starts itself, such as emulators, native ports and
+  manual games, get Omarchy's game window rules: the screen stays awake while they are
+  fullscreen and the touchpad keeps working while you type. Steam, Heroic, Lutris,
+  Faugus and Xodus Nexus games are left to their launchers.
 
 ## 1.19.2
 

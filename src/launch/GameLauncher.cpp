@@ -606,6 +606,7 @@ void GameLauncher::trackProcess(qint64 pid, bool watchEarlyExit, const QString& 
   if (!wasRunning) {
     emit gameRunningChanged();
   }
+  emit trackedGamesChanged();
 }
 
 QVariantList GameLauncher::trackedGames() const {
@@ -648,6 +649,7 @@ void GameLauncher::pollTrackedProcesses() {
   if (wasRunning != gameRunning()) {
     emit gameRunningChanged();
   }
+  if (!ended.isEmpty()) emit trackedGamesChanged();
   for (qsizetype at = 0; at < ended.size(); ++at) {
     const auto& process = ended.at(at);
     if (process.watchEarlyExit && !handedOff.at(at) && now - process.startedMs <= m_earlyExitWindowMs)
