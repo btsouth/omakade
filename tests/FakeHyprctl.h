@@ -12,8 +12,8 @@ namespace FakeHyprland {
 // One `hyprctl -j clients` entry, on a line of its own so the fake can tag it.
 inline QByteArray client(const QString& address, qint64 pid, const QString& tags = {},
                          int focus = 3, bool mapped = true) {
-  return QStringLiteral(R"(
-{"address":"%1","pid":%2,"mapped":%3,"tags":[%4],"focusHistoryID":%5})")
+  return QStringLiteral("\n{\"address\":\"%1\",\"pid\":%2,\"mapped\":%3,\"tags\":[%4],"
+                        "\"focusHistoryID\":%5}")
       .arg(address, QString::number(pid), mapped ? "true" : "false", tags, QString::number(focus))
       .toUtf8();
 }
