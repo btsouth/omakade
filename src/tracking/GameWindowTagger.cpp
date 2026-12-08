@@ -61,7 +61,7 @@ QVector<GameWindowTagger::Tracked> GameWindowTagger::trackedForTagging(const QVa
   for (const auto& value : games) {
     const auto game = value.toMap();
     const qint64 pid = game.value(QStringLiteral("pid")).toLongLong();
-    const qint64 procStart = game.value(QStringLiteral("procStart")).toLongLong();
+    const qint64 procStart = game.value(QStringLiteral("procStart"), -1).toLongLong();
     if (pid > 1 && procStart >= 0 && taggedSource(game.value(QStringLiteral("source")).toString()))
       tracked.append({pid, procStart});
   }
