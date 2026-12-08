@@ -5,6 +5,7 @@
 #include "library/GameStopService.h"
 #include "library/LauncherGameModel.h"
 #include "sources/vibes/GameVibesScanner.h"
+#include "tracking/GameWindowTagger.h"
 #include "tracking/ProcFs.h"
 #include "tracking/WindowSession.h"
 
@@ -272,6 +273,8 @@ private slots:
     games.setWindowPollInterval(20);
     games.setWindowSessionTimeout(60000);
     QSignalSpy running(&games, &GameLauncher::gameRunningChanged);
+    // The window tagger and the guide reread the tracked games on this signal.
+    QSignalSpy changed(&games, &GameLauncher::trackedGamesChanged);
     const auto target = [&](const QString& id) {
       return LauncherGameModel::launchTarget(
           {.gameId = id, .executable = launcher, .arguments = {id}, .directory = root.path()});
@@ -283,6 +286,7 @@ private slots:
     QTest::qWait(60);
     QVERIFY(games.trackedGames().isEmpty());
     QVERIFY(!games.gameRunning());
+    QCOMPARE(changed.size(), 1);
 
     serveClients(client("0x5a", "brave-127.0.0.1__game-vibes-Default", 4242));
     QTRY_COMPARE(games.trackedGames().size(), 1);
@@ -295,6 +299,9 @@ private slots:
     QVERIFY(!session.contains("procStart"));
     QVERIFY(games.gameRunning());
     QCOMPARE(running.size(), 1);
+    QCOMPARE(changed.size(), 2);
+    // Omarchy tags the Game Vibes window itself; with no pid, Omakade's tagger leaves it.
+    QVERIFY(GameWindowTagger::trackedForTagging(games.trackedGames()).isEmpty());
 
     // Another game while the window is open switches that window rather than adding one.
     QVERIFY(games.launch("Game Vibes", "neon-swarm", false, {}, {}, target("neon-swarm")));
@@ -303,16 +310,20 @@ private slots:
     session = games.trackedGames().first().toMap();
     QCOMPARE(session.value("appId").toString(), QStringLiteral("neon-swarm"));
     QCOMPARE(session.value("address").toString(), QStringLiteral("0x5a"));
+    QTest::qWait(80);
+    QCOMPARE(changed.size(), 3);
 
     // A compositor that does not answer changes nothing.
     QVERIFY(write(binFile("clients.json"), "not json"));
     QTest::qWait(80);
     QCOMPARE(games.trackedGames().size(), 1);
+    QCOMPARE(changed.size(), 3);
 
     serveClients("[]");
     QTRY_VERIFY(games.trackedGames().isEmpty());
     QVERIFY(!games.gameRunning());
     QCOMPARE(running.size(), 2);
+    QCOMPARE(changed.size(), 4);
   }
 
   void saysWhenTheWindowNeverOpened() {
@@ -323,6 +334,7 @@ private slots:
     games.setWindowPollInterval(20);
     games.setWindowSessionTimeout(300);
     QSignalSpy failed(&games, &GameLauncher::gameClosedEarly);
+    QSignalSpy changed(&games, &GameLauncher::trackedGamesChanged);
     QVERIFY(games.launch("Game Vibes", "ghost", false, {}, {},
                          LauncherGameModel::launchTarget(
                              {.gameId = "ghost", .executable = launcher, .arguments = {"ghost"}, .directory = root.path()})));
@@ -336,6 +348,7 @@ private slots:
              qPrintable(game.value("message").toString()));
     QVERIFY(games.lastError().contains("No game called ghost"));
     QVERIFY(games.trackedGames().isEmpty());
+    QCOMPARE(changed.size(), 2);
   }
 
   void refusesLaunchOptionsFromTheLibrary() {

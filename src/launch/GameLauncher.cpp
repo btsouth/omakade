@@ -691,6 +691,7 @@ bool GameLauncher::launchWindowSession(const QString& source, const QString& id,
     m_windowSessions.append(session);
   }
   if (!m_windowTimer.isActive()) m_windowTimer.start();
+  emit trackedGamesChanged();
   // Look now rather than in a second: the window is often open already.
   QTimer::singleShot(0, this, &GameLauncher::pollWindowSessions);
   setError({});
@@ -728,31 +729,38 @@ void GameLauncher::applyWindowClients(bool ok, const QJsonArray& clients) {
   const bool wasRunning = gameRunning();
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   QList<WindowTracked> failed;
+  bool changed = false;
   for (auto it = m_windowSessions.begin(); it != m_windowSessions.end();) {
     const QString source = it->installation.value("source").toString();
     // A compositor that did not answer leaves everything as it was.
     if (ok) {
       const QJsonObject client = WindowSession::find(clients, source, it->address);
       if (!client.isEmpty()) {
-        it->address = client.value("address").toString();
-        it->windowClass = client.value("class").toString();
+        const QString address = client.value("address").toString();
+        const QString windowClass = client.value("class").toString();
+        changed = changed || address != it->address || windowClass != it->windowClass;
+        it->address = address;
+        it->windowClass = windowClass;
         ++it;
         continue;
       }
       if (!it->address.isEmpty()) {
         it = m_windowSessions.erase(it); // Its window closed: the game is over.
+        changed = true;
         continue;
       }
     }
     if (it->address.isEmpty() && now >= it->deadlineMs) {
       failed.append(*it);
       it = m_windowSessions.erase(it);
+      changed = true;
       continue;
     }
     ++it;
   }
   if (m_windowSessions.isEmpty()) m_windowTimer.stop();
   if (wasRunning != gameRunning()) emit gameRunningChanged();
+  if (changed) emit trackedGamesChanged();
   for (const auto& session : std::as_const(failed)) {
     // What the launcher printed this time, such as "No game called ..." or "Failed to
     // start Game Vibes Studio server".
