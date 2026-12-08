@@ -577,6 +577,12 @@ bool GameLauncher::startCommand(const LaunchCommand& command, bool track,
       }
     }
   }
+  // Epic's launcher prints its games' command lines, which carry a login code; keep its
+  // output out of Omakade's own.
+  if (QFileInfo(command.program).fileName() == QStringLiteral("EpicGamesLauncher")) {
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+  }
   process.setProcessEnvironment(launchEnvironment);
   qint64 pid = 0;
   if (!process.startDetached(&pid)) {
@@ -1205,7 +1211,7 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
   if (source == QStringLiteral("Xodus Nexus") && !launchTarget.isEmpty())
     m_launchIdentity.insert("winePrefix", launchTarget);
   // Epic's launcher runs each game in a prefix named after it, as Xodus Nexus does.
-  if (source == EpicGames::kSource) {
+  if (source.compare(EpicGames::kSource, Qt::CaseInsensitive) == 0) {
     const QString prefix = EpicGames::winePrefix(EpicGames::dataRoot(), id);
     if (!prefix.isEmpty()) m_launchIdentity.insert("winePrefix", prefix);
   }
@@ -1291,7 +1297,7 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
   if (source.compare(QStringLiteral("Xodus Nexus"), Qt::CaseInsensitive) == 0) {
     return launchXodus(id, false);
   }
-  if (source == EpicGames::kSource) {
+  if (source.compare(EpicGames::kSource, Qt::CaseInsensitive) == 0) {
     return launchEpic(launchTarget.isEmpty() ? id : launchTarget, false);
   }
   if (source.compare(QStringLiteral("RetroArch"), Qt::CaseInsensitive) == 0) {
@@ -1388,7 +1394,7 @@ bool GameLauncher::manage(const QString& source, const QString& id, bool flatpak
   if (source.compare(QStringLiteral("Xodus Nexus"), Qt::CaseInsensitive) == 0) {
     return launchXodus(id, true);
   }
-  if (source == EpicGames::kSource) {
+  if (source.compare(EpicGames::kSource, Qt::CaseInsensitive) == 0) {
     return launchEpic({}, true);
   }
   if (source.compare(QStringLiteral("RetroArch"), Qt::CaseInsensitive) == 0) {

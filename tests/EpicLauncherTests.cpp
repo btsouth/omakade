@@ -1,5 +1,6 @@
 #include "app/AppSettings.h"
 #include "backup/BackupArchive.h"
+#include "guide/ResidentGuide.h"
 #include "launch/GameLauncher.h"
 #include "library/GameRoles.h"
 #include "library/GameStopService.h"
@@ -15,9 +16,11 @@
 #include "tracking/SessionRecorder.h"
 #include "tracking/SteamInstalls.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QSqlDatabase>
@@ -28,6 +31,9 @@
 #include <QTest>
 #include <QUrl>
 #include <QUuid>
+
+#include <algorithm>
+#include <sys/stat.h>
 
 // Fixtures are written by hand from a redacted capture of launcher 0.128.0: the ids below are
 // A Short Hike's public catalog ids, and nothing here came from a real account.
@@ -501,6 +507,91 @@ private slots:
     model.applyScan(second);
     QCOMPARE(changed.count(), 0);
     QCOMPARE(reset.count(), 0);
+  }
+
+  // R1: with the launcher already running, the recorder follows the game's first program, a
+  // bootstrap that owns no window and starts the real game. The guide has to find the game's
+  // window through the prefix, ahead of any other window, and never pick the launcher.
+  void guideFindsTheGameBehindItsBootstrap() {
+    const QString prefix = "/home/me/.local/share/com.epicgames.eglv2/compat/compatdata/Sugar/pfx";
+    constexpr qint64 launcher = 10, bootstrap = 100, shipping = 101;
+    const QVector<ProcessSnapshot> table{
+        {.pid = launcher, .procStart = 1, .comm = "EpicGamesLaunch", .arguments = {"EpicGamesLauncher"},
+         .exePath = "/usr/lib/epic-games-launcher/EpicGamesLauncher", .winePrefix = {},
+         .flatpakAppId = {}, .steamAppId = {}, .parentPid = 1},
+        {.pid = bootstrap, .procStart = 50, .comm = "Game.exe", .arguments = {"Z:\\games\\Sugar\\Game.exe"},
+         .exePath = "/opt/proton/files/bin/wine-preloader", .winePrefix = prefix + "/",
+         .flatpakAppId = {}, .steamAppId = {}, .parentPid = 1},
+        {.pid = shipping, .procStart = 51, .comm = "Game-Win64-Shi",
+         .arguments = {"Z:\\games\\Sugar\\Game\\Binaries\\Win64\\Game-Win64-Shipping.exe"},
+         .exePath = "/opt/proton/files/bin/wine-preloader", .winePrefix = prefix + "/",
+         .flatpakAppId = {}, .steamAppId = {}, .parentPid = bootstrap}};
+    const auto lookup = [&table](qint64 pid) -> std::optional<ResidentGuide::WindowProcess> {
+      for (const auto& process : table)
+        if (process.pid == pid && !process.winePrefix.isEmpty())
+          return ResidentGuide::WindowProcess{process.procStart, process.arguments.value(0),
+                                              process.winePrefix};
+      return std::nullopt;
+    };
+    const auto alive = [&table](qint64 pid, qint64 start) {
+      return std::any_of(table.cbegin(), table.cend(), [&](const ProcessSnapshot& process) {
+        return process.pid == pid && process.procStart == start;
+      });
+    };
+    const auto isLauncher = [&table](qint64 pid) {
+      for (const auto& process : table)
+        if (process.pid == pid) return ProcFs::isLauncherProcess(process);
+      return false;
+    };
+    // The launcher's window and the game's, the bootstrap owning none.
+    const QJsonArray clients{QJsonObject{{"pid", launcher}}, QJsonObject{{"pid", shipping}}};
+    const QVariantMap recorded{{"pid", bootstrap}, {"procStart", 50}, {"source", EpicGames::kSource},
+                               {"path", "/games/Sugar"}, {"winePrefix", prefix}};
+    // Started from Omakade while the launcher was closed: the launcher is the tracked process.
+    const QVariantMap tracked{{"pid", launcher}, {"procStart", 1}, {"source", EpicGames::kSource},
+                              {"appId", "Sugar"}, {"winePrefix", prefix}};
+    for (const QVariantList& candidates : {QVariantList{recorded}, QVariantList{tracked, recorded}}) {
+      for (const qint64 focused : {launcher, shipping, qint64(0)}) {
+        const QVariantMap session =
+            ResidentGuide::processSession(candidates, clients, focused, lookup, alive, isLauncher);
+        QCOMPARE(session.value("pid").toLongLong(), shipping);
+        QCOMPARE(session.value("procStart").toLongLong(), qint64(51));
+        // Quit closes the session's process tree: the game, never the launcher.
+        const QSet<qint64> quitTree = ProcFs::processTree(table, session.value("pid").toLongLong());
+        QVERIFY(quitTree.contains(shipping));
+        QVERIFY(!quitTree.contains(launcher));
+      }
+    }
+  }
+
+  // R2: a tracked launcher whose game runs elsewhere is never picked by its own window.
+  void guideNeverPicksALauncherByItsWindow() {
+    constexpr qint64 heroic = 20;
+    const QJsonArray clients{QJsonObject{{"pid", heroic}}};
+    const QVariantList candidates{QVariantMap{{"pid", heroic}, {"procStart", 1}, {"source", "Heroic"}}};
+    const auto none = [](qint64) { return std::optional<ResidentGuide::WindowProcess>{}; };
+    const auto alive = [](qint64, qint64) { return true; };
+    const auto isLauncher = [](qint64 pid) { return pid == heroic; };
+    QVERIFY(ResidentGuide::processSession(candidates, clients, heroic, none, alive, isLauncher).isEmpty());
+    QVERIFY(ResidentGuide::processSession(candidates, clients, 0, none, alive, isLauncher).isEmpty());
+    // The same session is found when its process is a game.
+    const auto notLauncher = [](qint64) { return false; };
+    QCOMPARE(ResidentGuide::processSession(candidates, clients, heroic, none, alive, notLauncher)
+                 .value("pid").toLongLong(), heroic);
+    // The real check reads the process's name: this test process is no launcher.
+    QVERIFY(!ResidentGuide::isLauncherPid(QCoreApplication::applicationPid()));
+  }
+
+  void registryFilesMustBeRegularFiles() {
+    QTemporaryDir directory;
+    const QString root = directory.path() + "/com.epicgames.eglv2";
+    QVERIFY(QDir().mkpath(root));
+    // A FIFO would block a read forever.
+    QVERIFY(::mkfifo(QFile::encodeName(root + "/installations.jsonl").constData(), 0600) == 0);
+    const LauncherScanResult result =
+        EpicLauncherScanner::scan({.dataRoot = root, .launcherPath = {}, .imageCache = {}});
+    QVERIFY(result.incomplete);
+    QVERIFY(result.games.isEmpty());
   }
 
   void settingSurvivesSaveAndBackupRestore() {

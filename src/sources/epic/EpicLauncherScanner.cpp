@@ -11,6 +11,8 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 
+#include <algorithm>
+
 namespace EpicLauncherScanner {
 
 namespace {
@@ -19,6 +21,8 @@ enum class ReadResult { Ok, Missing, Unreadable, TooLarge };
 ReadResult readCapped(const QString& path, qint64 cap, QByteArray* contents) {
   const QFileInfo info(path);
   if (!info.exists()) return ReadResult::Missing;
+  // Only a regular file: opening a FIFO or a device would block or never end.
+  if (!info.isFile()) return ReadResult::Unreadable;
   if (info.size() > cap) return ReadResult::TooLarge;
   QFile file(path);
   if (!file.open(QIODevice::ReadOnly)) return ReadResult::Unreadable;
@@ -52,7 +56,8 @@ QVector<Installation> parseInstallations(const QByteArray& contents, QStringList
   QList<QByteArray> lines = contents.split('\n');
   while (!lines.isEmpty() && lines.last().trimmed().isEmpty()) lines.removeLast();
   QHash<QString, QJsonObject> latest;
-  QStringList order;
+  // The line each installation was last written on, so the result keeps the write order.
+  QHash<QString, qsizetype> lastLine;
   for (qsizetype index = 0; index < lines.size(); ++index) {
     const QByteArray line = lines.at(index).trimmed();
     if (line.isEmpty()) continue;
@@ -70,10 +75,13 @@ QVector<Installation> parseInstallations(const QByteArray& contents, QStringList
     const QString id = record.value(QStringLiteral("installationId")).toString();
     // The header line, and anything else that is not an installation record.
     if (id.isEmpty()) continue;
-    order.removeAll(id);
-    order.append(id);
+    lastLine.insert(id, index);
     latest.insert(id, record);
   }
+  QStringList order = lastLine.keys();
+  std::sort(order.begin(), order.end(), [&lastLine](const QString& left, const QString& right) {
+    return lastLine.value(left) < lastLine.value(right);
+  });
   QVector<Installation> installs;
   for (const QString& id : std::as_const(order)) {
     const QJsonObject record = latest.value(id);
