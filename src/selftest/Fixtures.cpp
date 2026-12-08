@@ -359,6 +359,9 @@ std::optional<int> prepareLibraryFiltered(Harness& harness, AppContext& app) {
   if (harness.options.uninstalledLayoutTest || heroicOwnedFixture) {
     library.setAvailability(LibraryFilterModel::Availability::AllGames);
   }
+  // Only the Game Vibes fixture, so its icons fill the screenshot from the first frame.
+  if (harness.options.renderOverlay == QStringLiteral("game-vibes"))
+    library.setSourceFilters({QStringLiteral("Game Vibes")});
   return std::nullopt;
 }
 

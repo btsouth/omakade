@@ -136,10 +136,6 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   std::shared_ptr<std::atomic<int>>& vibesRefreshes = harness.fixtures.vibesRefreshes;
   std::unique_ptr<QTemporaryDir>& relocationFixtureDirectory = harness.fixtures.relocationFixtureDirectory;
   std::unique_ptr<QStandardItemModel>& relocationFixture = harness.fixtures.relocationFixture;
-    if (renderOverlay == QStringLiteral("game-vibes")) {
-      // Only the Game Vibes fixture, so its icons fill the screenshot.
-      library.setProperty("sourceFilters", QStringList{QStringLiteral("Game Vibes")});
-    }
     if (sourceRescanFixture) {
       // Exercise the real QML action with synthetic scanners, including disabled sources.
       auto* check = new QTimer(quickWindow);
