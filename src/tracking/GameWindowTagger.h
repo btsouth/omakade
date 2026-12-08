@@ -18,8 +18,8 @@
 // and newer Omarchy releases hide the pointer during controller play. Omarchy tags Steam's
 // games, RetroArch and Game Vibes itself; this covers the rest Omakade launches directly.
 //
-// Launcher sources (Steam, Heroic, Lutris, Faugus, Xodus) are left alone: their games run
-// under the launcher, and windows of a launcher's own process are never tagged.
+// Launcher sources (Steam, Heroic, Lutris, Faugus, Xodus, Epic Games) are left alone: their
+// games run under the launcher, and windows of a launcher's own process are never tagged.
 class GameWindowTagger final : public QObject {
   Q_OBJECT
 

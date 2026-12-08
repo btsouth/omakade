@@ -146,7 +146,7 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
         return;
       }
       for (const char* source :
-           {"steamEnabled", "battleNetEnabled", "xodusEnabled", "lutrisEnabled", "heroicEnabled",
+           {"steamEnabled", "battleNetEnabled", "xodusEnabled", "epicEnabled", "lutrisEnabled", "heroicEnabled",
             "gogEnabled", "faugusEnabled", "retroArchEnabled", "pcsx2Enabled", "rpcs3Enabled",
             "ppssppEnabled", "ryujinxEnabled", "shadps4Enabled", "cemuEnabled", "melondsEnabled",
             "xeniaEnabled", "lichiiEnabled", "kytyEnabled", "nativePortsEnabled", "gameVibesEnabled", "dolphinEnabled", "rommEnabled"})

@@ -108,6 +108,17 @@ using AttributionResolver =
                                                       const QHash<QString, QString>& games,
                                                       const QString& source);
 
+// Epic's Linux launcher runs each game under its own Proton in a prefix named after the
+// game, `<compatDataRoot>/<AppName>/pfx`, and passes `-epicapp=<AppName>`. A process is an
+// Epic game when it is a Windows program outside C:\windows, names an app the library
+// knows (`games` maps an app name to its install folder) and runs in that app's own prefix
+// under `compatDataRoot`. Only the `-epicapp=` value is read from the arguments, which
+// also hold the account's login code. One match per app, its oldest program, handing over
+// so the session continues while any program of the game runs.
+[[nodiscard]] QVector<SessionMatch> matchEpicGames(const QVector<ProcessSnapshot>& processes,
+                                                   const QHash<QString, QString>& games,
+                                                   const QString& compatDataRoot);
+
 // Steam starts every game under its reaper, which lives as long as the game:
 // `reaper SteamLaunch AppId=<id> -- <the game's command>`. Returns the app id from the
 // reaper's own options, before the `--`, or an empty string for any other process and for

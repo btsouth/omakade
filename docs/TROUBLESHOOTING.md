@@ -89,6 +89,7 @@ installed.
 | Faugus | `~/.local/share/faugus-launcher/games.json` | `~/.var/app/io.github.Faugus.faugus-launcher/data/faugus-launcher` |
 | Battle.net | Wine, Proton and Bottles prefixes; see [Battle.net](#battlenet-games-are-missing) | Bottles and Steam Flatpak prefixes |
 | Xodus Nexus | `~/.config/xodus-nexus/launcher-state.json` | |
+| Epic Games launcher | `~/.local/share/com.epicgames.eglv2/installations.jsonl` | |
 | RetroArch | `~/.config/retroarch` | `~/.var/app/org.libretro.RetroArch/config/retroarch` |
 | PCSX2 | `~/.config/PCSX2` | `~/.var/app/net.pcsx2.PCSX2/config/PCSX2` |
 | RPCS3 | `~/.config/rpcs3` | `~/.var/app/net.rpcs3.RPCS3/config/rpcs3` |

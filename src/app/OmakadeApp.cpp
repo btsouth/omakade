@@ -51,6 +51,7 @@
 #include "library/XeniaGameModel.h"
 #include "library/LauncherGameModel.h"
 #include "library/NativePortAdvisor.h"
+#include "sources/epic/EpicLauncherScanner.h"
 #include "sources/kyty/KytyScanner.h"
 #include "sources/ports/NativePortScanner.h"
 #include "sources/vibes/GameVibesScanner.h"
@@ -378,6 +379,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   std::unique_ptr<DolphinGameModel> dolphinGames;
   std::unique_ptr<BattleNetGameModel> battleNetGames;
   std::unique_ptr<XodusGameModel> xodusGames;
+  std::unique_ptr<LauncherGameModel> epicGames;
   std::unique_ptr<PlaySessionStore> playSessionStore;
   std::unique_ptr<ConsolePortalModel> consolePortals;
   SteamGameModel* steamLibrary = nullptr;
@@ -400,6 +402,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   DolphinGameModel* dolphinLibrary = nullptr;
   BattleNetGameModel* battleNetLibrary = nullptr;
   XodusGameModel* xodusLibrary = nullptr;
+  LauncherGameModel* epicLibrary = nullptr;
   app.kytyGames = &kytyGames;
   app.nativePortGames = &nativePortGames;
   app.gameVibesGames = &gameVibesGames;
@@ -506,6 +509,16 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     xodusGames = std::make_unique<XodusGameModel>(steamLibrary->databasePath(), &preferences,
                                                   playSessionStore.get());
     xodusLibrary = xodusGames.get();
+    epicGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("Epic Games"),
+            .key = QStringLiteral("epic"),
+            .description = QStringLiteral("Game installed by the Epic Games launcher."),
+            .scan = [] { return EpicLauncherScanner::scan(EpicLauncherScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    // The launcher starts its games from its own link, built from the ids at launch.
+    epicGames->setLaunchTarget([](const LauncherGameRecord& game) { return game.serial; });
+    epicLibrary = epicGames.get();
     consolePortals = std::make_unique<ConsolePortalModel>();
     consolePortals->addRomModel(retroArchGames.get());
     consolePortals->addRomModel(dolphinGames.get());
@@ -597,6 +610,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   if (xodusGames != nullptr) {
     unifiedGames.addSourceModel(xodusGames.get());
   }
+  if (epicGames != nullptr) {
+    unifiedGames.addSourceModel(epicGames.get());
+  }
   if (battleNetGames != nullptr) {
     unifiedGames.addSourceModel(battleNetGames.get());
   }
@@ -626,6 +642,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     unifiedGames.setSourceEnabled(QStringLiteral("Dolphin"), preferences.dolphinEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Battle.net"), preferences.battleNetEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Xodus Nexus"), preferences.xodusEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("Epic Games"), preferences.epicEnabled());
   };
   applySourcePreferences();
   QObject::connect(&preferences, &AppSettings::sourcesChanged, &unifiedGames,
@@ -787,6 +804,10 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
       } else if (key.source.compare(QStringLiteral("Xodus Nexus"), Qt::CaseInsensitive) == 0 &&
                  xodusLibrary != nullptr && preferences.xodusEnabled()) {
         xodusLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("Epic Games"), Qt::CaseInsensitive) == 0 &&
+                 epicLibrary != nullptr && preferences.epicEnabled()) {
+        epicLibrary->refresh();
         refreshStarted = true;
       }
       if (refreshStarted) {
@@ -1297,6 +1318,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   engine.rootContext()->setContextProperty(QStringLiteral("DolphinLibrary"), dolphinLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("BattleNetLibrary"), battleNetLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("XodusLibrary"), xodusLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("EpicLibrary"), epicLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("Launcher"), &launcher);
   engine.rootContext()->setContextProperty(QStringLiteral("SaveProtection"), &saveProtection);
   engine.rootContext()->setContextProperty(QStringLiteral("LibraryRepair"), &libraryRepair);
@@ -1879,6 +1901,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   }
   if (xodusLibrary != nullptr && preferences.xodusEnabled()) {
     scheduleStartupScan(755, xodusLibrary, &XodusGameModel::refresh);
+  }
+  if (epicLibrary != nullptr && preferences.epicEnabled()) {
+    scheduleStartupScan(757, epicLibrary, &LauncherGameModel::refresh);
   }
   if (kytyLibrary != nullptr && (preferences.kytyEnabled() || preferences.kytyAutoEnabled())) {
     scheduleStartupScan(760, kytyLibrary, &LauncherGameModel::refresh);

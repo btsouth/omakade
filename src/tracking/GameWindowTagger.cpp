@@ -55,7 +55,7 @@ GameWindowTagger::GameWindowTagger(TrackedGames games, QObject* parent)
 bool GameWindowTagger::taggedSource(const QString& source) {
   static const QStringList launchers{QStringLiteral("Steam"), QStringLiteral("Heroic"),
                                      QStringLiteral("Lutris"), QStringLiteral("Faugus"),
-                                     QStringLiteral("Demo")};
+                                     QStringLiteral("Epic Games"), QStringLiteral("Demo")};
   return !source.isEmpty() && !launchers.contains(source, Qt::CaseInsensitive) &&
          !source.startsWith(QLatin1String("Xodus"), Qt::CaseInsensitive);
 }

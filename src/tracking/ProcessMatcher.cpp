@@ -1,5 +1,7 @@
 #include "tracking/ProcessMatcher.h"
 
+#include "tracking/EpicGames.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -258,6 +260,41 @@ QVector<SessionMatch> matchWinePrefixes(const QVector<ProcessSnapshot>& processe
     matches.append({.pid = it.value()->pid, .procStart = it.value()->procStart,
                     .emulator = source, .rescanSource = {}, .gamePath = games.value(it.key()),
                     .handsOver = true});
+  return matches;
+}
+
+QVector<SessionMatch> matchEpicGames(const QVector<ProcessSnapshot>& processes,
+                                     const QHash<QString, QString>& games,
+                                     const QString& compatDataRoot) {
+  QVector<SessionMatch> matches;
+  if (games.isEmpty() || compatDataRoot.isEmpty()) return matches;
+  const auto canonicalPath = [](const QString& path) {
+    const QString resolved = QFileInfo(path).canonicalFilePath();
+    return resolved.isEmpty() ? QDir::cleanPath(path) : resolved;
+  };
+  const QString root = canonicalPath(compatDataRoot);
+  QHash<QString, const ProcessSnapshot*> oldest;
+  for (const ProcessSnapshot& process : processes) {
+    if (process.winePrefix.isEmpty() || process.procStart < 0) continue;
+    const QString program = process.arguments.value(0);
+    if (!ProcFs::isWindowsProgram(program) ||
+        program.startsWith(QStringLiteral("C:\\windows\\"), Qt::CaseInsensitive))
+      continue;
+    const QString appName = EpicGames::appArgument(process.arguments);
+    if (appName.isEmpty() || !games.contains(appName)) continue;
+    // The prefix has to be this app's own, so another launcher's game passing the same
+    // argument, or a prefix outside the launcher's data, is not taken for it.
+    if (canonicalPath(process.winePrefix) != root + QLatin1Char('/') + appName + QStringLiteral("/pfx"))
+      continue;
+    const ProcessSnapshot*& current = oldest[appName];
+    if (current == nullptr || process.procStart < current->procStart ||
+        (process.procStart == current->procStart && process.pid < current->pid))
+      current = &process;
+  }
+  for (auto it = oldest.cbegin(); it != oldest.cend(); ++it)
+    matches.append({.pid = it.value()->pid, .procStart = it.value()->procStart,
+                    .emulator = EpicGames::kSource, .rescanSource = {},
+                    .gamePath = games.value(it.key()), .handsOver = true});
   return matches;
 }
 

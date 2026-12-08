@@ -33,6 +33,17 @@ public:
   [[nodiscard]] static QVariantMap prefixSession(const QJsonArray& published, const QJsonArray& clients,
                                                  qint64 focusedPid, const WindowProcessLookup& lookup);
   [[nodiscard]] static std::optional<WindowProcess> readWindowProcess(qint64 pid);
+  using ProcessCheck = std::function<bool(qint64 pid, qint64 procStart)>;
+  // The process-tracked session the guide follows, among the published and recorded ones: the
+  // one owning the focused window, then a game in a prefix of its own (whose first program may
+  // own no window, as an Epic bootstrap), then any with a window. A launcher's own process is
+  // never matched by pid, so Quit can never close a launcher.
+  [[nodiscard]] static QVariantMap processSession(const QVariantList& candidates,
+                                                  const QJsonArray& clients, qint64 focusedPid,
+                                                  const WindowProcessLookup& lookup,
+                                                  const ProcessCheck& alive,
+                                                  const std::function<bool(qint64)>& launcher);
+  [[nodiscard]] static bool isLauncherPid(qint64 pid);
   // A published game followed by its window, such as Game Vibes, whose window is open:
   // matched by its address and class, never by a process. With `focusedOnly`, only when its
   // window is the active one. Empty when none is.

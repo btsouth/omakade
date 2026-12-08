@@ -25,6 +25,7 @@ FocusScope {
         { label: "XODUS NEXUS", value: "Xodus Nexus",
           enabled: Preferences.xodusEnabled && XodusLibrary && XodusLibrary.xodusDetected,
           scanner: XodusLibrary },
+        { label: "EPIC GAMES", value: "Epic Games", enabled: Preferences.epicEnabled, scanner: EpicLibrary },
         { label: "LUTRIS", value: "Lutris", enabled: Preferences.lutrisEnabled, scanner: LutrisLibrary },
         { label: "HEROIC", value: "Heroic", enabled: Preferences.heroicEnabled, scanner: HeroicLibrary },
         { label: "GOG", value: "GOG", enabled: Preferences.gogEnabled, scanner: HeroicLibrary },
