@@ -16,6 +16,7 @@
 #include "library/RetroArchGameModel.h"
 #include "library/UnifiedGameModel.h"
 #include "saves/SaveBackups.h"
+#include "sources/vibes/GameVibesScanner.h"
 #include "tracking/PlaySessionStore.h"
 #include "tracking/ProcFs.h"
 #include "tracking/SessionDatabase.h"
@@ -103,6 +104,54 @@ void makeConsoleFixture(Harness& harness, AppContext& app) {
 
 } // namespace
 
+namespace {
+bool writeFixtureFile(const QString& path, const QByteArray& contents) {
+  QFile file(path);
+  return QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::WriteOnly) &&
+         file.write(contents) == contents.size();
+}
+
+// Game Vibes games for the game-vibes render: a keyboard game and a controller game with
+// small-viewBox icons, so a blurry or cropped icon shows. OMAKADE_GAME_VIBES_FIXTURE names a
+// real shipped folder to render instead, such as Omarchy's own default/games/vibes.
+std::optional<int> makeGameVibesFixture(Harness& harness, AppContext& app) {
+  QTemporaryDir& root = harness.fixtures.artworkFixture;
+  if (!root.isValid()) return EXIT_FAILURE;
+  const QString launcher = root.filePath(QStringLiteral("bin/omarchy-games-vibes-launch"));
+  const QByteArray icon =
+      "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"64\" height=\"64\">"
+      "<rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#17232d\"/>"
+      "<circle cx=\"32\" cy=\"32\" r=\"16\" fill=\"none\" stroke=\"#ddb777\" stroke-width=\"3\"/></svg>";
+  const QString shipped = qEnvironmentVariable("OMAKADE_GAME_VIBES_FIXTURE",
+                                               root.filePath(QStringLiteral("vibes-shipped")));
+  const QString user = root.filePath(QStringLiteral("vibes-user"));
+  if (!writeFixtureFile(launcher, "#!/bin/sh\nexit 0\n") ||
+      !QFile::setPermissions(launcher, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner) ||
+      !writeFixtureFile(user + QStringLiteral("/pad-racer/index.html"),
+                        "<title>Pad Racer</title><meta name=\"description\" content=\"Reads a controller\">"
+                        "<script>navigator.getGamepads()</script>") ||
+      !writeFixtureFile(user + QStringLiteral("/pad-racer/icon.svg"), icon))
+    return EXIT_FAILURE;
+  if (!qEnvironmentVariableIsSet("OMAKADE_GAME_VIBES_FIXTURE") &&
+      (!writeFixtureFile(shipped + QStringLiteral("/cards/index.html"),
+                         "<title>Cards</title><meta name=\"description\" content=\"Klondike solitaire\">") ||
+       !writeFixtureFile(shipped + QStringLiteral("/cards/icon.svg"), icon)))
+    return EXIT_FAILURE;
+  const GameVibesScanner::Options options{.launcher = launcher,
+                                          .shippedDirectory = shipped,
+                                          .userDirectory = user,
+                                          .workingDirectory = root.path()};
+  *app.gameVibesGames = std::make_unique<LauncherGameModel>(
+      LauncherGameModel::Definition{QStringLiteral("Game Vibes"), QStringLiteral("game_vibes"), {},
+                                    [options] { return GameVibesScanner::scan(options); }},
+      QStringLiteral(":memory:"));
+  (*app.gameVibesGames)->applyScan(GameVibesScanner::scan(options));
+  *app.gameVibesLibrary = app.gameVibesGames->get();
+  app.preferences->setGameVibesEnabled(true);
+  return std::nullopt;
+}
+} // namespace
+
 std::optional<int> prepareBeforeSources(Harness& harness, AppContext& app) {
   AppSettings& preferences = *app.preferences;
   std::unique_ptr<LauncherGameModel>& kytyGames = *app.kytyGames;
@@ -129,6 +178,8 @@ std::optional<int> prepareBeforeSources(Harness& harness, AppContext& app) {
     preferences.setCouchLibraryView(QStringLiteral("grid"));
   }
   if (harness.options.consolePortalTest) makeConsoleFixture(harness, app);
+  if (harness.options.renderOverlay == QStringLiteral("game-vibes"))
+    if (auto exit = makeGameVibesFixture(harness, app)) return exit;
   if (sourceRescanFixture) {
     preferences.setKytyEnabled(false);
     preferences.setNativePortsEnabled(false);

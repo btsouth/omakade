@@ -521,6 +521,11 @@ public:
     QMutexLocker lock(&mutex);
     held.append(window);
   }
+  // A window already open and in view, never held.
+  void showWindow(const GameModeHeldWindow& window) {
+    QMutexLocker lock(&mutex);
+    shown.append(window);
+  }
   void resize(const QString& address, int width, int height) {
     QMutexLocker lock(&mutex);
     for (auto& window : held) {
@@ -3891,6 +3896,32 @@ private slots:
     hold.returnToLibrary();
     QTRY_COMPARE(released.size(), 2);
     QVERIFY(clock.elapsed() >= timeoutMs * 5 / 6);
+  }
+
+  void launchHoldTakesAnOpenGameVibesWindowAtOnce() {
+    // The window may belong to the user's own browser: it is the game by its class alone,
+    // and the process Omakade started never places a window.
+    const auto none = [](qint64) -> std::optional<LaunchHoldProcess> { return std::nullopt; };
+    LaunchHoldTarget vibes = LaunchHold::targetFor({{"source", "Game Vibes"}, {"appId", "cards"}});
+    QVERIFY(!vibes.directProcess);
+    vibes.pid = 90;
+    QVERIFY(LaunchHold::isGameWindow({QStringLiteral("0x90"), 4242,
+                                      QStringLiteral("brave-127.0.0.1__game-vibes-Default"),
+                                      QStringLiteral("Game Vibes")}, vibes, none));
+    QVERIFY(!LaunchHold::isGameWindow({QStringLiteral("0x91"), 90, QStringLiteral("chromium"),
+                                       QStringLiteral("Inbox")}, vibes, none));
+
+    // Game Vibes switches its open window to the game: the hold ends on it at once, rather
+    // than waiting for a window that never opens.
+    HoldCompositor compositor;
+    LaunchHold hold(&compositor, GameModeController::workspace(), none);
+    hold.setPollInterval(10);
+    QSignalSpy shown(&hold, &LaunchHold::gameShown);
+    compositor.showWindow({QStringLiteral("0x90"), 4242, QStringLiteral("chrome-127.0.0.1__game-vibes-Default"),
+                           QStringLiteral("Game Vibes")});
+    QVERIFY(hold.begin({{"source", "Game Vibes"}, {"appId", "neon-swarm"}, {"title", "Neon Swarm"}}));
+    QTRY_COMPARE_WITH_TIMEOUT(shown.size(), 1, 2000);
+    QTRY_VERIFY(compositor.entries().contains(QStringLiteral("focus 0x90")));
   }
 
   void launchHoldShowsTheGameAndReturnsTheRest() {

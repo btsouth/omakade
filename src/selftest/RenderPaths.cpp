@@ -136,6 +136,10 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   std::shared_ptr<std::atomic<int>>& vibesRefreshes = harness.fixtures.vibesRefreshes;
   std::unique_ptr<QTemporaryDir>& relocationFixtureDirectory = harness.fixtures.relocationFixtureDirectory;
   std::unique_ptr<QStandardItemModel>& relocationFixture = harness.fixtures.relocationFixture;
+    if (renderOverlay == QStringLiteral("game-vibes")) {
+      // Only the Game Vibes fixture, so its icons fill the screenshot.
+      library.setProperty("sourceFilters", QStringList{QStringLiteral("Game Vibes")});
+    }
     if (sourceRescanFixture) {
       // Exercise the real QML action with synthetic scanners, including disabled sources.
       auto* check = new QTimer(quickWindow);
@@ -3031,7 +3035,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       }
     }
     const auto render = [quickWindow, screenshotPath, renderOverlay, &application, &controller,
-                         heroicOwnedFixture, &heroicOwnedDispatchComplete] {
+                         heroicOwnedFixture, &heroicOwnedDispatchComplete, &library] {
       if (renderOverlay == "source-rescan" &&
           !quickWindow->property("sourceRescanComplete").toBool()) {
         qCritical() << "Source rescan enablement checks did not complete";
@@ -3610,6 +3614,29 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           ++tiles;
         }
         if (tiles != 6) { qCritical() << "Home tiles did not load" << tiles; application.exit(EXIT_FAILURE); return; }
+      }
+      if (renderOverlay == QStringLiteral("game-vibes")) {
+        // Every Game Vibes game is listed, and in couch views a keyboard game says so on its
+        // card while a controller game does not.
+        int games = 0, keyboard = 0;
+        for (int row = 0; row < library.rowCount(); ++row) {
+          const QModelIndex index = library.index(row, 0);
+          if (index.data(GameRoles::Source).toString() != QStringLiteral("Game Vibes")) continue;
+          ++games;
+          keyboard += index.data(GameRoles::KeyboardOnly).toBool() ? 1 : 0;
+        }
+        int shownBadges = 0, hiddenBadges = 0;
+        for (auto* item : quickWindow->contentItem()->findChildren<QQuickItem*>()) {
+          if (!item->objectName().startsWith(QStringLiteral("couchKeyboardBadge"))) continue;
+          (item->isVisible() ? shownBadges : hiddenBadges)++;
+        }
+        const bool couch = quickWindow->property("couchMode").toBool();
+        if (games < 2 || keyboard < 1 || keyboard >= games ||
+            (couch && (shownBadges < 1 || hiddenBadges < 1)) || (!couch && shownBadges != 0)) {
+          qCritical() << "Game Vibes games or their keyboard labels are missing" << couch << games
+                      << keyboard << shownBadges << hiddenBadges;
+          application.exit(EXIT_FAILURE); return;
+        }
       }
       // A run that was asked for a card and not for a screenshot ends when the card has been
       // written, so there is nothing to grab here and no reason to end the run early.

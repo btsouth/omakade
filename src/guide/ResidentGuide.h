@@ -33,6 +33,11 @@ public:
   [[nodiscard]] static QVariantMap prefixSession(const QJsonArray& published, const QJsonArray& clients,
                                                  qint64 focusedPid, const WindowProcessLookup& lookup);
   [[nodiscard]] static std::optional<WindowProcess> readWindowProcess(qint64 pid);
+  // A published game followed by its window, such as Game Vibes, whose window is open:
+  // matched by its address and class, never by a process. With `focusedOnly`, only when its
+  // window is the active one. Empty when none is.
+  [[nodiscard]] static QVariantMap windowSession(const QJsonArray& published, const QJsonArray& clients,
+                                                 const QJsonObject& active, bool focusedOnly);
 signals:
   void snapshotReady();
 private:

@@ -83,24 +83,16 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   Snapshot result; result.locked = locked;
   // Games followed by their window carry no pid and are matched by their window alone: the
   // window may be the user's own browser, so no pid rule may ever pick one.
-  QVariantList windowSessions, candidates;
-  for (const auto& value : published) {
-    const auto session = value.toObject();
-    if (WindowSession::isWindowSession(session)) windowSessions.append(session.toVariantMap());
-    else candidates.append(session.toVariantMap());
-  }
+  QVariantList candidates;
+  for (const auto& value : published)
+    if (!WindowSession::isWindowSession(value.toObject())) candidates.append(value.toObject().toVariantMap());
   const auto windowOf = [&clients](const QVariantMap& session) {
     const auto address = session.value("address").toString();
     const auto client = WindowSession::find(clients, session.value("source").toString(), address);
     return client.value("address").toString() == address ? client : QJsonObject{};
   };
   // The focused window first, before any process.
-  for (const auto& value : std::as_const(windowSessions)) {
-    const auto session = value.toMap();
-    if (!windowOf(session).isEmpty() && active.value("address").toString() == session.value("address").toString()) {
-      result.session = session; break;
-    }
-  }
+  result.session = ResidentGuide::windowSession(published, clients, active, true);
   const auto connection = "omakade-guide-snapshot-" + QUuid::createUuid().toString();
   {
     auto database = QSqlDatabase::addDatabase("QSQLITE", connection);
@@ -164,10 +156,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
                                                     &ResidentGuide::readWindowProcess);
   }
   // A game window behind another window remains a guide target while it is open.
-  if (result.session.isEmpty()) for (const auto& value : std::as_const(windowSessions)) {
-    const auto session = value.toMap();
-    if (!windowOf(session).isEmpty()) { result.session = session; break; }
-  }
+  if (result.session.isEmpty()) result.session = ResidentGuide::windowSession(published, clients, active, false);
   const bool windowSession = WindowSession::isWindowSession(result.session);
   // A game the recorder found by its process still gets the library's title and art when the
   // library launched that same process; otherwise a PS4 game reads as its title ID.
@@ -504,6 +493,25 @@ QVariantMap ResidentGuide::prefixSession(const QJsonArray& published, const QJso
       session.insert("procStart", process->procStart);
       return session;
     }
+  }
+  return {};
+}
+
+QVariantMap ResidentGuide::windowSession(const QJsonArray& published, const QJsonArray& clients,
+                                         const QJsonObject& active, bool focusedOnly) {
+  for (const auto& value : published) {
+    const auto session = value.toObject();
+    if (!WindowSession::isWindowSession(session)) continue;
+    const auto address = session.value("address").toString();
+    if (!WindowSession::validAddress(address)) continue;
+    const auto client = WindowSession::find(clients, session.value("source").toString(), address);
+    if (client.value("address").toString() != address) continue;
+    if (focusedOnly && active.value("address").toString() != address) continue;
+    auto result = session.toVariantMap();
+    // Nothing of a window session is a process to follow, whatever was published with it.
+    result.remove("pid");
+    result.remove("procStart");
+    return result;
   }
   return {};
 }
