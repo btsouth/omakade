@@ -3,7 +3,6 @@
 #include "library/GameRoles.h"
 
 #include <QDateTime>
-#include <algorithm>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -12,6 +11,8 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QtConcurrent>
+
+#include <algorithm>
 
 namespace {
 QByteArray encoded(const LauncherGameRecord& game) {
