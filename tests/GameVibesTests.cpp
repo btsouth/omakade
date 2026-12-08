@@ -10,6 +10,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -211,6 +212,21 @@ private slots:
     AppSettings untouched(root.filePath("untouched.toml"));
     QVERIFY(untouched.applyBackupSettings(older, false));
     QVERIFY(untouched.gameVibesAutoEnabled());
+  }
+
+  // Screen readers hear what the couch card shows.
+  void cardDescriptionSaysKeyboard() {
+    QFile script(QStringLiteral(OMAKADE_SOURCE_DIR "/qml/components/GameAccessibility.js"));
+    QVERIFY(script.open(QIODevice::ReadOnly));
+    QJSEngine engine;
+    const QJSValue loaded = engine.evaluate(QString::fromUtf8(script.readAll()).remove(".pragma library"));
+    QVERIFY(!loaded.isError());
+    const QJSValue describe = engine.globalObject().property("cardDescription");
+    QJSValue game = engine.newObject();
+    game.setProperty("source", "Game Vibes");
+    QCOMPARE(describe.call({game}).toString(), QStringLiteral("Game Vibes"));
+    game.setProperty("keyboardOnly", true);
+    QCOMPARE(describe.call({game}).toString(), QStringLiteral("Game Vibes, played with a keyboard"));
   }
 
   void keyboardFlagSurvivesTheCache() {

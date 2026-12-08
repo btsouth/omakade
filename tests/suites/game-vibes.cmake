@@ -1,7 +1,8 @@
 # Game Vibes: the scanner, the window session that follows its browser window, and the stop,
 # guide and Game Mode paths that close that window and never signal a process.
 qt_add_executable(omakade_game_vibes_tests GameVibesTests.cpp)
-target_link_libraries(omakade_game_vibes_tests PRIVATE omakade_core Qt6::Test)
+target_link_libraries(omakade_game_vibes_tests PRIVATE omakade_core Qt6::Test Qt6::Qml)
+target_compile_definitions(omakade_game_vibes_tests PRIVATE OMAKADE_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 add_test(NAME omakade_game_vibes_tests COMMAND omakade_game_vibes_tests)
 set_tests_properties(omakade_game_vibes_tests PROPERTIES TIMEOUT 60)
 
