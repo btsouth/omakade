@@ -1,5 +1,6 @@
 #pragma once
 
+#include "launch/GamingTools.h"
 #include "launch/LaunchCommand.h"
 
 #include <QJsonArray>
@@ -10,6 +11,8 @@
 #include <QTimer>
 #include <QSqlDatabase>
 #include <QVariantMap>
+
+#include <functional>
 
 class SaveBackups;
 
@@ -101,8 +104,8 @@ public:
   void setEarlyExitWindow(int milliseconds) { m_earlyExitWindowMs = milliseconds; }
   // The user is stopping this game, so its closing is not reported as closing right away.
   void forgetEarlyExit(const QString& source, const QString& appId);
-  // Removes MangoHud settings left by games that are no longer running, such as after
-  // Omakade was closed during a game. Returns how many were removed.
+  // Removes MangoHud settings and Gamescope stats files left by games that are no longer
+  // running, such as after Omakade was closed during a game. Returns how many were removed.
   static int sweepStaleMangoConfigs();
   [[nodiscard]] static LaunchCommand lutrisCommand(const QString& id, bool flatpak);
   [[nodiscard]] static LaunchCommand heroicCommand(const QString& id, const QString& runner,
@@ -178,10 +181,25 @@ public:
   // off that button.
   void setRetroArchHomeOwner(std::function<bool()> owner);
   void setSaveBackups(SaveBackups* backups) { m_saveBackups = backups; }
+  // GameMode and the MangoHud overlay for games with no choice of their own.
+  void setGameModeByDefault(bool on) { m_gameModeDefault = on; }
+  void setMangoHudOverlayByDefault(bool on) { m_overlayDefault = on; }
+  // The display Game Mode shows games on, empty outside Game Mode. Gamescope opens at its
+  // size, or at the focused display's without one.
+  void setDisplayOutput(std::function<QString()> output) { m_displayOutput = std::move(output); }
+  // Reads `hyprctl -j monitors`.
+  void setMonitorsReader(std::function<QByteArray()> reader) { m_monitorsReader = std::move(reader); }
+  // A game's gaming tools for Launch Setup: who can add them ("omakade", "steam",
+  // "launcher" or "none"), its own choices ("", "on" or "off") and Steam's launch options.
+  Q_INVOKABLE QVariantMap gamingTools(const QVariantMap& installation) const;
+  Q_INVOKABLE bool saveGamingTools(const QVariantMap& installation, const QString& gamemode,
+                                   const QString& mangohud, const QString& gamescope);
+  Q_INVOKABLE void copySteamLaunchOptions() const;
 
 signals:
   void lastErrorChanged();
   void setupChanged();
+  void gamingToolsChanged();
   void gameRunningChanged();
   // Every time a game starts being tracked or a tracked one ends, not only when the first
   // starts or the last ends.
@@ -193,6 +211,7 @@ signals:
 
 private:
   friend class CoreTests;
+  friend class GamingToolsTests;
   struct EmulatorPlan {
     LaunchCommand command;
     QString source, path, core, error, errorCategory;
@@ -202,6 +221,12 @@ private:
                                bool contentAlreadyChecked = false) const;
   bool launchPlannedEmulator(const QVariantMap& installation);
   QString storedSetupKey(const QVariantMap& installation) const;
+  [[nodiscard]] GamingTools::Choices toolChoices(const QString& key) const;
+  QString m_launchToolsKey;
+  bool m_gameModeDefault = false;
+  bool m_overlayDefault = false;
+  std::function<QString()> m_displayOutput;
+  std::function<QByteArray()> m_monitorsReader;
   QString m_rommRoot;
   QSqlDatabase m_setupDatabase;
   QString m_setupConnection;

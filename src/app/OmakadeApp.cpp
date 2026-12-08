@@ -661,6 +661,8 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     headlessLauncher.setRommLibraryRoot(preferences.rommLibraryRoot());
     unifiedGames.setLaunchSetups(headlessLauncher.setupOverrides());
     headlessLauncher.setPreferStandaloneEmulators(preferences.preferStandaloneEmulators());
+    headlessLauncher.setGameModeByDefault(preferences.gameModeByDefault());
+    headlessLauncher.setMangoHudOverlayByDefault(preferences.mangoHudOverlayByDefault());
     const LaunchKey key = LaunchKey::parse(playKey);
     QString error;
     if (key.source.compare(QStringLiteral("PCSX2"), Qt::CaseInsensitive) == 0 &&
@@ -1041,6 +1043,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                    });
   if (!syntheticLibrary) launcher.setSaveBackups(&saveBackups);
   launcher.setPreferStandaloneEmulators(preferences.preferStandaloneEmulators());
+  launcher.setGameModeByDefault(preferences.gameModeByDefault());
+  launcher.setMangoHudOverlayByDefault(preferences.mangoHudOverlayByDefault());
+  QObject::connect(&preferences, &AppSettings::gamingToolsChanged, &launcher, [&] {
+    launcher.setGameModeByDefault(preferences.gameModeByDefault());
+    launcher.setMangoHudOverlayByDefault(preferences.mangoHudOverlayByDefault());
+  });
   unifiedGames.setReviewPlanContext(preferences.rommLibraryRoot(),
                                     preferences.preferStandaloneEmulators());
   QObject::connect(&preferences, &AppSettings::preferStandaloneEmulatorsChanged, &launcher, [&] {
@@ -1136,6 +1144,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
       isolatedTest ? gameModeFixture.filePath(QStringLiteral("game-mode-state.json"))
                    : gameModeStatePath);
   app.gameMode = &gameMode;
+  // Gamescope opens at the size of the display Game Mode shows games on.
+  launcher.setDisplayOutput(
+      [&gameMode] { return gameMode.active() ? gameMode.sessionOutputName() : QString(); });
   // Test and render runs show the setting so navigation covers it, but never start Steam.
   // Without Steam the setting is hidden.
   if (isolatedTest) {

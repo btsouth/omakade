@@ -644,7 +644,7 @@ void InGameGuide::message(const QJsonObject& data) {
     m_quitSession = m_session;
     const auto pid = m_quitSession.value("pid").toLongLong();
     const bool stopped = m_sessions && m_sessions->stopSession(pid, m_quitSession.value("procStart").toLongLong());
-    m_quitTree.signal(SIGTERM, stopped ? pid : -1);
+    m_quitTree.signalGame(SIGTERM, stopped ? pid : -1);
     const auto token = m_token;
     // Close as soon as the game is gone; after five seconds offer force quit instead.
     auto waited = std::make_shared<int>(0);

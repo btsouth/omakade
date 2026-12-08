@@ -22,6 +22,7 @@
 #include <QUuid>
 #include <QtConcurrent>
 #include <memory>
+#include <QHash>
 #include <QMutex>
 #include <QMutexLocker>
 #include <unistd.h>
@@ -114,10 +115,14 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
         candidates.append(candidate);
       }
       const auto focused = active.value("pid").toInteger();
-      if (result.session.isEmpty())
+      if (result.session.isEmpty() && !candidates.isEmpty()) {
+        QHash<qint64, qint64> parents;
+        for (const auto& process : ProcFs::listProcesses()) parents.insert(process.pid, process.parentPid);
         result.session = ResidentGuide::processSession(candidates, clients, focused,
                                                        &ResidentGuide::readWindowProcess,
-                                                       &ProcFs::processAlive, &ResidentGuide::isLauncherPid);
+                                                       &ProcFs::processAlive, &ResidentGuide::isLauncherPid,
+                                                       parents);
+      }
       if (result.session.isEmpty() && active.value("fullscreen").toInt() != 0) result.session = focusedSteam(focused);
       if (result.session.value("source") == "Steam") {
         const auto id = result.session.value("path").toString();
@@ -172,15 +177,17 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   }
   const auto publishedMetadata = result.session.value("metadata").toMap();
   for (auto it = publishedMetadata.cbegin(); it != publishedMetadata.cend(); ++it) result.metadata.insert(it.key(), it.value());
+  // A game inside a wrapper such as Gamescope shows in the wrapper's window.
+  const qint64 windowPid = result.session.value("windowPid", result.session.value("pid")).toLongLong();
   result.focused = !result.session.isEmpty() &&
                    (windowSession ? active.value("address").toString() == result.session.value("address").toString()
-                                  : result.session.value("pid").toLongLong() == active.value("pid").toInteger());
+                                  : windowPid == active.value("pid").toInteger());
   if (!result.session.isEmpty() && !result.session.contains("path"))
     result.session.insert("path", result.session.value("source") == "Steam" ? result.session.value("appId") : result.session.value("installPath"));
   for (const auto& value : clients) {
     const auto client = value.toObject();
     if (windowSession ? client != windowOf(result.session)
-                      : client.value("pid").toInteger() != result.session.value("pid").toLongLong()) continue;
+                      : client.value("pid").toInteger() != windowPid) continue;
     result.window.address = client.value("address").toString();
     const int monitor = client.value("monitor").toInt(-1);
     for (const auto& value : monitors) if (value.toObject().value("id").toInt(-2) == monitor) result.output = value.toObject().value("name").toString();
@@ -479,9 +486,20 @@ bool ResidentGuide::isLauncherPid(qint64 pid) {
 QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const QJsonArray& clients,
                                           qint64 focusedPid, const WindowProcessLookup& lookup,
                                           const ProcessCheck& alive,
-                                          const std::function<bool(qint64)>& launcher) {
+                                          const std::function<bool(qint64)>& launcher,
+                                          const QHash<qint64, qint64>& parents) {
   const auto live = [&alive](const QVariantMap& session) {
     return alive(session.value("pid").toLongLong(), session.value("procStart").toLongLong());
+  };
+  // A wrapper such as Gamescope owns the window and the game the recorder found runs a few
+  // processes below it.
+  const auto under = [&parents](qint64 windowPid, qint64 sessionPid) {
+    if (windowPid <= 1 || sessionPid == windowPid) return false;
+    for (int depth = 0; depth < 4 && sessionPid > 1; ++depth) {
+      sessionPid = parents.value(sessionPid);
+      if (sessionPid == windowPid) return true;
+    }
+    return false;
   };
   for (const auto& candidate : candidates) {
     const auto session = candidate.toMap();
@@ -495,14 +513,31 @@ QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const 
   if (!prefixed.isEmpty())
     if (auto session = prefixSession(prefixed, clients, focusedPid, lookup); !session.isEmpty())
       return session;
-  // A running game behind another window remains a guide target. Require its actual window.
   for (const auto& candidate : candidates) {
     const auto session = candidate.toMap();
     const qint64 pid = session.value("pid").toLongLong();
-    if (launcher(pid) || !live(session)) continue;
-    for (const auto& value : clients)
-      if (value.toObject().value("pid").toInteger() == pid) return session;
+    if (under(focusedPid, pid) && !launcher(pid) && live(session)) {
+      auto matched = session;
+      matched.insert("windowPid", focusedPid);
+      return matched;
+    }
   }
+  // A running game behind another window remains a guide target. Require its actual window,
+  // or the window of the wrapper it runs in.
+  for (const bool descend : {false, true})
+    for (const auto& candidate : candidates) {
+      const auto session = candidate.toMap();
+      const qint64 pid = session.value("pid").toLongLong();
+      if (launcher(pid) || !live(session)) continue;
+      for (const auto& value : clients) {
+        const qint64 windowPid = value.toObject().value("pid").toInteger();
+        if (descend ? under(windowPid, pid) : windowPid == pid) {
+          auto matched = session;
+          if (descend) matched.insert("windowPid", windowPid);
+          return matched;
+        }
+      }
+    }
   return {};
 }
 
@@ -575,3 +610,4 @@ std::optional<ResidentGuide::WindowProcess> ResidentGuide::readWindowProcess(qin
       if (field.startsWith("WINEPREFIX=")) process.winePrefix = QString::fromLocal8Bit(field.mid(11));
   return process;
 }
+

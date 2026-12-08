@@ -97,6 +97,16 @@ class AppSettings final : public QObject {
   Q_PROPERTY(QVariantList highlightLengths READ highlightLengths CONSTANT)
   Q_PROPERTY(QString highlightFolder READ highlightFolder CONSTANT)
   Q_PROPERTY(bool highlightRecorderInstalled READ highlightRecorderInstalled CONSTANT)
+  // Gaming tools for games Omakade starts itself. Each game can turn either one on or off.
+  Q_PROPERTY(bool gameModeByDefault READ gameModeByDefault WRITE setGameModeByDefault NOTIFY
+                 gamingToolsChanged)
+  Q_PROPERTY(bool mangoHudOverlayByDefault READ mangoHudOverlayByDefault WRITE
+                 setMangoHudOverlayByDefault NOTIFY gamingToolsChanged)
+  Q_PROPERTY(bool gameModeInstalled READ gameModeInstalled CONSTANT)
+  Q_PROPERTY(bool mangoHudInstalled READ mangoHudInstalled CONSTANT)
+  Q_PROPERTY(bool gamescopeInstalled READ gamescopeInstalled CONSTANT)
+  // How to install a missing tool, empty when all three are installed.
+  Q_PROPERTY(QString gamingToolsHint READ gamingToolsHint CONSTANT)
   Q_PROPERTY(bool couchModeEnabled READ couchModeEnabled WRITE setCouchModeEnabled NOTIFY
                  couchModeEnabledChanged)
   Q_PROPERTY(QString couchLibraryView READ couchLibraryView WRITE setCouchLibraryView NOTIFY
@@ -299,6 +309,14 @@ public:
   [[nodiscard]] static QVariantList highlightLengths();
   [[nodiscard]] static QString highlightFolder();
   [[nodiscard]] static bool highlightRecorderInstalled();
+  [[nodiscard]] bool gameModeByDefault() const { return m_gameModeByDefault; }
+  void setGameModeByDefault(bool value);
+  [[nodiscard]] bool mangoHudOverlayByDefault() const { return m_mangoHudOverlayByDefault; }
+  void setMangoHudOverlayByDefault(bool value);
+  [[nodiscard]] static bool gameModeInstalled();
+  [[nodiscard]] static bool mangoHudInstalled();
+  [[nodiscard]] static bool gamescopeInstalled();
+  [[nodiscard]] static QString gamingToolsHint();
   bool protectRetroArchSaves() const { return m_protectRetroArchSaves; }
   void setProtectRetroArchSaves(bool value);
   [[nodiscard]] bool couchModeEnabled() const;
@@ -357,6 +375,7 @@ signals:
   void expandConsolesChanged();
   void consoleExpandLimitChanged();
   void preferStandaloneEmulatorsChanged();
+  void gamingToolsChanged();
   void homeButtonOpensGuideChanged();
 
 private:
@@ -421,6 +440,8 @@ private:
   bool m_expandConsoles = false;
   int m_consoleExpandLimit = 200;
   bool m_preferStandaloneEmulators = false;
+  bool m_gameModeByDefault = false;
+  bool m_mangoHudOverlayByDefault = false;
   bool m_homeButtonOpensGuide = true;
   bool m_battleNetEnabled = true;
   bool m_rommEnabled = false;

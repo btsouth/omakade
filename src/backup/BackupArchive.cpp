@@ -115,6 +115,7 @@ QMap<QString, QStringList> BackupArchive::tableColumns() {
           {"game_link_members", {"group_id", "source", "runner", "app_id", "is_primary"}},
           {"launch_preferences", {"group_id", "source", "runner", "app_id"}},
           {"launch_activity", {"source", "runner", "app_id", "last_launched", "launch_count"}},
+          {"launch_tools", {"source", "runner", "app_id", "gamemode", "mangohud", "gamescope"}},
           {"manual_games", {"id", "entry", "favorite", "hidden", "active"}},
           {"saved_filters", {"id", "name", "name_key", "state_json"}},
           {"artwork_overrides",
@@ -139,6 +140,8 @@ QStringList BackupArchive::settingNames() {
           "console_portals_enabled",
           "expand_consoles",
           "prefer_standalone_emulators",
+          "gamemode_by_default",
+          "mangohud_overlay_by_default",
           "track_play_sessions",
           "pause_unfocused_sessions",
           "discord_presence",
@@ -304,6 +307,10 @@ bool BackupArchive::validate(const BackupPayload& payload, QString* error) {
         } else if (column == "favorite" || column == "hidden") {
           if (!(table.key() == "user_game_flags" && field.isNull()) && !flag(field))
             return fail(error, "A personal flag is invalid.");
+        } else if (column == "gamemode" || column == "mangohud" || column == "gamescope") {
+          const QString choice = field.toString();
+          if (!field.isString() || !(choice.isEmpty() || choice == "on" || choice == "off"))
+            return fail(error, "A game's gaming tools choice is invalid.");
         } else if (column == "is_primary" || column == "active" || column == "pinned") {
           if (!flag(field))
             return fail(error, "A personal flag is invalid.");

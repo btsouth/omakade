@@ -1,4 +1,5 @@
 #include "launch/GameLauncher.h"
+#include "launch/GamingTools.h"
 #include "sources/epic/EpicLauncherScanner.h"
 #include "sources/xodus/XodusScanner.h"
 #include "tracking/EpicGames.h"
@@ -312,6 +313,18 @@ GameLauncher::GameLauncher(QObject* parent) : QObject(parent) {
   connect(&m_trackTimer, &QTimer::timeout, this, &GameLauncher::pollTrackedProcesses);
   m_windowTimer.setInterval(1000);
   connect(&m_windowTimer, &QTimer::timeout, this, &GameLauncher::pollWindowSessions);
+  m_monitorsReader = [] {
+    QProcess hyprctl;
+    hyprctl.start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("monitors")});
+    if (!hyprctl.waitForFinished(2000)) {
+      hyprctl.kill();
+      hyprctl.waitForFinished(500);
+      return QByteArray();
+    }
+    return hyprctl.exitStatus() == QProcess::NormalExit && hyprctl.exitCode() == 0
+               ? hyprctl.readAllStandardOutput()
+               : QByteArray();
+  };
 }
 
 namespace {
@@ -348,8 +361,13 @@ QString mangoDirectory() {
          QStringLiteral("/guide-mangohud");
 }
 
-// The MangoHud settings one launch wrote, named after the control socket it recorded.
+// The MangoHud settings one launch wrote, named after the control socket it recorded, and
+// the Gamescope stats file it named.
 void removeMangoConfig(const QVariantMap& identity) {
+  const QFileInfo stats(identity.value(QStringLiteral("gamescopeStats")).toString());
+  if (stats.fileName().startsWith(QStringLiteral("omakade-")) &&
+      QDir::cleanPath(stats.absolutePath()) == QDir::cleanPath(GamingTools::statsDirectory()))
+    QFile::remove(stats.absoluteFilePath());
   const QString socket = identity.value(QStringLiteral("mangoSocket")).toString();
   if (!socket.startsWith(QStringLiteral("omakade-")) || socket.contains(QLatin1Char('/'))) return;
   QFile::remove(mangoDirectory() + QLatin1Char('/') + socket + QStringLiteral(".conf"));
@@ -421,7 +439,7 @@ bool runsTheGameItself(const LaunchCommand& command) {
       file.read(4) != QByteArrayLiteral("\x7f" "ELF"))
     return false;
   static const QRegularExpression wrapper(QStringLiteral(
-      "^(env|flatpak|flatpak-spawn|gamemoderun|mangohud|prime-run|steam-run|systemd-run|nice|"
+      "^(env|flatpak|flatpak-spawn|gamemoderun|gamescope|mangohud|prime-run|steam-run|systemd-run|nice|"
       "ionice|chrt|taskset|setsid|nohup|stdbuf|busybox|toybox|xterm|uxterm|"
       "alacritty|kitty|foot|ghostty|wezterm|konsole|gnome-terminal|xfce4-terminal|urxvt)$"));
   if (wrapper.match(QFileInfo(program).fileName()).hasMatch()) return false;
@@ -500,9 +518,10 @@ bool GameLauncher::openLaunchLog(const QString& path) const {
 }
 
 int GameLauncher::sweepStaleMangoConfigs() {
+  const int stats = GamingTools::sweepStaleStats();
   const QFileInfoList configs =
       QDir(mangoDirectory()).entryInfoList({QStringLiteral("omakade-*.conf")}, QDir::Files);
-  if (configs.isEmpty()) return 0;
+  if (configs.isEmpty()) return stats;
   // A game keeps the path in its environment for as long as it runs.
   QSet<QString> inUse;
   const QByteArray key = "MANGOHUD_CONFIGFILE=";
@@ -527,7 +546,7 @@ int GameLauncher::sweepStaleMangoConfigs() {
       continue;
     if (QFile::remove(config.absoluteFilePath())) ++removed;
   }
-  return removed;
+  return removed + stats;
 }
 
 bool GameLauncher::gameRunning() const {
@@ -545,14 +564,17 @@ bool GameLauncher::startCommand(const LaunchCommand& command, bool track,
                                 const QString& workingDirectory,
                                 const QProcessEnvironment& environment) {
   QProcess process;
-  process.setProgram(command.program);
-  process.setArguments(command.arguments);
   if (!workingDirectory.isEmpty()) {
     process.setWorkingDirectory(workingDirectory);
   }
   auto launchEnvironment = environment.isEmpty() ? QProcessEnvironment::systemEnvironment() : environment;
   const auto source = m_launchIdentity.value("source").toString();
   const bool watchEarlyExit = track && watchesEarlyExit(source);
+  // The gaming tools apply only to a game Omakade starts and follows itself.
+  const auto tools = track && GamingTools::scope(source) == GamingTools::Scope::Omakade
+                         ? GamingTools::resolve(toolChoices(m_launchToolsKey), m_gameModeDefault,
+                                                m_overlayDefault, GamingTools::installed())
+                         : GamingTools::Plan{};
   QString logPath;
   // Its own session, so what it leaves running can be told apart from it having ended.
   if (watchEarlyExit) process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession);
@@ -563,17 +585,41 @@ bool GameLauncher::startCommand(const LaunchCommand& command, bool track,
       process.setStandardErrorFile(logPath, QIODevice::Append);
     }
   }
-  if (track && (isDirectSourceName(source) || isEmulatorSourceName(source)) && !QStandardPaths::findExecutable("mangohud").isEmpty()) {
+  // MangoHud loads hidden for the guide's stats, and shows its overlay when the game uses it.
+  QList<QPair<QString, QString>> mango;
+  if (track && (isDirectSourceName(source) || isEmulatorSourceName(source) || tools.overlay) &&
+      !QStandardPaths::findExecutable("mangohud").isEmpty()) {
     const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/guide-mangohud";
     const auto socket = "omakade-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto config = directory + '/' + socket + ".conf";
     QSettings settings;
     QSaveFile file(config);
     if (QDir().mkpath(directory) && file.open(QIODevice::WriteOnly)) {
-      const auto bytes = GuideActions::mangoConfig(socket, settings.value("guide/hud", "off").toString(), settings.value("guide/limit", 0).toInt()).toUtf8();
+      const auto bytes = GuideActions::mangoConfig(socket, settings.value("guide/hud", "off").toString(), settings.value("guide/limit", 0).toInt(), tools.overlay).toUtf8();
       if (file.write(bytes) == bytes.size() && file.commit()) {
-        launchEnvironment = GuideActions::mangoEnvironment(launchEnvironment, true, config);
+        const auto variables = GuideActions::mangoEnvironment({}, true, config, tools.overlay);
+        for (const auto& name : variables.keys()) mango.append({name, variables.value(name)});
         m_launchIdentity.insert("mangoSocket", socket);
+      }
+    }
+  }
+  // Gamescope opens at the size of the display the game opens on, and writes the frame rate
+  // the guide reads.
+  GamingTools::Display display;
+  QString statsPath;
+  if (tools.gamescope) {
+    const QString output = m_displayOutput ? m_displayOutput() : QString();
+    display = GamingTools::display(m_monitorsReader ? m_monitorsReader() : QByteArray(), output);
+    const auto directory = GamingTools::statsDirectory();
+    if (QDir().mkpath(directory)) {
+      QFile::setPermissions(directory, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+      // Gamescope only opens the file, so it is made here, private to the user.
+      const QString path = directory + "/omakade-" + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".stats";
+      QFile stats(path);
+      if (stats.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        stats.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+        statsPath = path;
+        m_launchIdentity.insert("gamescopeStats", statsPath);
       }
     }
   }
@@ -583,15 +629,20 @@ bool GameLauncher::startCommand(const LaunchCommand& command, bool track,
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
   }
-  process.setProcessEnvironment(launchEnvironment);
+  const auto wrapped = GamingTools::wrap(command, launchEnvironment, tools, mango, display, statsPath);
+  process.setProgram(wrapped.command.program);
+  process.setArguments(wrapped.command.arguments);
+  process.setProcessEnvironment(wrapped.environment);
   qint64 pid = 0;
   if (!process.startDetached(&pid)) {
     removeMangoConfig(m_launchIdentity);
     m_launchIdentity.remove("mangoSocket");
+    m_launchIdentity.remove("gamescopeStats");
     return false;
   }
   m_lastLaunchedPid = pid;
   if (track && pid > 0) {
+    // The game's own command decides, not the tools around it.
     trackProcess(pid, watchEarlyExit && (!isDirectSourceName(source) || runsTheGameItself(command)),
                  logPath);
   }
@@ -1216,7 +1267,8 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
     if (!prefix.isEmpty()) m_launchIdentity.insert("winePrefix", prefix);
   }
   m_lastLaunchedPid = 0;
-  const auto clearIdentity = qScopeGuard([this] { m_launchIdentity.clear(); });
+  m_launchToolsKey = setupKey({{"source", source}, {"runner", runner}, {"appId", id}});
+  const auto clearIdentity = qScopeGuard([this] { m_launchIdentity.clear(); m_launchToolsKey.clear(); });
   if (QStringList{"RetroArch","PCSX2","RPCS3","PPSSPP","Ryujinx","Cemu","melonDS","Dolphin","shadPS4","RomM"}
           .contains(source))
     return launchPlannedEmulator({{"source",source},{"appId",id},{"flatpak",flatpak},{"runner",runner},{"installPath",installPath},{"launchTarget",launchTarget},{"system",system}});

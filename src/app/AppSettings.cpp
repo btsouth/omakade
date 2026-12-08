@@ -1,4 +1,5 @@
 #include "app/AppSettings.h"
+#include "launch/GamingTools.h"
 
 #include "highlights/HighlightSettings.h"
 #include "highlights/ReplayBuffer.h"
@@ -107,7 +108,7 @@ bool validTextSizePreference(int value) {
 }  // namespace
 
 QJsonObject AppSettings::backupSettings() const {
-  return {{"kyty_enabled", m_kytyEnabled},
+  QJsonObject settings{{"kyty_enabled", m_kytyEnabled},
           {"kyty_auto", m_kytyAuto},
           {"native_ports_enabled", m_nativePortsEnabled},
           {"native_ports_auto", m_nativePortsAuto},
@@ -159,6 +160,11 @@ QJsonObject AppSettings::backupSettings() const {
           {"couch_library_view", m_couchLibraryView},
           {"library_sort_mode", kSortModeNames.value(m_librarySortMode)},
           {"gog_library_paths", QJsonArray::fromStringList(m_gogLibraryPaths)}};
+  // Written only when on: an older release refuses a setting it does not know, and these
+  // are off unless chosen.
+  if (m_gameModeByDefault) settings.insert("gamemode_by_default", true);
+  if (m_mangoHudOverlayByDefault) settings.insert("mangohud_overlay_by_default", true);
+  return settings;
 }
 
 void AppSettings::assignBackupSettings(const QJsonObject& settings) {
@@ -179,6 +185,8 @@ void AppSettings::assignBackupSettings(const QJsonObject& settings) {
   m_consolePortalsEnabled = settings.value("console_portals_enabled").toBool();
   m_expandConsoles = settings.value("expand_consoles").toBool();
   m_preferStandaloneEmulators = settings.value("prefer_standalone_emulators").toBool();
+  m_gameModeByDefault = settings.value("gamemode_by_default").toBool();
+  m_mangoHudOverlayByDefault = settings.value("mangohud_overlay_by_default").toBool();
   m_trackPlaySessions = settings.value("track_play_sessions").toBool();
   m_pauseUnfocusedSessions = settings.value("pause_unfocused_sessions").toBool();
   m_discordPresence = settings.value("discord_presence").toBool();
@@ -249,7 +257,8 @@ bool AppSettings::applyBackupSettings(const QJsonObject& settings, bool replace)
                    "prefer_standalone_emulators", "track_play_sessions", "cover_size",
                    "couch_cover_size", "console_expand_limit", "rom_folders", "console_layouts",
                    "pause_unfocused_sessions", "discord_presence", "stats_period",
-                   "xodus_enabled", "epic_enabled", "text_size"})
+                   "xodus_enabled", "epic_enabled", "text_size", "gamemode_by_default",
+                   "mangohud_overlay_by_default"})
     if (!settings.contains(key))
       merged.insert(key, before.value(key));
   for (auto value = settings.begin(); value != settings.end(); ++value) merged.insert(value.key(), value.value());
@@ -265,6 +274,7 @@ bool AppSettings::applyBackupSettings(const QJsonObject& settings, bool replace)
   emit consolePortalsEnabledChanged();
   emit expandConsolesChanged();
   emit preferStandaloneEmulatorsChanged();
+  emit gamingToolsChanged();
   emit trackPlaySessionsChanged();
   emit pauseUnfocusedSessionsChanged();
   emit discordPresenceChanged();
@@ -1069,6 +1079,33 @@ QString AppSettings::highlightFolder() { return HighlightSettings::folder(); }
 
 bool AppSettings::highlightRecorderInstalled() { return !ReplayBuffer::findRecorder().isEmpty(); }
 
+void AppSettings::setGameModeByDefault(bool value) {
+  if (m_gameModeByDefault == value) return;
+  m_gameModeByDefault = value;
+  save();
+  emit gamingToolsChanged();
+}
+
+void AppSettings::setMangoHudOverlayByDefault(bool value) {
+  if (m_mangoHudOverlayByDefault == value) return;
+  m_mangoHudOverlayByDefault = value;
+  save();
+  emit gamingToolsChanged();
+}
+
+bool AppSettings::gameModeInstalled() { return GamingTools::installed().gamemode; }
+bool AppSettings::mangoHudInstalled() { return GamingTools::installed().mangohud; }
+bool AppSettings::gamescopeInstalled() { return GamingTools::installed().gamescope; }
+
+QString AppSettings::gamingToolsHint() {
+  const auto tools = GamingTools::installed();
+  if (tools.gamemode && tools.mangohud && tools.gamescope) return {};
+  if (!QStandardPaths::findExecutable(QStringLiteral("omarchy-install-gaming-tools")).isEmpty() ||
+      QFileInfo::exists(QStringLiteral("/usr/share/omarchy/bin/omarchy-install-gaming-tools")))
+    return QStringLiteral("Install Gaming Tools from the Omarchy menu (Install > Gaming).");
+  return QStringLiteral("Install the gamemode, mangohud and gamescope packages.");
+}
+
 bool AppSettings::discordPresence() const { return m_discordPresence; }
 
 void AppSettings::setDiscordPresence(bool value) {
@@ -1277,6 +1314,8 @@ void AppSettings::load() {
   m_dolphinEnabled = readEnabled(QStringLiteral("dolphin_enabled"), false);
   m_consolePortalsEnabled = readEnabled(QStringLiteral("console_portals_enabled"), true);
   m_preferStandaloneEmulators = readEnabled(QStringLiteral("prefer_standalone_emulators"), false);
+  m_gameModeByDefault = readEnabled(QStringLiteral("gamemode_by_default"), false);
+  m_mangoHudOverlayByDefault = readEnabled(QStringLiteral("mangohud_overlay_by_default"), false);
   m_homeButtonOpensGuide = readEnabled(QStringLiteral("home_button_opens_guide"), true);
   const QRegularExpression consoleLayouts(
       QStringLiteral("(?ms)^console_layouts\\s*=\\s*\"\"\"(.*?)\"\"\"\\s*$"));
@@ -1462,6 +1501,9 @@ bool AppSettings::save() {
   contents += QStringLiteral("prefer_standalone_emulators = %1\n")
                   .arg(m_preferStandaloneEmulators ? QStringLiteral("true")
                                                    : QStringLiteral("false"));
+  contents += QStringLiteral("gamemode_by_default = %1\nmangohud_overlay_by_default = %2\n")
+                  .arg(m_gameModeByDefault ? "true" : "false")
+                  .arg(m_mangoHudOverlayByDefault ? "true" : "false");
   contents += QStringLiteral("home_button_opens_guide = %1\n").arg(m_homeButtonOpensGuide ? "true" : "false");
   contents += QStringLiteral("protect_retroarch_saves = %1\n").arg(m_protectRetroArchSaves ? "true" : "false");
   contents += QStringLiteral("rom_folders = \"\"\"\n%1\"\"\"\n").arg(m_romFolders.join('\n'));

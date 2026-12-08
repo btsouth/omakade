@@ -185,4 +185,15 @@ bool isLauncherProcess(const ProcessSnapshot& process) {
   return launchers.contains(process.comm.toLower()) || launchers.contains(executable);
 }
 
+bool isGamescope(const ProcessSnapshot& process) {
+  static const QStringList names{QStringLiteral("gamescope"), QStringLiteral("gamescope-wl"),
+                                 QStringLiteral("gamescopereaper")};
+  return names.contains(process.comm) || names.contains(QFileInfo(process.exePath).fileName());
+}
+
+bool isGamescopeHelper(const ProcessSnapshot& process) {
+  return isGamescope(process) || process.comm == QLatin1String("Xwayland") ||
+         QFileInfo(process.exePath).fileName() == QLatin1String("Xwayland");
+}
+
 } // namespace ProcFs

@@ -684,6 +684,42 @@ private slots:
     QVERIFY(!m_audio.inputs.last().muted);
   }
 
+  // Under Gamescope the window belongs to Gamescope and the game inside it plays the sound,
+  // so a stream whose owner runs under that window's process is the game's. Under any other
+  // window, such as a browser whose audio service plays every tab, it is not.
+  void parkMutesStreamUnderGamescopeWindowOnly_data() {
+    QTest::addColumn<bool>("wrapper");
+    QTest::newRow("gamescope") << true;
+    QTest::newRow("browser") << false;
+  }
+
+  void parkMutesStreamUnderGamescopeWindowOnly() {
+    QFETCH(bool, wrapper);
+    deskAndTv(true);
+    auto game = controller();
+    QVERIFY(game.enter(tvSettings(), 100).ok);
+    retainedGame();
+    m_compositor.games[0].process.steamAppId.clear();
+    m_compositor.games[0].wrapper = wrapper;
+    m_compositor.alive = {m_compositor.games[0].process};
+    GameModeStream nested{3, {500, 77, {}}, QStringLiteral("serial-3"), false};
+    nested.ancestors = {{400, 60, {}}, m_compositor.games[0].process, {1, 1, {}}};
+    // The same pid started at another time is a different process.
+    GameModeStream reused{4, {501, 78, {}}, QStringLiteral("serial-4"), false};
+    reused.ancestors = {{200, 41, {}}};
+    m_audio.inputs[0].process.steamAppId.clear();
+    m_audio.inputs.append(nested);
+    m_audio.inputs.append(reused);
+    QVERIFY(game.park(100).ok);
+    QVERIFY(m_audio.inputs.at(0).muted);
+    QCOMPARE(m_audio.inputs.at(2).muted, wrapper);
+    QVERIFY(!m_audio.inputs.at(1).muted);
+    QVERIFY(!m_audio.inputs.at(3).muted);
+    QVERIFY(game.resume(tvSettings(), 100).ok);
+    QVERIFY(!m_audio.inputs.at(2).muted);
+    QVERIFY(!m_audio.inputs.at(0).muted);
+  }
+
   void emptyParkDiscoversLateGameAndResumesExactWindow_data() {
     QTest::addColumn<bool>("steam");
     QTest::newRow("direct-non-steam") << false;
