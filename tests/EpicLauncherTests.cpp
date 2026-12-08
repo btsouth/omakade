@@ -445,7 +445,16 @@ private slots:
   // A rescan that finds the same games with new details, such as box art the launcher has just
   // downloaded, has to reach the card on screen, or it keeps its placeholder until Omakade
   // restarts. Kyty and native ports share this model.
+  void rescanWithNewArtRefreshesTheLibraryCard_data() {
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<QString>("key");
+    QTest::newRow("epic") << EpicGames::kSource << QStringLiteral("epic");
+    QTest::newRow("game vibes") << QStringLiteral("Game Vibes") << QStringLiteral("game_vibes");
+  }
+
   void rescanWithNewArtRefreshesTheLibraryCard() {
+    QFETCH(QString, source);
+    QFETCH(QString, key);
     QTemporaryDir directory;
     const QString cover = directory.path() + "/cover.jpg";
     write(cover, "jpeg");
@@ -453,25 +462,24 @@ private slots:
                             .path = "/data/EpicGames/AShortHike", .serial = {}, .coverPath = {},
                             .heroPath = {}, .executable = {}, .arguments = {}, .directory = {},
                             .desktopEntry = {}, .link = {}};
-    LauncherGameModel source({.source = EpicGames::kSource, .key = "epic", .description = {},
-                              .scan = {}},
-                             directory.path() + "/omakade.sqlite3");
+    LauncherGameModel model({.source = source, .key = key, .description = {}, .scan = {}},
+                            directory.path() + "/omakade.sqlite3");
     const LauncherScanResult first{.games = {game}, .roots = {directory.path()}, .warnings = {},
                                    .incomplete = false};
-    source.applyScan(first);
+    model.applyScan(first);
     UnifiedGameModel unified;
-    unified.addSourceModel(&source);
+    unified.addSourceModel(&model);
     QCOMPARE(unified.rowCount(), 1);
     QVERIFY(unified.data(unified.index(0), GameRoles::CoverPath).toString().isEmpty());
 
     QSignalSpy changed(&unified, &QAbstractItemModel::dataChanged);
     QSignalSpy reset(&unified, &QAbstractItemModel::modelReset);
     game.title = "A Short Hike";
-    game.subtitle = EpicGames::kSource;
+    game.subtitle = source;
     game.coverPath = cover;
     LauncherScanResult second = first;
     second.games = {game};
-    source.applyScan(second);
+    model.applyScan(second);
     QCOMPARE(unified.rowCount(), 1);
     QCOMPARE(unified.data(unified.index(0), GameRoles::Title).toString(), QStringLiteral("A Short Hike"));
     QCOMPARE(unified.data(unified.index(0), GameRoles::CoverPath).toString(),
@@ -490,7 +498,7 @@ private slots:
 
     // A rescan that changes nothing says nothing, so the grid does not lay itself out again.
     changed.clear();
-    source.applyScan(second);
+    model.applyScan(second);
     QCOMPARE(changed.count(), 0);
     QCOMPARE(reset.count(), 0);
   }
