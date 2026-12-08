@@ -24,7 +24,8 @@ QString winePrefix(const QString& dataRoot, const QString& appName) {
 }
 
 bool validId(const QString& id) {
-  static const QRegularExpression pattern(QStringLiteral("^[A-Za-z0-9_.-]{1,128}$"));
+  static const QRegularExpression pattern(
+      QRegularExpression::anchoredPattern(QStringLiteral("[A-Za-z0-9_.-]{1,128}")));
   return pattern.match(id).hasMatch() && id != QStringLiteral(".") && id != QStringLiteral("..");
 }
 
