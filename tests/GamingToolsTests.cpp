@@ -506,6 +506,27 @@ private slots:
     QVERIFY(hint->property("text").toString().startsWith(QStringLiteral("Install")));
   }
 
+  // An older release refuses a setting it does not know, so the new defaults are only
+  // written when on; restoring an archive without them keeps the current choice.
+  void backupSettingsStayReadableAndKeepDefaults() {
+    AppSettings settings(m_temp.filePath("backup-settings-config"));
+    QVERIFY(!settings.backupSettings().contains("gamemode_by_default"));
+    QVERIFY(!settings.backupSettings().contains("mangohud_overlay_by_default"));
+    settings.setGameModeByDefault(true);
+    QCOMPARE(settings.backupSettings().value("gamemode_by_default").toBool(), true);
+    QVERIFY(!settings.backupSettings().contains("mangohud_overlay_by_default"));
+
+    AppSettings older(m_temp.filePath("backup-settings-older"));
+    QJsonObject archive = older.backupSettings();
+    settings.setMangoHudOverlayByDefault(true);
+    QVERIFY(settings.applyBackupSettings(archive, true));
+    QVERIFY(settings.gameModeByDefault());
+    QVERIFY(settings.mangoHudOverlayByDefault());
+    archive.insert("gamemode_by_default", true);
+    QVERIFY(older.applyBackupSettings(archive, true));
+    QVERIFY(older.gameModeByDefault());
+  }
+
   void launchSetupShowsWhoAddsTheTools() {
     AppSettings preferences(m_temp.filePath("panel-config"));
     OmarchyTheme theme(m_temp.filePath("panel-theme-state"), m_temp.filePath("panel-theme-config"));
@@ -527,7 +548,7 @@ private slots:
     QCOMPARE(item("gamingToolsSteamLine")->property("text").toString(),
              QStringLiteral("gamemoderun mangohud %command%"));
     QVERIFY(item("copySteamLaunchOptions")->property("visible").toBool());
-    QVERIFY(!item("saveGamingTools")->property("visible").toBool());
+    QVERIFY(!item("gamingToolsGameMode")->parentItem()->property("visible").toBool());
     QVERIFY(!item("gamingToolsLauncherText")->property("visible").toBool());
 
     root->setProperty("installation", QVariantMap{{"source", "Heroic"}, {"appId", "x"}});
@@ -541,11 +562,17 @@ private slots:
     // A game Omakade starts gets the three choices, saved for that game.
     root->setProperty("installation", QVariantMap{{"source", "Dolphin"}, {"appId", "path:/g.iso"}});
     root->setProperty("flatpak", true);
-    QVERIFY(item("saveGamingTools")->property("visible").toBool());
+    QVERIFY(item("gamingToolsGameMode")->parentItem()->property("visible").toBool());
     QVERIFY(item("gamingToolsFlatpakNote")->property("visible").toBool());
-    item("gamingToolsGamescope")->setProperty("currentIndex", 1);
-    item("gamingToolsGameMode")->setProperty("currentIndex", 2);
-    QVERIFY(QMetaObject::invokeMethod(item("saveGamingTools"), "clicked"));
+    // Each choice is saved the moment it is picked; there is no separate save.
+    const auto pick = [&item](const char* name, int index) {
+      item(name)->setProperty("currentIndex", index);
+      QVERIFY(QMetaObject::invokeMethod(item(name), "activated", Q_ARG(int, index)));
+    };
+    pick("gamingToolsGamescope", 1);
+    QCOMPARE(launcher.gamingTools({{"source", "Dolphin"}, {"appId", "path:/g.iso"}}).value("gamescope").toString(),
+             QStringLiteral("on"));
+    pick("gamingToolsGameMode", 2);
     const auto saved = launcher.gamingTools({{"source", "Dolphin"}, {"appId", "path:/g.iso"}});
     QCOMPARE(saved.value("gamescope").toString(), QStringLiteral("on"));
     QCOMPARE(saved.value("gamemode").toString(), QStringLiteral("off"));

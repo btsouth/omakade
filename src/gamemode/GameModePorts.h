@@ -42,7 +42,8 @@ struct GameModeWindow {
   [[nodiscard]] bool valid() const { return !address.isEmpty(); }
 };
 
-// Identity witnesses come from procfs, never a process name or launcher tree.
+// Identity witnesses come from procfs. A process name never identifies a game; it only marks
+// a wrapper such as Gamescope whose children play the game's sound (GameModeGameWindow).
 struct GameModeProcess {
   qint64 pid = 0;
   qint64 procStart = -1;
@@ -61,6 +62,9 @@ struct GameModeGameWindow {
   // Hyprland's independent compositor and client modes, captured before parking.
   int fullscreen = 0;
   int fullscreenClient = 0;
+  // The window belongs to a wrapper such as Gamescope, so a stream from a process under it is
+  // the game's. Any other window's descendants, such as a browser's audio service, are not.
+  bool wrapper = false;
 };
 // A window the launch hold is keeping out of sight.
 struct GameModeHeldWindow {
@@ -95,7 +99,8 @@ struct GameModeStream {
   bool muted = false;
   // The owner's parent, its parent and so on, each with its start time, from one process
   // snapshot. A game run inside a wrapper such as Gamescope plays its sound from a child of
-  // the process that owns its window. Not recorded in the recovery journal.
+  // the process that owns its window. Only a wrapper's window claims such a stream. Not
+  // recorded in the recovery journal.
   QVector<GameModeProcess> ancestors;
   [[nodiscard]] bool sameStream(const GameModeStream& other) const {
     return index == other.index && process == other.process && !token.isEmpty() &&

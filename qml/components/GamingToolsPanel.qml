@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // One game's GameMode, MangoHud overlay and Gamescope, in Launch Setup. Omakade adds them
-// only to games it starts itself; Steam and other launchers have their own settings.
+// only to games it starts itself; Steam and other launchers have their own settings. A
+// choice is saved as soon as it is picked.
 ColumnLayout {
     id: root
     objectName: "gamingToolsPanel"
@@ -56,6 +57,7 @@ ColumnLayout {
         ThemedComboBox {
             id: gameModeChoice
             objectName: "gamingToolsGameMode"
+            onActivated: root.save()
             Layout.fillWidth: true
             uiScale: root.uiScale
             enabled: root.tools.gamemodeInstalled === true
@@ -71,6 +73,7 @@ ColumnLayout {
         ThemedComboBox {
             id: overlayChoice
             objectName: "gamingToolsOverlay"
+            onActivated: root.save()
             Layout.fillWidth: true
             uiScale: root.uiScale
             enabled: root.tools.mangohudInstalled === true
@@ -86,6 +89,7 @@ ColumnLayout {
         ThemedComboBox {
             id: gamescopeChoice
             objectName: "gamingToolsGamescope"
+            onActivated: root.save()
             Layout.fillWidth: true
             uiScale: root.uiScale
             enabled: root.tools.gamescopeInstalled === true
@@ -113,13 +117,6 @@ ColumnLayout {
         color: Theme.mutedText
         font.family: Theme.fontFamily
         font.pixelSize: UiMetrics.supporting * root.uiScale
-    }
-    GlassButton {
-        objectName: "saveGamingTools"
-        visible: root.scope === "omakade"
-        compact: true
-        text: "SAVE TOOLS"
-        onClicked: root.save()
     }
 
     Text {

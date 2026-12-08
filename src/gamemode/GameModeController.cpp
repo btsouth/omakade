@@ -41,7 +41,8 @@ QJsonObject GameModeState::toJson() const {
                                  {"wine", game.process.winePrefix},
                                  {"flatpak", game.process.flatpakAppId},
                                  {"fullscreen", game.fullscreen},
-                                 {"fullscreen_client", game.fullscreenClient}});
+                                 {"fullscreen_client", game.fullscreenClient},
+                                 {"wrapper", game.wrapper}});
   }
   for (const auto& stream : mutedStreams) {
     streamsJson.append(QJsonObject{{"index", static_cast<qint64>(stream.index)},
@@ -110,7 +111,8 @@ bool GameModeState::fromJson(const QJsonObject& object, GameModeState* state) {
     const int fullscreenClient = game.value("fullscreen_client").toInt();
     if (fullscreen < 0 || fullscreen > 3 || fullscreenClient < 0 || fullscreenClient > 3)
       return false;
-    state->games.append({game.value("address").toString(), process, fullscreen, fullscreenClient});
+    state->games.append({game.value("address").toString(), process, fullscreen, fullscreenClient,
+                         game.value("wrapper").toBool()});
   }
   for (const auto& value : object.value("streams").toArray()) {
     const auto stream = value.toObject();
@@ -557,7 +559,7 @@ bool GameModeController::muteGames(QString* error) {
       if (!m_compositor->processAlive(game.process))
         continue;
       if (stream.process == game.process ||
-          (stream.process.valid() && game.process.valid() &&
+          (game.wrapper && stream.process.valid() && game.process.valid() &&
            stream.ancestors.contains(game.process)) ||
           (stream.process.valid() && !game.process.steamAppId.isEmpty() &&
            game.process.steamAppId != QStringLiteral("0") &&

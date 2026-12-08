@@ -711,7 +711,7 @@ bool HyprlandGameModeCompositor::gameWindows(const QString& workspace, qint64 ow
         setError(error, QStringLiteral("A game window has an invalid fullscreen mode."));
         return false;
       }
-      windows->append({address, identity, fullscreen, fullscreenClient});
+      windows->append({address, identity, fullscreen, fullscreenClient, ProcFs::isGamescope(process)});
       break;
     }
     if (!found) {

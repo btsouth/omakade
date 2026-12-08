@@ -108,7 +108,7 @@ bool validTextSizePreference(int value) {
 }  // namespace
 
 QJsonObject AppSettings::backupSettings() const {
-  return {{"kyty_enabled", m_kytyEnabled},
+  QJsonObject settings{{"kyty_enabled", m_kytyEnabled},
           {"kyty_auto", m_kytyAuto},
           {"native_ports_enabled", m_nativePortsEnabled},
           {"native_ports_auto", m_nativePortsAuto},
@@ -125,8 +125,6 @@ QJsonObject AppSettings::backupSettings() const {
           {"console_portals_enabled", m_consolePortalsEnabled},
           {"expand_consoles", m_expandConsoles},
           {"prefer_standalone_emulators", m_preferStandaloneEmulators},
-          {"gamemode_by_default", m_gameModeByDefault},
-          {"mangohud_overlay_by_default", m_mangoHudOverlayByDefault},
           {"track_play_sessions", m_trackPlaySessions},
           {"pause_unfocused_sessions", m_pauseUnfocusedSessions},
           {"discord_presence", m_discordPresence},
@@ -161,6 +159,11 @@ QJsonObject AppSettings::backupSettings() const {
           {"couch_library_view", m_couchLibraryView},
           {"library_sort_mode", kSortModeNames.value(m_librarySortMode)},
           {"gog_library_paths", QJsonArray::fromStringList(m_gogLibraryPaths)}};
+  // Written only when on: an older release refuses a setting it does not know, and these
+  // are off unless chosen.
+  if (m_gameModeByDefault) settings.insert("gamemode_by_default", true);
+  if (m_mangoHudOverlayByDefault) settings.insert("mangohud_overlay_by_default", true);
+  return settings;
 }
 
 void AppSettings::assignBackupSettings(const QJsonObject& settings) {
@@ -252,7 +255,8 @@ bool AppSettings::applyBackupSettings(const QJsonObject& settings, bool replace)
                    "prefer_standalone_emulators", "track_play_sessions", "cover_size",
                    "couch_cover_size", "console_expand_limit", "rom_folders", "console_layouts",
                    "pause_unfocused_sessions", "discord_presence", "stats_period",
-                   "xodus_enabled", "text_size"})
+                   "xodus_enabled", "text_size", "gamemode_by_default",
+                   "mangohud_overlay_by_default"})
     if (!settings.contains(key))
       merged.insert(key, before.value(key));
   for (auto value = settings.begin(); value != settings.end(); ++value) merged.insert(value.key(), value.value());
