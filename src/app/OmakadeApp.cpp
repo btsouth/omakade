@@ -74,6 +74,7 @@
 #include <QLinearGradient>
 #include "streaming/SunshineIntegration.h"
 #include "theme/OmarchyTheme.h"
+#include "tracking/GameWindowTagger.h"
 #include "tracking/PlaySessionStore.h"
 #include "tracking/PrivateStorage.h"
 #include "tracking/ProcFs.h"
@@ -1186,6 +1187,11 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     // and Highlights recording after updates.
     GuideClient::setUpRecorder(&inGameGuide, preferences.trackPlaySessions() || preferences.highlights());
   }
+  // Tags the windows of games Omakade starts, so Omarchy's game rules apply to them.
+  GameWindowTagger gameWindowTagger([&launcher] { return launcher.trackedGames(); });
+  if (!isolatedTest)
+    QObject::connect(&launcher, &GameLauncher::gameRunningChanged, &gameWindowTagger,
+                     &GameWindowTagger::gamesChanged);
   QQmlApplicationEngine engine;
   app.engine = &engine;
   engine.rootContext()->setContextProperty("Home", &home);

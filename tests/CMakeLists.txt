@@ -1305,6 +1305,12 @@ target_link_libraries(omakade_game_stopper_tests PRIVATE omakade_core Qt6::Test)
 add_test(NAME omakade_game_stopper_tests COMMAND omakade_game_stopper_tests)
 set_tests_properties(omakade_game_stopper_tests PROPERTIES TIMEOUT 30)
 
+# Tagging the windows of games Omakade starts, against a fake hyprctl.
+qt_add_executable(omakade_game_window_tagger_tests GameWindowTaggerTests.cpp)
+target_link_libraries(omakade_game_window_tagger_tests PRIVATE omakade_core Qt6::Test)
+add_test(NAME omakade_game_window_tagger_tests COMMAND omakade_game_window_tagger_tests)
+set_tests_properties(omakade_game_window_tagger_tests PROPERTIES TIMEOUT 30)
+
 # The interface half: a library row to an identity, a preview, and a stop run
 # off the calling thread.
 qt_add_executable(omakade_game_stop_service_tests GameStopServiceTests.cpp)

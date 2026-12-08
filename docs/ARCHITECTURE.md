@@ -30,7 +30,7 @@ downloaded art in `~/.cache/omakade/`. Credentials go to Secret Service.
 | `metadata/` | Game identity and matching, IGDB, ProtonDB and regional titles |
 | `artwork/` | Cover image provider and readers for covers inside Switch, Wii U and TGA files |
 | `achievements/` | Steam, Xbox (through Xodus Nexus) and RetroAchievements |
-| `tracking/` | Play session recording shared with `omakade-sessiond`: process matching, Hyprland windows, the session database, Discord status, stopping games |
+| `tracking/` | Play session recording shared with `omakade-sessiond`: process matching, Hyprland windows, the session database, Discord status, stopping games, tagging game windows for Omarchy |
 | `highlights/` | The replay buffer, clips and Steam achievement clips |
 | `gamemode/` | Entering and leaving Game Mode, display and audio changes, launch hold and watch, the Game Mode shortcut |
 | `guide/` | The in-game guide: payloads, input, pausing and the plugin connection |

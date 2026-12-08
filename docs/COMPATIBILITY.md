@@ -41,6 +41,13 @@ x86_64 and ARM64.
   [Emulator save protection](SAVE-SETS.md). Save states and cloud saves are not included.
 - **Owned but not installed** games come from Steam after an owned-library sync and
   from Heroic's cached libraries.
+- **Omarchy game rules.** On Omarchy 4.6 and later, Omakade tags the windows of games
+  it starts itself with Hyprland's `game` tag, so Omarchy's game rules apply to them:
+  the screen does not idle while the game is fullscreen, and the touchpad keeps working
+  while you type. This covers every source above except Steam, Heroic, Lutris, Faugus
+  and Xodus Nexus, which start their games themselves; Omarchy tags Steam's games and
+  RetroArch on its own. Hiding the pointer during controller play comes with Omarchy's
+  own game rules once a release includes it; Omarchy 4.6.0 does not.
 
 Fixtures cover each source's discovery and launch commands. Reports from more real
 libraries, listed under [Still needed](#still-needed), widen this table's evidence.

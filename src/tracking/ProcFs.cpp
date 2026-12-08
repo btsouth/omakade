@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <csignal>
 #include <unistd.h>
@@ -170,6 +171,15 @@ bool sendSignal(qint64 pid, int signal) {
     return false;
   }
   return ::kill(static_cast<pid_t>(pid), signal) == 0;
+}
+
+bool isLauncherProcess(const ProcessSnapshot& process) {
+  static const QStringList launchers{
+      "steam",     "steamwebhelper", "heroic",       "lutris",       "faugus-launcher",
+      "legendary", "battle.net.exe", "explorer.exe", "services.exe", "wineserver",
+      "xodus-nexus", "xodus-cli"};
+  const QString executable = QFileInfo(process.exePath).fileName().toLower();
+  return launchers.contains(process.comm.toLower()) || launchers.contains(executable);
 }
 
 } // namespace ProcFs
