@@ -116,7 +116,10 @@ void UnifiedGameModel::addSourceModel(QAbstractItemModel* model) {
   const int statusSignal = model->metaObject()->indexOfSignal("statusChanged()");
   if (statusSignal >= 0)
     connect(model, SIGNAL(statusChanged()), this, SLOT(refreshSourceErrors()));
-  connect(model, &QAbstractItemModel::modelReset, this, &UnifiedGameModel::rebuildRows);
+  connect(model, &QAbstractItemModel::modelReset, this, [this, model] {
+    m_resetSources.insert(model);
+    rebuildRows();
+  });
   connect(model, &QAbstractItemModel::rowsInserted, this, &UnifiedGameModel::rebuildRows);
   connect(model, &QAbstractItemModel::rowsRemoved, this, &UnifiedGameModel::rebuildRows);
   connect(model, &QAbstractItemModel::dataChanged, this,
@@ -1613,6 +1616,9 @@ void UnifiedGameModel::rebuildRows() {
     // arrives through dataChanged.
     const bool membersChanged = groupMemberKeys != m_groupMemberKeys;
     adopt();
+    // A source that reset, such as a rescan that found new covers or titles for the same games,
+    // sent no dataChanged of its own.
+    refreshResetSources();
     // Turning off a source whose games are all linked keeps every row but changes their sources.
     if (membersChanged && !m_rows.isEmpty())
       emit dataChanged(index(0), index(m_rows.size() - 1), {GameRoles::LinkedSources, GameRoles::Linked});
@@ -1627,15 +1633,32 @@ void UnifiedGameModel::rebuildRows() {
     beginInsertRows(QModelIndex(), m_rowKeys.size(), keys.size() - 1);
     adopt();
     endInsertRows();
+    refreshResetSources();
     refreshSourceErrors();
     scheduleReviewAvailability(true);
     return;
   }
   beginResetModel();
   adopt();
+  m_resetSources.clear();
   endResetModel();
   refreshSourceErrors();
   scheduleReviewAvailability(true);
+}
+
+void UnifiedGameModel::refreshResetSources() {
+  const QSet<const QAbstractItemModel*> reset = std::exchange(m_resetSources, {});
+  if (reset.isEmpty()) return;
+  // One signal per run of neighbouring rows, with every role, since anything may have changed.
+  int first = -1;
+  for (int row = 0; row <= m_rows.size(); ++row) {
+    const bool changed = row < m_rows.size() && reset.contains(m_rows.at(row).model);
+    if (changed && first < 0) first = row;
+    if (!changed && first >= 0) {
+      emit dataChanged(index(first), index(row - 1));
+      first = -1;
+    }
+  }
 }
 
 void UnifiedGameModel::loadUserFlags() {

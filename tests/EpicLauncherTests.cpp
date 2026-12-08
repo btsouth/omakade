@@ -4,6 +4,7 @@
 #include "library/GameRoles.h"
 #include "library/GameStopService.h"
 #include "library/LauncherGameModel.h"
+#include "library/UnifiedGameModel.h"
 #include "sources/epic/EpicLauncherScanner.h"
 #include "tracking/EpicGames.h"
 #include "tracking/GameStop.h"
@@ -18,12 +19,14 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
 #include <QUuid>
 
 // Fixtures are written by hand from a redacted capture of launcher 0.128.0: the ids below are
@@ -437,6 +440,53 @@ private slots:
                QStringLiteral("Other"));
     }
     QSqlDatabase::removeDatabase(name);
+  }
+
+  // A rescan that finds the same games with new details, such as box art the launcher has just
+  // downloaded, resets the source model. The library has to pass that on, or the card keeps
+  // its placeholder until Omakade restarts. Kyty and native ports share this path.
+  void rescanWithNewArtRefreshesTheLibraryCard() {
+    QTemporaryDir directory;
+    const QString cover = directory.path() + "/cover.jpg";
+    write(cover, "jpeg");
+    LauncherGameRecord game{.gameId = kApp, .title = "AShortHike", .system = {}, .subtitle = {},
+                            .path = "/data/EpicGames/AShortHike", .serial = {}, .coverPath = {},
+                            .heroPath = {}, .executable = {}, .arguments = {}, .directory = {},
+                            .desktopEntry = {}, .link = {}};
+    LauncherGameModel source({.source = EpicGames::kSource, .key = "epic", .description = {},
+                              .scan = {}},
+                             directory.path() + "/omakade.sqlite3");
+    const LauncherScanResult first{.games = {game}, .roots = {directory.path()}, .warnings = {},
+                                   .incomplete = false};
+    source.applyScan(first);
+    UnifiedGameModel unified;
+    unified.addSourceModel(&source);
+    QCOMPARE(unified.rowCount(), 1);
+    QVERIFY(unified.data(unified.index(0), GameRoles::CoverPath).toString().isEmpty());
+
+    QSignalSpy changed(&unified, &QAbstractItemModel::dataChanged);
+    QSignalSpy reset(&unified, &QAbstractItemModel::modelReset);
+    game.title = "A Short Hike";
+    game.subtitle = EpicGames::kSource;
+    game.coverPath = cover;
+    LauncherScanResult second = first;
+    second.games = {game};
+    source.applyScan(second);
+    QCOMPARE(unified.rowCount(), 1);
+    QCOMPARE(unified.data(unified.index(0), GameRoles::Title).toString(), QStringLiteral("A Short Hike"));
+    QCOMPARE(unified.data(unified.index(0), GameRoles::CoverPath).toString(),
+             QUrl::fromLocalFile(cover).toString());
+    // Views learn about it: the same game keeps its card, refreshed rather than recreated.
+    QCOMPARE(reset.count(), 0);
+    bool rowRefreshed = false;
+    for (const QList<QVariant>& signal : changed) {
+      const int top = signal.at(0).toModelIndex().row();
+      const int bottom = signal.at(1).toModelIndex().row();
+      const QList<int> roles = signal.at(2).value<QList<int>>();
+      if (top <= 0 && bottom >= 0 && (roles.isEmpty() || roles.contains(GameRoles::CoverPath)))
+        rowRefreshed = true;
+    }
+    QVERIFY(rowRefreshed);
   }
 
   void settingSurvivesSaveAndBackupRestore() {
