@@ -45,6 +45,11 @@ const QMap<QString, QString> schemas{
     {"launch_activity",
      "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, last_launched INTEGER NOT "
      "NULL, launch_count INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(source,runner,app_id)"},
+    // Kept in step with GameLauncher::setSetupDatabase, which creates the same table.
+    {"launch_tools",
+     "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, gamemode TEXT NOT NULL "
+     "DEFAULT '', mangohud TEXT NOT NULL DEFAULT '', gamescope TEXT NOT NULL DEFAULT '', PRIMARY "
+     "KEY(source,runner,app_id)"},
     {"manual_games", "id TEXT PRIMARY KEY, entry TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT "
                      "0, hidden INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1"},
     {"play_queue", "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, title TEXT "
@@ -142,7 +147,8 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
   if (mode == BackupDatabase::Mode::Replace) {
     for (auto schema = schemas.begin(); schema != schemas.end(); ++schema)
       if (((schema.key() != "game_metadata" && schema.key() != "play_sessions" &&
-            schema.key() != "play_baselines" && schema.key() != "play_queue") ||
+            schema.key() != "play_baselines" && schema.key() != "play_queue" &&
+            schema.key() != "launch_tools") ||
            payload.library.contains(schema.key())) &&
           !query.exec("DELETE FROM " + schema.key()))
         return fail("Could not replace existing personal records.");
@@ -278,7 +284,8 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
                           "game_organization", "manual_games",       "artwork_overrides",
                           "launch_activity",   "saved_filters",      "collection_games",
                           "game_link_members", "launch_preferences", "game_metadata",
-                          "play_sessions",     "play_baselines",     "play_queue"};
+                          "play_sessions",     "play_baselines",     "play_queue",
+                          "launch_tools"};
   for (const auto& table : order) {
     const auto key = primaryKey(table);
     const auto fields = columns.value(table);

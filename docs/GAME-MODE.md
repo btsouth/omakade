@@ -324,8 +324,10 @@ to the game as before.
 - Games open where Hyprland places new windows, which is the Game Mode workspace while
   it has focus. A launcher that was already open on another workspace can still put a
   game there.
-- Game Mode does not run games inside Gamescope and does not manage HDR, variable refresh
-  rate or resolution scaling. Configure those in the game's launcher. The optional
+- Game Mode does not manage HDR, variable refresh rate or resolution scaling. Configure
+  those in the game's launcher. A game Omakade starts can run in Gamescope from its Launch
+  Setup; Gamescope then opens at the Game Mode display's size, and parking it mutes the
+  game playing inside it. The optional
   [TV gaming skill](../skills/omakade-tv-gaming/SKILL.md) covers a Gamescope wrapper for
   people who want one.
 - Turning the TV itself on or switching its input is not handled. Game Mode enables the

@@ -41,6 +41,9 @@ Older builds reject version 2 rather than partially importing it.
 
 - Favorites, hidden choices, organization, collections, links, preferred installations,
   launch activity, manual games, saved filters, and owned custom artwork.
+- Each game's GameMode, MangoHud overlay and Gamescope choices (`launch_tools`). The table
+  is left out of a backup that has none, so such a backup still restores in older builds,
+  and restoring an archive without it keeps the current choices.
 - Explicit IGDB identifications and disabled automatic matching. Descriptions, ratings,
   automatic matches, and downloaded cache paths are regenerated from providers.
 - Recorded play sessions with stable IDs, plus imported-playtime baselines. Active sessions

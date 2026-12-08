@@ -48,7 +48,7 @@ const QRegularExpression& interpreterName() {
 // Wrappers and terminals start another program named in their arguments.
 const QRegularExpression& wrapperName() {
   static const QRegularExpression pattern(
-      QStringLiteral("^(gamemoderun|mangohud|prime-run|nice|ionice|chrt|taskset|setsid|nohup|"
+      QStringLiteral("^(gamemoderun|gamescope|mangohud|prime-run|nice|ionice|chrt|taskset|setsid|nohup|"
                      "timeout|stdbuf|flatpak-spawn|steam-run|busybox|toybox|xterm|uxterm|"
                      "alacritty|kitty|foot|ghostty|wezterm|konsole|gnome-terminal|"
                      "xfce4-terminal|urxvt)$"));
@@ -305,6 +305,7 @@ QVariantMap BackupManager::describe(const BackupPayload& incoming, const BackupP
                                      {"automatic_links", "Automatic link choices"},
                                      {"launch_preferences", "Preferred installations"},
                                      {"launch_activity", "Launch activity"},
+                                     {"launch_tools", "Gaming tools choices"},
                                      {"manual_games", "Manual games"},
                                      {"saved_filters", "Saved filters"},
                                      {"play_queue", "Up next"},

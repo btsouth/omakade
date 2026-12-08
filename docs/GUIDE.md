@@ -126,6 +126,30 @@ RetroArch thumbnails and runtime logs, then launches each game with its assigned
 core. Entries without a core association remain visible and explain how to fix
 launching after you press Play.
 
+## GameMode, MangoHud and Gamescope
+
+Omarchy installs these from **Install > Gaming > Gaming Tools** in its menu. On other
+systems, install the `gamemode`, `mangohud` and `gamescope` packages.
+
+Omakade adds them to the games it starts itself: emulators, manual games, Kyty, native
+ports, GOG, Battle.net, Xenia and Lichii games. **Settings → Library & launching** turns
+GameMode and the MangoHud overlay on for all of them; both start off. A tool that is not
+installed shows **NOT INSTALLED** and how to get it.
+
+Each game's **Launch Setup** has **Default**, **On** and **Off** for GameMode and the
+MangoHud overlay, and **On** or **Off** for Gamescope, which has no default. Gamescope
+opens fullscreen at the size and refresh rate of the display the game opens on: the Game
+Mode display during Game Mode, otherwise the focused one. Inside Gamescope a game opens
+on Gamescope's own display, so a Qt emulator uses X11 there. The guide's frame rate comes
+from Gamescope while it runs a game, and Quit or Stop asks the game inside to close, after
+which Gamescope closes too.
+
+GameMode and the overlay may not reach a Flatpak emulator, which runs in its own sandbox;
+Gamescope still works around one. Steam, Heroic, Lutris, Faugus, Xodus Nexus and other
+launchers start their own games, so set the tools there. For a Steam game Launch Setup
+shows a line to paste into the game's **Launch Options** in Steam, with a **COPY** button.
+Game Vibes games run in a browser and have no tools.
+
 ## Kyty and native ports
 
 Kyty and Native Ports appear in **Settings → Sources** when detected. You can turn
@@ -305,8 +329,8 @@ notifications, and keeps the screen awake. Leaving restores the changes it made.
 With no game running, LEAVE, Start and F11 end Game Mode and return to the
 desktop library. With a game running they open the Game Mode controls, where
 **End Game Mode** or **Stop Games and Leave…** ends it; `omakade --game-mode-exit`
-ends it too. Sound switching affects the whole desktop. Gamescope and HDR remain
-launcher settings.
+ends it too. Sound switching affects the whole desktop. HDR remains a launcher setting;
+a game Omakade starts can run in Gamescope from its Launch Setup.
 
 **Controller Home button** in the same section lets the Xbox, PlayStation or Home button
 open the in-game guide over a game and do what Start does otherwise. Holding it does the

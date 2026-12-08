@@ -156,6 +156,15 @@ void GameLauncher::setSetupDatabase(const QString& path) {
     setError("Could not initialize launch settings.");
     return;
   }
+  // Each game's own GameMode, MangoHud overlay and Gamescope choices. The same table is in
+  // library backups (BackupDatabase), so its columns must stay in step with that schema.
+  if (!q.exec("CREATE TABLE IF NOT EXISTS launch_tools (source TEXT NOT NULL, runner TEXT NOT "
+              "NULL, app_id TEXT NOT NULL, gamemode TEXT NOT NULL DEFAULT '', mangohud TEXT NOT "
+              "NULL DEFAULT '', gamescope TEXT NOT NULL DEFAULT '', PRIMARY "
+              "KEY(source,runner,app_id))")) {
+    setError("Could not initialize launch settings.");
+    return;
+  }
   if (!q.exec("SELECT game_key,mode,core,flatpak,path FROM launch_setups"))
     return;
   while (q.next())
@@ -536,4 +545,83 @@ void GameLauncher::copyLaunchDetails(const QVariantMap& i) const {
                  "\nStatus: " + plan.value("error", "Ready").toString();
   text.replace(QDir::homePath(), "~");
   QGuiApplication::clipboard()->setText(text);
+}
+
+GamingTools::Choices GameLauncher::toolChoices(const QString& key) const {
+  const QStringList parts = key.split(QChar::Null);
+  if (parts.size() != 3 || !m_setupDatabase.isOpen())
+    return {};
+  QSqlQuery q(m_setupDatabase);
+  q.prepare("SELECT gamemode,mangohud,gamescope FROM launch_tools WHERE source=? AND runner=? "
+            "AND app_id=?");
+  for (const auto& part : parts)
+    q.addBindValue(part.isNull() ? QString("") : part);
+  if (!q.exec() || !q.next())
+    return {};
+  GamingTools::Choices choices{q.value(0).toString(), q.value(1).toString(), q.value(2).toString()};
+  // A value this version does not know follows the default.
+  for (QString* value : {&choices.gamemode, &choices.mangohud, &choices.gamescope})
+    if (!GamingTools::validChoice(*value))
+      value->clear();
+  return choices;
+}
+QVariantMap GameLauncher::gamingTools(const QVariantMap& i) const {
+  const auto source = i.value("source").toString();
+  const auto scope = GamingTools::scope(source);
+  const auto tools = GamingTools::installed();
+  const auto choices = toolChoices(setupKey(i));
+  return {{"scope", scope == GamingTools::Scope::Omakade  ? "omakade"
+                    : scope == GamingTools::Scope::Steam  ? "steam"
+                    : scope == GamingTools::Scope::None   ? "none"
+                                                          : "launcher"},
+          {"launcher", source},
+          {"emulator", isEmulatorSourceName(source)},
+          {"gamemode", choices.gamemode},
+          {"mangohud", choices.mangohud},
+          {"gamescope", choices.gamescope},
+          {"gamemodeInstalled", tools.gamemode},
+          {"mangohudInstalled", tools.mangohud},
+          {"gamescopeInstalled", tools.gamescope},
+          {"steamLaunchOptions", GamingTools::steamLaunchOptions(tools)}};
+}
+bool GameLauncher::saveGamingTools(const QVariantMap& i, const QString& gamemode,
+                                   const QString& mangohud, const QString& gamescope) {
+  // Gamescope has no default to follow, so "off" and no choice are the same.
+  const GamingTools::Choices choices{gamemode, mangohud,
+                                     gamescope == "on" ? QStringLiteral("on") : QString()};
+  if (i.value("appId").toString().isEmpty() ||
+      GamingTools::scope(i.value("source").toString()) != GamingTools::Scope::Omakade ||
+      !GamingTools::validChoice(gamemode) || !GamingTools::validChoice(mangohud) ||
+      !GamingTools::validChoice(gamescope)) {
+    setError("Choose Default, On or Off for each tool.");
+    return false;
+  }
+  QSqlQuery q(m_setupDatabase);
+  if (choices.isDefault())
+    q.prepare("DELETE FROM launch_tools WHERE source=? AND runner=? AND app_id=?");
+  else
+    q.prepare("INSERT OR REPLACE INTO launch_tools(source,runner,app_id,gamemode,mangohud,"
+              "gamescope) VALUES(?,?,?,?,?,?)");
+  // A null string would bind as NULL, which the columns refuse.
+  const auto text = [](const QString& value) { return value.isNull() ? QString("") : value; };
+  q.addBindValue(text(i.value("source").toString()));
+  q.addBindValue(text(i.value("runner").toString()));
+  q.addBindValue(text(i.value("appId").toString()));
+  if (!choices.isDefault()) {
+    q.addBindValue(text(choices.gamemode));
+    q.addBindValue(text(choices.mangohud));
+    q.addBindValue(text(choices.gamescope));
+  }
+  if (!m_setupDatabase.isOpen() || !q.exec()) {
+    setError("Could not save this game's gaming tools.");
+    return false;
+  }
+  setError({});
+  emit gamingToolsChanged();
+  return true;
+}
+void GameLauncher::copySteamLaunchOptions() const {
+  const auto line = GamingTools::steamLaunchOptions(GamingTools::installed());
+  if (!line.isEmpty())
+    QGuiApplication::clipboard()->setText(line);
 }

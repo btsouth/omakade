@@ -231,6 +231,10 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
         }
       }
     }
+    // Per-game gaming tools are left out when there are none, so a library without them
+    // still restores in a release from before they existed.
+    if (schema.key() == "launch_tools" && records.isEmpty())
+      continue;
     if (schema.key() != "user_game_flags")
       payload.library.insert(schema.key(), records);
   }

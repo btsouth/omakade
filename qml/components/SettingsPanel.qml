@@ -1070,6 +1070,10 @@ import "Counts.js" as Counts
                         onClicked: Preferences.preferStandaloneEmulators = !Preferences.preferStandaloneEmulators
                     }
                 }
+                GamingToolsSettings {
+                    Layout.fillWidth: true
+                    uiScale: settingsPanel.uiScale
+                }
                 Text {
                     id: collectionsHeading
                     Layout.fillWidth: true

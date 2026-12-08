@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- GameMode, the MangoHud overlay and Gamescope for games Omakade starts itself. Settings
+  turns GameMode and the overlay on for every such game, and each game's Launch Setup can
+  turn either off or on and run the game in Gamescope at the display's size. Steam games
+  get a launch options line to copy, and other launchers a pointer to their own settings.
+- In Game Mode, parking a game whose sound comes from a process under its window, such as
+  a game inside Gamescope, now mutes it.
+- The in-game guide finds a game the session recorder follows when its window belongs to
+  a wrapper such as Gamescope.
 - ROMs in Omarchy's `~/Games/roms` folder are found automatically, in console folders
   like the EmuDeck ones and loose when their extension belongs to one console. A folder
   reached through both `~/Games/roms` and `~/Emulation/roms` shows its games once.
