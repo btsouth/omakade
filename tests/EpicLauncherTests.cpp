@@ -443,8 +443,8 @@ private slots:
   }
 
   // A rescan that finds the same games with new details, such as box art the launcher has just
-  // downloaded, resets the source model. The library has to pass that on, or the card keeps
-  // its placeholder until Omakade restarts. Kyty and native ports share this path.
+  // downloaded, has to reach the card on screen, or it keeps its placeholder until Omakade
+  // restarts. Kyty and native ports share this model.
   void rescanWithNewArtRefreshesTheLibraryCard() {
     QTemporaryDir directory;
     const QString cover = directory.path() + "/cover.jpg";
@@ -487,6 +487,12 @@ private slots:
         rowRefreshed = true;
     }
     QVERIFY(rowRefreshed);
+
+    // A rescan that changes nothing says nothing, so the grid does not lay itself out again.
+    changed.clear();
+    source.applyScan(second);
+    QCOMPARE(changed.count(), 0);
+    QCOMPARE(reset.count(), 0);
   }
 
   void settingSurvivesSaveAndBackupRestore() {

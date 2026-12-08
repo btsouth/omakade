@@ -110,8 +110,6 @@ private:
   [[nodiscard]] QVector<SourceRow> groupRows(const SourceRow& source) const;
   [[nodiscard]] QVariantMap gameMap(const SourceRow& source) const;
   void rebuildRows();
-  // Tells views that every game a reset source still lists may show new data.
-  void refreshResetSources();
   void scheduleReviewAvailability(bool all, const QStringList& keys = {});
   [[nodiscard]] QVector<ReviewAvailability::Entry> reviewAvailabilitySnapshot(
       const QSet<QString>& keys) const;
@@ -153,9 +151,6 @@ private:
   QSet<QString> m_runningReviewTargets;
   QSet<QString> m_reviewTargetKeys;
   QVector<QAbstractItemModel*> m_models;
-  // Sources that reset since the last rebuild. A reset says nothing about which of their games
-  // changed, so a rebuild that keeps their rows has to refresh those rows itself.
-  QSet<const QAbstractItemModel*> m_resetSources;
   QSet<QString> m_disabledSources;
   QVector<SourceRow> m_rows;
   // The composed library as game keys, so a rebuild can tell whether anything the view can see

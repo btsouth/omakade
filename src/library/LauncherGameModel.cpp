@@ -3,6 +3,7 @@
 #include "library/GameRoles.h"
 
 #include <QDateTime>
+#include <algorithm>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -167,6 +168,28 @@ void LauncherGameModel::loadDatabase() {
   std::sort(loaded.begin(), loaded.end(), [](const Game& left, const Game& right) {
     return left.record.title.compare(right.record.title, Qt::CaseInsensitive) < 0;
   });
+  // A rescan that finds the same games, in the same order, changes them in place. A reset
+  // would tell the library nothing about which games changed, so a cover or title found by
+  // the rescan would not reach a card already on screen.
+  const bool sameGames =
+      loaded.size() == m_games.size() &&
+      std::equal(loaded.cbegin(), loaded.cend(), m_games.cbegin(),
+                 [](const Game& left, const Game& right) {
+                   return left.record.gameId == right.record.gameId;
+                 });
+  if (sameGames) {
+    for (qsizetype row = 0; row < loaded.size(); ++row) {
+      const Game& before = m_games.at(row);
+      const Game& after = loaded.at(row);
+      if (encoded(before.record) == encoded(after.record) && before.favorite == after.favorite &&
+          before.hidden == after.hidden)
+        continue;
+      m_games[row] = after;
+      const QModelIndex changed = index(static_cast<int>(row));
+      emit dataChanged(changed, changed);
+    }
+    return;
+  }
   beginResetModel();
   m_games = loaded;
   endResetModel();
