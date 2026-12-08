@@ -437,13 +437,13 @@ void CoreTests::omarchyLooseRomsNeedAnExtensionWithOneConsole() {
   for (const QString& name :
        {QStringLiteral("Mario.SFC"), QStringLiteral("Zelda.smc"), QStringLiteral("Pokemon.gb"),
         QStringLiteral("Wario.gbc"), QStringLiteral("Metroid.gba"), QStringLiteral("Contra.nes"),
-        QStringLiteral("Goldeneye.z64"), QStringLiteral("Sonic.md"),
+        QStringLiteral("Goldeneye.z64"), QStringLiteral("Sonic.gen"),
         // Several consoles use these.
         QStringLiteral("Disc.iso"), QStringLiteral("Track.bin"), QStringLiteral("Game.cue"),
         QStringLiteral("Game.chd"), QStringLiteral("Game.m3u"), QStringLiteral("Pack.zip"),
         QStringLiteral("Pack.7z"),
-        // No console, or one with its own emulator source.
-        QStringLiteral("notes.txt"), QStringLiteral("Zelda.nsp")}) {
+        // No console, or one with its own emulator source, or a README.
+        QStringLiteral("notes.txt"), QStringLiteral("README.md"), QStringLiteral("Zelda.nsp")}) {
     writeFile(roms + QLatin1Char('/') + name, "rom");
   }
   writeFile(roms + QStringLiteral("/stuff/Deep.sfc"), "sfc");
@@ -459,7 +459,7 @@ void CoreTests::omarchyLooseRomsNeedAnExtensionWithOneConsole() {
                         QStringLiteral("Mario.SFC|Nintendo - Super Nintendo Entertainment System"),
                         QStringLiteral("Metroid.gba|Nintendo - Game Boy Advance"),
                         QStringLiteral("Pokemon.gb|Nintendo - Game Boy"),
-                        QStringLiteral("Sonic.md|Sega - Mega Drive - Genesis"),
+                        QStringLiteral("Sonic.gen|Sega - Mega Drive - Genesis"),
                         QStringLiteral("Wario.gbc|Nintendo - Game Boy Color"),
                         QStringLiteral("Zelda.smc|Nintendo - Super Nintendo Entertainment System")}));
 }

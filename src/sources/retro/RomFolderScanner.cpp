@@ -44,7 +44,9 @@ const ConsoleDefinition* consoleForLooseFile(const QString& fileName) {
   static const QStringList shared = {
       QStringLiteral("iso"), QStringLiteral("bin"), QStringLiteral("cue"), QStringLiteral("chd"),
       QStringLiteral("img"), QStringLiteral("ccd"), QStringLiteral("m3u"), QStringLiteral("zip"),
-      QStringLiteral("7z")};
+      QStringLiteral("7z"),
+      // Mega Drive dumps can end in .md, but loose in this folder it is far more often a README.
+      QStringLiteral("md")};
   if (hasExtension(fileName, shared)) {
     return nullptr;
   }
