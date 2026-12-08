@@ -20,6 +20,8 @@ dozen emulators, played with a keyboard, mouse or controller.
 - **One library** for installed games, plus your owned Steam and Heroic libraries
 - **Consoles:** RetroArch, PCSX2, RPCS3, PPSSPP, Ryujinx, Lichii, Cemu, melonDS, shadPS4,
   Dolphin, Xenia and Kyty, with [native PC ports](docs/NATIVE-PORTS.md) found for you
+- **[Game Vibes](docs/GUIDE.md#game-vibes):** Omarchy's own browser games and the ones you
+  make in `~/Games/vibes`
 - **[Game Mode](docs/GAME-MODE.md):** a controller-first fullscreen mode for the couch,
   on any display and sound output, that puts your desktop back when you leave
 - **[In-game guide](docs/GAME-GUIDE.md)** over any game, and

@@ -172,7 +172,15 @@ injection is available only with `--guide-input-test`.
 ## Add a launcher source
 
 Use an existing source of the same kind as the model. Faugus is a small launcher
-source; Kyty and native ports reuse the generic `LauncherGameModel`.
+source; Kyty, native ports and Game Vibes reuse the generic `LauncherGameModel`.
+
+Most launched games are followed by their process. Game Vibes is a window session
+instead (`src/tracking/WindowSession.h`): its games open in one browser window that may be
+the user's own browser, so `GameLauncher::trackedGames()` publishes it with kind
+`window`, the window's address and class, and no pid. Every consumer of a published game
+branches on that kind: the resident guide matches it by address, the guide's Quit and
+Library Stop close the window, pause is unavailable, and the launch hold matches it by
+window class. Nothing signals a process for a window session.
 
 1. **Scanner.** Add `src/sources/<name>/<Name>Scanner.{h,cpp}` with a function that
    returns the native and Flatpak roots, and a `scan` function that reads them into

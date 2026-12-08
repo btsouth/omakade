@@ -25,6 +25,7 @@ Saved Filters and Pick a Game.
 - [Sources](#sources)
 - [Consoles and emulators](#consoles-and-emulators)
 - [Kyty and native ports](#kyty-and-native-ports)
+- [Game Vibes](#game-vibes)
 - [RomM](#romm)
 - [Include uninstalled Heroic games](#include-uninstalled-heroic-games)
 - [Include uninstalled Steam games](#include-uninstalled-steam-games)
@@ -142,6 +143,31 @@ OpenCE, GoldenEye and Lost Odyssey appear under their original console. When a
 matching dump is already in the library, the port joins it as another
 installation on one card and is preferred for a new pair. You can choose a
 different installation or unlink the card; an unlinked pair stays separate.
+
+## Game Vibes
+
+Game Vibes is Omarchy's set of small browser games. Omakade lists the games Omarchy ships
+(`$OMARCHY_PATH/default/games/vibes`) and the ones you make in `~/Games/vibes`, where a
+game with the same folder name replaces the shipped one. It reads each game's title and
+description from its `index.html` and uses its `icon.svg` as the cover. Folders and pages
+you linked into `~/Games/vibes` from elsewhere are not listed. The source turns itself on
+when `omarchy-games-vibes-launch` is installed; turn it off or rescan it in
+**Settings → Sources**.
+
+Play opens the game in Game Vibes Studio's window, or switches that window to it when it is
+already open. Omakade follows that window: the game shows in Now Playing and the in-game
+guide while it is open. Quit in the guide and Stop in the library close the window, and
+nothing else. The window can belong to your own browser, so Omakade never pauses or ends
+a process for it, and the guide does not pause these games. If the window has not opened
+after 20 seconds, Omakade says so with what Game Vibes printed.
+
+Most Game Vibes games are played with a keyboard and mouse. They are listed in Game Mode
+too, with a **Keyboard** label on their cards; a game that reads a controller has none.
+The guide's Quit still gets you out with a controller.
+
+Omakade only sees the game it opened. If you switch games from Game Vibes' own menu, Now
+Playing and the guide keep the game you started from Omakade. Game Vibes games get no
+play time.
 
 For a dump with a known port you have not installed, game details offers a link
 to the project's repository. Windows-only projects are labelled. Omakade does

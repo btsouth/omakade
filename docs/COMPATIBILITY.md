@@ -28,6 +28,7 @@ x86_64 and ARM64.
 | Xenia Canary | `xenia_canary` on your PATH | Xenia Canary | An image beside the game | Recorder | No |
 | Kyty (PS5) | Native | Your launcher wrapper, or `kyty_emulator` | Icon inside the dump | None | No |
 | Native ports | Desktop entries and AppImages | The port | The desktop entry's icon | None | No |
+| Game Vibes | Omarchy 4.6's `omarchy-games-vibes-launch` | Game Vibes Studio, in your browser | The game's `icon.svg` | None | No |
 | RomM | A locally mounted RomM library | The matching local emulator | RomM's covers | Recorder | Yes |
 | Manual games | Executables and desktop entries you add | The executable | Your custom images | None | No |
 

@@ -1,3 +1,4 @@
+#include "app/AppSettings.h"
 #include "guide/ResidentGuide.h"
 #include "launch/GameLauncher.h"
 #include "library/GameRoles.h"
@@ -183,6 +184,33 @@ private slots:
     QVERIFY(!GameVibesScanner::validName("-dash"));
     QVERIFY(!GameVibesScanner::validName("Upper"));
     QVERIFY(!GameVibesScanner::validName("a/b"));
+  }
+
+  void settingTurnsOnByItselfAndSurvivesBackups() {
+    QTemporaryDir root;
+    {
+      AppSettings settings(root.filePath("config.toml"));
+      QVERIFY(settings.gameVibesAutoEnabled());
+      QVERIFY(!settings.gameVibesEnabled());
+      settings.setGameVibesEnabled(false);
+    }
+    QVERIFY(read(root.filePath("config.toml")).contains("game_vibes_enabled = false"));
+    AppSettings reread(root.filePath("config.toml"));
+    QVERIFY(!reread.gameVibesAutoEnabled());
+    QVERIFY(!reread.gameVibesEnabled());
+    const QJsonObject saved = reread.backupSettings();
+    QCOMPARE(saved.value("game_vibes_enabled").toBool(true), false);
+    QCOMPARE(saved.value("game_vibes_auto").toBool(true), false);
+    AppSettings restored(root.filePath("restored.toml"));
+    QVERIFY(restored.applyBackupSettings(saved, true));
+    QVERIFY(!restored.gameVibesAutoEnabled());
+    // An archive from before this setting leaves it as it was.
+    QJsonObject older = saved;
+    older.remove("game_vibes_enabled");
+    older.remove("game_vibes_auto");
+    AppSettings untouched(root.filePath("untouched.toml"));
+    QVERIFY(untouched.applyBackupSettings(older, false));
+    QVERIFY(untouched.gameVibesAutoEnabled());
   }
 
   void keyboardFlagSurvivesTheCache() {
