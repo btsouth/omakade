@@ -59,7 +59,7 @@ Rectangle {
         const labels = {reduced_motion:"Reduced motion", motion:"Motion", text_size:"Text size", artwork_cache_limit_mb:"Artwork cache limit (MB)", steam_enabled:"Steam", lutris_enabled:"Lutris", heroic_enabled:"Heroic", gog_enabled:"GOG", faugus_enabled:"Faugus", xodus_enabled:"Xodus Nexus", retroarch_enabled:"RetroArch", pcsx2_enabled:"PCSX2", ryujinx_enabled:"Ryujinx", pcsx2_auto:"Detect PCSX2 automatically", ryujinx_auto:"Detect Ryujinx automatically", battlenet_enabled:"Battle.net", close_after_launch:"Close after launching", couch_mode:"Start in Game Mode", couch_library_view:"Couch library view", gog_library_paths:"GOG folders",
             library_sort_mode:"Library sort order", shadps4_enabled:"shadPS4", cemu_enabled:"Cemu",
             dolphin_enabled:"Dolphin", shadps4_auto:"Detect shadPS4 automatically",
-            cemu_auto:"Detect Cemu automatically", dolphin_auto:"Detect Dolphin automatically",
+            cemu_auto:"Detect Cemu automatically", dolphin_auto:"Detect Dolphin automatically", kyty_enabled:"Kyty", kyty_auto:"Detect Kyty automatically", native_ports_enabled:"Native ports", native_ports_auto:"Detect native ports automatically", game_vibes_enabled:"Game Vibes", game_vibes_auto:"Detect Game Vibes automatically",
             console_portals_enabled:"Console cards", expand_consoles:"Expand consoles",
             prefer_standalone_emulators:"Prefer standalone emulators", track_play_sessions:"Record playtime",
             cover_size:"Desktop cover size", couch_cover_size:"Couch cover size",

@@ -97,6 +97,7 @@ struct AppContext {
   std::unique_ptr<QAbstractItemModel>* games = nullptr;
   std::unique_ptr<LauncherGameModel>* kytyGames = nullptr;
   std::unique_ptr<LauncherGameModel>* nativePortGames = nullptr;
+  std::unique_ptr<LauncherGameModel>* gameVibesGames = nullptr;
   std::unique_ptr<RetroArchGameModel>* retroArchGames = nullptr;
   RetroArchGameModel** retroArchLibrary = nullptr;
   std::unique_ptr<ConsolePortalModel>* consolePortals = nullptr;
@@ -104,6 +105,7 @@ struct AppContext {
   HeroicGameModel** heroicLibrary = nullptr;
   LauncherGameModel** kytyLibrary = nullptr;
   LauncherGameModel** nativePortLibrary = nullptr;
+  LauncherGameModel** gameVibesLibrary = nullptr;
   QString* libraryDatabasePath = nullptr;
   ManualGameModel* manualGames = nullptr;
   UnifiedGameModel* unifiedGames = nullptr;

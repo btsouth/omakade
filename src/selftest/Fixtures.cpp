@@ -109,6 +109,9 @@ std::optional<int> prepareBeforeSources(Harness& harness, AppContext& app) {
   std::unique_ptr<LauncherGameModel>& nativePortGames = *app.nativePortGames;
   LauncherGameModel*& kytyLibrary = *app.kytyLibrary;
   LauncherGameModel*& nativePortLibrary = *app.nativePortLibrary;
+  std::unique_ptr<LauncherGameModel>& gameVibesGames = *app.gameVibesGames;
+  LauncherGameModel*& gameVibesLibrary = *app.gameVibesLibrary;
+  std::shared_ptr<std::atomic<int>>& vibesRefreshes = harness.fixtures.vibesRefreshes;
   const bool& sourceRescanFixture = harness.options.sourceRescanFixture;
   std::shared_ptr<std::atomic<int>>& kytyRefreshes = harness.fixtures.kytyRefreshes;
   std::shared_ptr<std::atomic<int>>& portRefreshes = harness.fixtures.portRefreshes;
@@ -129,6 +132,7 @@ std::optional<int> prepareBeforeSources(Harness& harness, AppContext& app) {
   if (sourceRescanFixture) {
     preferences.setKytyEnabled(false);
     preferences.setNativePortsEnabled(false);
+    preferences.setGameVibesEnabled(false);
     kytyGames = std::make_unique<LauncherGameModel>(
         LauncherGameModel::Definition{"Kyty", "kyty", {}, [kytyRefreshes] {
           ++*kytyRefreshes;
@@ -141,6 +145,12 @@ std::optional<int> prepareBeforeSources(Harness& harness, AppContext& app) {
         }}, ":memory:");
     kytyLibrary = kytyGames.get();
     nativePortLibrary = nativePortGames.get();
+    gameVibesGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{"Game Vibes", "game_vibes", {}, [vibesRefreshes] {
+          ++*vibesRefreshes;
+          return LauncherScanResult{};
+        }}, ":memory:");
+    gameVibesLibrary = gameVibesGames.get();
   }
   return std::nullopt;
 }

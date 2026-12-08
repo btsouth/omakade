@@ -3,6 +3,7 @@
 #include "library/ManualGameModel.h"
 #include "saves/SaveBackups.h"
 #include "sources/FlatpakInstall.h"
+#include "tracking/WindowSession.h"
 #include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
@@ -82,6 +83,12 @@ bool GameLauncher::isEmulatorSourceName(const QString& source) {
 }
 bool GameLauncher::isDirectSourceName(const QString& source) {
   return source == "Manual" || source == "Kyty" || source == "Ports";
+}
+bool GameLauncher::isWindowSessionSource(const QString& source) {
+  return WindowSession::isWindowSessionSource(source);
+}
+bool GameLauncher::storesLaunchCommand(const QString& source) {
+  return isDirectSourceName(source) || isWindowSessionSource(source);
 }
 QString GameLauncher::routeForReview(const QVariantMap& installation) {
   return routeFor(installation);
@@ -449,8 +456,8 @@ QVariantMap GameLauncher::inspect(const QVariantMap& i) const {
     result["mode"] = "Automatic";
   if (!supported) {
     result["available"] = !i.contains("installed") || i.value("installed").toBool();
-    result["delegated"] = !isDirectSourceName(i.value("source").toString());
-    if (isDirectSourceName(i.value("source").toString())) {
+    result["delegated"] = !storesLaunchCommand(i.value("source").toString());
+    if (storesLaunchCommand(i.value("source").toString())) {
       QString program, directory, error;
       QStringList arguments;
       result["available"] = ManualGameModel::validateLaunch(i.value("launchTarget").toString(),
@@ -460,6 +467,8 @@ QVariantMap GameLauncher::inspect(const QVariantMap& i) const {
         error = "Kyty, or the script that runs this game, is missing or cannot run. Rescan Kyty in Settings.";
       else if (!error.isEmpty() && i.value("source") == "Ports")
         error = "This port is missing or cannot run. Rescan native ports in Settings.";
+      else if (!error.isEmpty() && i.value("source") == "Game Vibes")
+        error = "Game Vibes is missing or cannot run. Rescan Game Vibes in Settings.";
       result["program"] = program;
       result["error"] = error;
     }
@@ -469,6 +478,8 @@ QVariantMap GameLauncher::inspect(const QVariantMap& i) const {
                             ? "Kyty, or your own Kyty script for this game; rescan Kyty after changing it."
                         : i.value("source") == "Ports"
                             ? "Native port; rescan native ports after moving or updating it."
+                        : i.value("source") == "Game Vibes"
+                            ? "Opened in Game Vibes Studio by omarchy-games-vibes-launch; rescan Game Vibes after adding a game."
                             : "Launch requests are handled by " + i.value("source").toString() +
                                   ". Process start is not guaranteed by a request.";
     return result;

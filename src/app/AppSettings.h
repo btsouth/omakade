@@ -53,6 +53,8 @@ class AppSettings final : public QObject {
   Q_PROPERTY(bool kytyEnabled READ kytyEnabled WRITE setKytyEnabled NOTIFY sourcesChanged)
   Q_PROPERTY(bool nativePortsEnabled READ nativePortsEnabled WRITE setNativePortsEnabled NOTIFY
                  sourcesChanged)
+  Q_PROPERTY(bool gameVibesEnabled READ gameVibesEnabled WRITE setGameVibesEnabled NOTIFY
+                 sourcesChanged)
   Q_PROPERTY(bool dolphinEnabled READ dolphinEnabled WRITE setDolphinEnabled NOTIFY sourcesChanged)
   Q_PROPERTY(
       bool battleNetEnabled READ battleNetEnabled WRITE setBattleNetEnabled NOTIFY sourcesChanged)
@@ -198,6 +200,8 @@ public:
   void setKytyEnabled(bool value);
   [[nodiscard]] bool nativePortsEnabled() const { return m_nativePortsEnabled; }
   void setNativePortsEnabled(bool value);
+  [[nodiscard]] bool gameVibesEnabled() const { return m_gameVibesEnabled; }
+  void setGameVibesEnabled(bool value);
   void setCemuEnabled(bool value);
   // True while the user has not written an explicit pcsx2_enabled/ryujinx_enabled key,
   // letting the app enable the source automatically when its emulator is detected.
@@ -221,6 +225,8 @@ public:
   void setKytyAutoEnabled(bool value) { m_kytyAuto = value; }
   [[nodiscard]] bool nativePortsAutoEnabled() const { return m_nativePortsAuto; }
   void setNativePortsAutoEnabled(bool value) { m_nativePortsAuto = value; }
+  [[nodiscard]] bool gameVibesAutoEnabled() const { return m_gameVibesAuto; }
+  void setGameVibesAutoEnabled(bool value) { m_gameVibesAuto = value; }
   void setPcsx2AutoEnabled(bool value);
   void setRpcs3AutoEnabled(bool value);
   void setPpssppAutoEnabled(bool value);
@@ -401,6 +407,8 @@ private:
   bool m_kytyAuto = true;
   bool m_nativePortsEnabled = false;
   bool m_nativePortsAuto = true;
+  bool m_gameVibesEnabled = false;
+  bool m_gameVibesAuto = true;
   bool m_dolphinEnabled = false;
   bool m_dolphinAuto = true;
   bool m_consolePortalsEnabled = true;

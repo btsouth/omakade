@@ -12,6 +12,7 @@ function cardDescription(game) {
     if (game.completionStatus) parts.push("status " + game.completionStatus)
     if (game.installed === false) parts.push("not installed")
     if (game.available === false) parts.push("unavailable")
+    if (game.keyboardOnly) parts.push("played with a keyboard")
     return parts.join(", ")
 }
 

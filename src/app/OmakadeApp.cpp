@@ -53,6 +53,8 @@
 #include "library/NativePortAdvisor.h"
 #include "sources/kyty/KytyScanner.h"
 #include "sources/ports/NativePortScanner.h"
+#include "sources/vibes/GameVibesScanner.h"
+#include "tracking/WindowSession.h"
 #include "sources/ports/PortCatalog.h"
 #include "metadata/GameInsightsService.h"
 #include "metadata/GameMetadata.h"
@@ -372,6 +374,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   std::unique_ptr<LichiiGameModel> lichiiGames;
   std::unique_ptr<LauncherGameModel> kytyGames;
   std::unique_ptr<LauncherGameModel> nativePortGames;
+  std::unique_ptr<LauncherGameModel> gameVibesGames;
   std::unique_ptr<DolphinGameModel> dolphinGames;
   std::unique_ptr<BattleNetGameModel> battleNetGames;
   std::unique_ptr<XodusGameModel> xodusGames;
@@ -393,13 +396,16 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   LichiiGameModel* lichiiLibrary = nullptr;
   LauncherGameModel* kytyLibrary = nullptr;
   LauncherGameModel* nativePortLibrary = nullptr;
+  LauncherGameModel* gameVibesLibrary = nullptr;
   DolphinGameModel* dolphinLibrary = nullptr;
   BattleNetGameModel* battleNetLibrary = nullptr;
   XodusGameModel* xodusLibrary = nullptr;
   app.kytyGames = &kytyGames;
   app.nativePortGames = &nativePortGames;
+  app.gameVibesGames = &gameVibesGames;
   app.kytyLibrary = &kytyLibrary;
   app.nativePortLibrary = &nativePortLibrary;
+  app.gameVibesLibrary = &gameVibesLibrary;
   app.retroArchGames = &retroArchGames;
   app.retroArchLibrary = &retroArchLibrary;
   app.consolePortals = &consolePortals;
@@ -483,6 +489,14 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
             }},
         steamLibrary->databasePath(), playSessionStore.get());
     nativePortLibrary = nativePortGames.get();
+    gameVibesGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("Game Vibes"),
+            .key = QStringLiteral("game_vibes"),
+            .description = QStringLiteral("Omarchy Game Vibes game, played in its own browser window."),
+            .scan = [] { return GameVibesScanner::scan(GameVibesScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    gameVibesLibrary = gameVibesGames.get();
     dolphinGames =
         std::make_unique<DolphinGameModel>(steamLibrary->databasePath(), playSessionStore.get());
     dolphinLibrary = dolphinGames.get();
@@ -571,6 +585,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   if (kytyGames != nullptr) {
     unifiedGames.addSourceModel(kytyGames.get());
   }
+  if (gameVibesGames != nullptr) {
+    unifiedGames.addSourceModel(gameVibesGames.get());
+  }
   if (nativePortGames != nullptr) {
     unifiedGames.addSourceModel(nativePortGames.get());
   }
@@ -605,6 +622,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     unifiedGames.setSourceEnabled(QStringLiteral("Lichii"), preferences.lichiiEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Kyty"), preferences.kytyEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Ports"), preferences.nativePortsEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("Game Vibes"), preferences.gameVibesEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Dolphin"), preferences.dolphinEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Battle.net"), preferences.battleNetEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Xodus Nexus"), preferences.xodusEnabled());
@@ -664,6 +682,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     } else if (key.source.compare(QStringLiteral("Ports"), Qt::CaseInsensitive) == 0 &&
                preferences.nativePortsAutoEnabled()) {
       unifiedGames.setSourceEnabled(QStringLiteral("Ports"), true);
+    } else if (key.source.compare(QStringLiteral("Game Vibes"), Qt::CaseInsensitive) == 0 &&
+               preferences.gameVibesAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("Game Vibes"), true);
     }
     if (PlayRequest::findInstallation(unifiedGames, key, nullptr).isEmpty() && key.isValid()) {
       bool refreshStarted = false;
@@ -750,6 +771,11 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                  nativePortLibrary != nullptr &&
                  (preferences.nativePortsEnabled() || preferences.nativePortsAutoEnabled())) {
         nativePortLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("Game Vibes"), Qt::CaseInsensitive) == 0 &&
+                 gameVibesLibrary != nullptr &&
+                 (preferences.gameVibesEnabled() || preferences.gameVibesAutoEnabled())) {
+        gameVibesLibrary->refresh();
         refreshStarted = true;
       } else if (key.source.compare(QStringLiteral("RomM"), Qt::CaseInsensitive) == 0 && rommGames && preferences.rommEnabled()) {
         rommGames->refresh();
@@ -973,6 +999,13 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     }
     gameStop.setGuards(stopGuards);
   }
+  // Game Vibes and any other game followed by its window: stopping it closes that window.
+  gameStop.setWindowSessions([&launcher] {
+    QVariantList sessions;
+    for (const QVariant& game : launcher.trackedGames())
+      if (WindowSession::isWindowSession(game.toMap())) sessions.append(game);
+    return sessions;
+  });
   // A game the user stops did not close on its own, however soon after starting.
   QObject::connect(&gameStop, &GameStopService::stopping, &launcher, [&launcher](const QVariantList& games) {
     for (const QVariant& game : games)
@@ -1243,6 +1276,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   engine.rootContext()->setContextProperty(QStringLiteral("LichiiLibrary"), lichiiLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("KytyLibrary"), kytyLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("NativePortLibrary"), nativePortLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("GameVibesLibrary"), gameVibesLibrary);
   NativePortAdvisor nativePortAdvisor(PortCatalog::bundled(), nativePortLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("NativePorts"), &nativePortAdvisor);
   // After the library changes, a port found beside its dump joins it as one game.
@@ -1864,6 +1898,17 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                        if (nativePortLibrary->detected() && preferences.nativePortsAutoEnabled()) {
                          preferences.setNativePortsAutoEnabled(false);
                          preferences.setNativePortsEnabled(true);
+                       }
+                     });
+  }
+  if (gameVibesLibrary != nullptr &&
+      (preferences.gameVibesEnabled() || preferences.gameVibesAutoEnabled())) {
+    scheduleStartupScan(775, gameVibesLibrary, &LauncherGameModel::refresh);
+    QObject::connect(gameVibesLibrary, &LauncherGameModel::statusChanged, gameVibesLibrary,
+                     [&preferences, gameVibesLibrary] {
+                       if (gameVibesLibrary->detected() && preferences.gameVibesAutoEnabled()) {
+                         preferences.setGameVibesAutoEnabled(false);
+                         preferences.setGameVibesEnabled(true);
                        }
                      });
   }

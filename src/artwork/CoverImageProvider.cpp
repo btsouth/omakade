@@ -7,6 +7,9 @@
 
 namespace {
 
+// The largest side a vector icon is drawn at, whatever a caller asks for.
+constexpr int kMaximumVectorSide = 2048;
+
 // A card asks for the size it needs, so the same artwork at two sizes is two entries.
 QString cacheKey(const QString& id, const QSize& requestedSize) {
   return id + QLatin1Char('|') + QString::number(requestedSize.width()) + QLatin1Char('x') +
@@ -54,7 +57,12 @@ QImage CoverImageProvider::requestImage(const QString& id, QSize* size,
       // the card can decide how to fit it.
       QSize target = natural;
       target.scale(requestedSize, Qt::KeepAspectRatio);
-      if (!target.isEmpty() && target.width() < natural.width())
+      // Raster art is only ever scaled down. A vector icon is drawn at the size asked for,
+      // or a 64 px icon would be stretched blurry over a whole card.
+      const bool vector = reader.format() == "svg" || reader.format() == "svgz";
+      if (!target.isEmpty() && (target.width() < natural.width() ||
+                                (vector && target.width() <= kMaximumVectorSide &&
+                                 target.height() <= kMaximumVectorSide)))
         reader.setScaledSize(target);
     }
     image = reader.read();

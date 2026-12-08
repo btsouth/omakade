@@ -4,6 +4,7 @@ import QtQuick
 // - art close to the card's shape is stretched the last few percent to fill it
 // - square icons and title screens fill the card, cropped
 // - genuinely wide box scans are shown whole, on a blurred fill of their own colours
+// - vector icons, such as Game Vibes' icon.svg, are shown whole and sharp on the card colour
 Item {
     id: root
     property url source
@@ -20,6 +21,8 @@ Item {
     // directly through this binding.
     readonly property bool nearFit: shapeRatio >= 0.88 && shapeRatio <= 1.14
     readonly property bool wideArt: shapeRatio >= 1.8
+    // An icon is drawn to fit, not cropped: its own rounded edge is part of it.
+    readonly property bool vectorIcon: /\.svgz?$/i.test(root.source.toString())
 
     // Artwork reaches the cover cache as "f/<file path>" or "q/<bundled path>". Marking which
     // kind it is keeps the identifier a plain path, which survives being carried through a URL
@@ -48,7 +51,7 @@ Item {
     // filtering is indistinguishable from a gaussian blur.
     Rectangle {
         anchors.fill: parent
-        visible: root.wideArt
+        visible: root.wideArt || root.vectorIcon
         color: Theme.darkerBackground
 
         Image {
@@ -94,7 +97,8 @@ Item {
                         root.decodedAspect = artwork.implicitWidth / artwork.implicitHeight
                 })
         }
-        fillMode: root.nearFit ? Image.Stretch
+        fillMode: root.vectorIcon ? Image.PreserveAspectFit
+                : root.nearFit ? Image.Stretch
                 : root.wideArt ? Image.PreserveAspectFit
                 : Image.PreserveAspectCrop
         // Round the decode size up to 64px steps so window resizes and tiling changes do

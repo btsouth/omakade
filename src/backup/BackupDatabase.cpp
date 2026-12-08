@@ -159,6 +159,7 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
                                  QStringLiteral("xenia_games"), QStringLiteral("lichii_games"),
                                  QStringLiteral("shadps4_games"),
                                  QStringLiteral("kyty_games"), QStringLiteral("native_port_games"),
+                                 QStringLiteral("game_vibes_games"),
                                  QStringLiteral("xodus_games")})
       if (tables.contains(table) && !query.exec("UPDATE " + table + " SET favorite=0, hidden=0"))
         return fail("Could not reset legacy personal flags.");

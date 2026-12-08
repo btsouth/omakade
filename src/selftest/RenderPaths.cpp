@@ -107,6 +107,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   ControllerInput& controller = *app.controller;
   LauncherGameModel*& kytyLibrary = *app.kytyLibrary;
   LauncherGameModel*& nativePortLibrary = *app.nativePortLibrary;
+  LauncherGameModel*& gameVibesLibrary = *app.gameVibesLibrary;
   QString& libraryDatabasePath = *app.libraryDatabasePath;
   ManualGameModel& manualGames = *app.manualGames;
   UnifiedGameModel& unifiedGames = *app.unifiedGames;
@@ -132,6 +133,7 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
   bool& heroicOwnedDispatchComplete = harness.fixtures.heroicOwnedDispatchComplete;
   std::shared_ptr<std::atomic<int>>& kytyRefreshes = harness.fixtures.kytyRefreshes;
   std::shared_ptr<std::atomic<int>>& portRefreshes = harness.fixtures.portRefreshes;
+  std::shared_ptr<std::atomic<int>>& vibesRefreshes = harness.fixtures.vibesRefreshes;
   std::unique_ptr<QTemporaryDir>& relocationFixtureDirectory = harness.fixtures.relocationFixtureDirectory;
   std::unique_ptr<QStandardItemModel>& relocationFixture = harness.fixtures.relocationFixture;
     if (sourceRescanFixture) {
@@ -141,30 +143,33 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       auto phase = std::make_shared<int>(0);
       auto ticks = std::make_shared<int>(0);
       QObject::connect(check, &QTimer::timeout, quickWindow,
-                       [&, quickWindow, check, phase, ticks, kytyRefreshes, portRefreshes] {
+                       [&, quickWindow, check, phase, ticks, kytyRefreshes, portRefreshes, vibesRefreshes] {
         if (++*ticks > 150) {
           qCritical() << "Source rescan fixture timed out";
           application.exit(EXIT_FAILURE);
           check->stop();
           return;
         }
-        if (kytyLibrary->scanning() || nativePortLibrary->scanning()) return;
+        if (kytyLibrary->scanning() || nativePortLibrary->scanning() || gameVibesLibrary->scanning()) return;
         const int expectedKyty = *phase >= 1 ? 1 : 0;
         const int expectedPorts = *phase >= 2 ? 1 : 0;
-        if (kytyRefreshes->load() != expectedKyty || portRefreshes->load() != expectedPorts) {
+        const int expectedVibes = *phase >= 3 ? 1 : 0;
+        if (kytyRefreshes->load() != expectedKyty || portRefreshes->load() != expectedPorts ||
+            vibesRefreshes->load() != expectedVibes) {
           qCritical() << "Global rescan ignored source enablement" << *phase
-                      << kytyRefreshes->load() << portRefreshes->load();
+                      << kytyRefreshes->load() << portRefreshes->load() << vibesRefreshes->load();
           application.exit(EXIT_FAILURE);
           check->stop();
           return;
         }
-        if (*phase == 3) {
+        if (*phase == 4) {
           quickWindow->setProperty("sourceRescanComplete", true);
           check->stop();
           return;
         }
         preferences.setKytyEnabled(*phase == 0);
         preferences.setNativePortsEnabled(*phase == 1);
+        preferences.setGameVibesEnabled(*phase == 2);
         ++*phase;
         if (!QMetaObject::invokeMethod(quickWindow, "rescanLibraries")) {
           application.exit(EXIT_FAILURE);

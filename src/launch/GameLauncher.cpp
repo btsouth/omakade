@@ -10,6 +10,10 @@
 #include "sources/battlenet/BattleNetScanner.h"
 #include "sources/desktop/DesktopEntry.h"
 #include "sources/heroic/HeroicScanner.h"
+#include "sources/vibes/GameVibesScanner.h"
+#include "tracking/WindowSession.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -304,6 +308,8 @@ QString GameLauncher::cartridgeSystem(const QString& contentPath, const QString&
 GameLauncher::GameLauncher(QObject* parent) : QObject(parent) {
   m_trackTimer.setInterval(1000);
   connect(&m_trackTimer, &QTimer::timeout, this, &GameLauncher::pollTrackedProcesses);
+  m_windowTimer.setInterval(1000);
+  connect(&m_windowTimer, &QTimer::timeout, this, &GameLauncher::pollWindowSessions);
 }
 
 namespace {
@@ -523,7 +529,10 @@ int GameLauncher::sweepStaleMangoConfigs() {
 }
 
 bool GameLauncher::gameRunning() const {
-  return !m_trackedProcesses.isEmpty();
+  if (!m_trackedProcesses.isEmpty()) return true;
+  for (const auto& session : m_windowSessions)
+    if (!session.address.isEmpty()) return true;
+  return false;
 }
 
 bool GameLauncher::startTracked(const LaunchCommand& command, const QString& workingDirectory) {
@@ -619,7 +628,149 @@ QVariantList GameLauncher::trackedGames() const {
     game.insert("elapsedSeconds", QDateTime::currentSecsSinceEpoch() - process.startedAt);
     games.append(game);
   }
+  // A window session is its window. It never carries a pid: the window may be the user's
+  // own browser, and anything that read a pid here could signal it.
+  for (const auto& session : m_windowSessions) {
+    if (session.address.isEmpty()) continue;
+    auto game = session.installation;
+    game.insert("kind", QString::fromLatin1(WindowSession::kKind));
+    game.insert("address", session.address);
+    game.insert("windowClass", session.windowClass);
+    game.insert("elapsedSeconds", QDateTime::currentSecsSinceEpoch() - session.startedAt);
+    games.append(game);
+  }
   return games;
+}
+
+bool GameLauncher::launchWindowSession(const QString& source, const QString& id,
+                                       const QString& launchTarget) {
+  QString program, directory, error;
+  QStringList arguments;
+  // The scan names the game; the launcher's own options never come from the library.
+  if (!ManualGameModel::validateLaunch(launchTarget, id, &program, &arguments, &directory, &error) ||
+      arguments != QStringList{id} || !GameVibesScanner::validName(id)) {
+    setError(QStringLiteral("Game Vibes, or this game, is missing. Rescan Game Vibes in Settings."));
+    return false;
+  }
+  QProcess process;
+  process.setProgram(program);
+  process.setArguments(arguments);
+  process.setWorkingDirectory(directory);
+  // The launcher runs under set -u and needs OMARCHY_PATH, which only Hyprland's own
+  // environment sets.
+  auto environment = QProcessEnvironment::systemEnvironment();
+  environment.insert(QStringLiteral("OMARCHY_PATH"), GameVibesScanner::omarchyRoot());
+  process.setProcessEnvironment(environment);
+  process.setStandardOutputFile(QProcess::nullDevice());
+  QString logPath;
+  qint64 logOffset = 0;
+  if (m_keepLaunchLogs) {
+    logPath = prepareLaunchLog(source, id, {program, arguments});
+    logOffset = logPath.isEmpty() ? 0 : QFileInfo(logPath).size();
+  }
+  process.setStandardErrorFile(logPath.isEmpty() ? QProcess::nullDevice() : logPath, QIODevice::Append);
+  if (!process.startDetached()) {
+    setError(QStringLiteral("Could not start Game Vibes. Check that Omarchy's games are installed."));
+    return false;
+  }
+  // The launcher may become the browser or hand the game to one already open, so its pid
+  // names nothing Omakade may follow or signal.
+  m_lastLaunchedPid = 0;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  // One window holds every Game Vibes game, so a launch while it is followed switches that
+  // window to this game rather than opening another.
+  auto existing = std::find_if(m_windowSessions.begin(), m_windowSessions.end(), [&source](const auto& session) {
+    return session.installation.value("source").toString() == source;
+  });
+  WindowTracked session{m_launchIdentity, {}, {}, now / 1000, now + m_windowTimeoutMs, logPath, logOffset};
+  if (existing != m_windowSessions.end()) {
+    session.address = existing->address;
+    session.windowClass = existing->windowClass;
+    *existing = session;
+  } else {
+    m_windowSessions.append(session);
+  }
+  if (!m_windowTimer.isActive()) m_windowTimer.start();
+  // Look now rather than in a second: the window is often open already.
+  QTimer::singleShot(0, this, &GameLauncher::pollWindowSessions);
+  setError({});
+  return true;
+}
+
+void GameLauncher::pollWindowSessions() {
+  if (m_windowPolling) return;
+  if (m_windowSessions.isEmpty()) {
+    m_windowTimer.stop();
+    return;
+  }
+  m_windowPolling = true;
+  auto* process = new QProcess(this);
+  auto finished = std::make_shared<bool>(false);
+  const auto complete = [this, process, finished](bool ok) {
+    if (*finished) return;
+    *finished = true;
+    m_windowPolling = false;
+    const QJsonDocument document = QJsonDocument::fromJson(process->readAllStandardOutput());
+    process->deleteLater();
+    applyWindowClients(ok && document.isArray(), document.array());
+  };
+  connect(process, &QProcess::finished, this, [complete](int code, QProcess::ExitStatus status) {
+    complete(status == QProcess::NormalExit && code == 0);
+  });
+  connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) complete(false);
+  });
+  QTimer::singleShot(1500, process, [process] { process->kill(); });
+  process->start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")});
+}
+
+void GameLauncher::applyWindowClients(bool ok, const QJsonArray& clients) {
+  const bool wasRunning = gameRunning();
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  QList<WindowTracked> failed;
+  for (auto it = m_windowSessions.begin(); it != m_windowSessions.end();) {
+    const QString source = it->installation.value("source").toString();
+    // A compositor that did not answer leaves everything as it was.
+    if (ok) {
+      const QJsonObject client = WindowSession::find(clients, source, it->address);
+      if (!client.isEmpty()) {
+        it->address = client.value("address").toString();
+        it->windowClass = client.value("class").toString();
+        ++it;
+        continue;
+      }
+      if (!it->address.isEmpty()) {
+        it = m_windowSessions.erase(it); // Its window closed: the game is over.
+        continue;
+      }
+    }
+    if (it->address.isEmpty() && now >= it->deadlineMs) {
+      failed.append(*it);
+      it = m_windowSessions.erase(it);
+      continue;
+    }
+    ++it;
+  }
+  if (m_windowSessions.isEmpty()) m_windowTimer.stop();
+  if (wasRunning != gameRunning()) emit gameRunningChanged();
+  for (const auto& session : std::as_const(failed)) {
+    // What the launcher printed this time, such as "No game called ..." or "Failed to
+    // start Game Vibes Studio server".
+    QString printed;
+    QFile log(session.logPath);
+    if (!session.logPath.isEmpty() && log.open(QIODevice::ReadOnly) && log.seek(session.logOffset)) {
+      QStringList lines = QString::fromUtf8(log.read(64 * 1024)).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+      lines.removeIf([](const QString& line) { return line.startsWith(QStringLiteral("--- ")); });
+      printed = lines.mid(qMax(0, int(lines.size()) - 3)).join(QLatin1Char(' ')).simplified().left(300);
+    }
+    const QString message = printed.isEmpty() ? QStringLiteral("Game Vibes did not open.")
+                                              : QStringLiteral("Game Vibes did not open: %1").arg(printed);
+    setError(message);
+    auto game = earlyExitGame(session.installation, session.logPath);
+    game.insert("reason", QStringLiteral("notOpened"));
+    game.insert("message", message);
+    emit gameClosedEarly(game);
+  }
 }
 
 void GameLauncher::pollTrackedProcesses() {
@@ -1038,7 +1189,7 @@ LaunchCommand GameLauncher::gogCommand(const QString& id, const QString& install
 bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak,
                           const QString& runner, const QString& installPath,
                           const QString& launchTarget, const QString& system) {
-  m_launchIdentity = {{"source", source}, {"appId", id}, {"path", (source == "Manual" || source == "Ports") ? id : installPath}};
+  m_launchIdentity = {{"source", source}, {"appId", id}, {"path", (source == "Manual" || source == "Ports" || isWindowSessionSource(source)) ? id : installPath}};
   // Xodus Nexus runs its game in this prefix, outside the process Omakade starts; the
   // guide finds the game's window by it.
   if (source == QStringLiteral("Xodus Nexus") && !launchTarget.isEmpty())
@@ -1062,6 +1213,7 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
     setError({});
     return true;
   }
+  if (isWindowSessionSource(source)) return launchWindowSession(source, id, launchTarget);
   // Kyty games and native ports carry the command their scan found.
   if (source == QLatin1String("Kyty") || source == QLatin1String("Ports")) {
     QString program, directory, error;

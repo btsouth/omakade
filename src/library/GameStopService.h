@@ -2,6 +2,7 @@
 
 #include "tracking/GameStop.h"
 #include "tracking/GameStopper.h"
+#include "tracking/WindowSession.h"
 
 #include <QObject>
 #include <QStringList>
@@ -50,6 +51,13 @@ public:
   // Snapshots and liveness for tests. Both default to procfs.
   void setSnapshotProvider(std::function<QVector<ProcessSnapshot>()> provider);
   void setLiveness(GameStop::Stopper::LivenessFn liveness);
+  // Games followed by their window, such as Game Vibes, as GameLauncher::trackedGames()
+  // publishes them. Stopping one closes its window; nothing of it is ever signalled.
+  using WindowSessionsFn = std::function<QVariantList()>;
+  // Closes one such window and says how that went. Defaults to WindowSession::close.
+  using WindowCloseFn = std::function<WindowSession::CloseResult(const QVariantMap& session)>;
+  void setWindowSessions(WindowSessionsFn sessions);
+  void setWindowCloser(WindowCloseFn closer);
 
   [[nodiscard]] bool busy() const { return m_busy; }
   [[nodiscard]] QString message() const { return m_message; }
@@ -90,6 +98,8 @@ signals:
 
 private:
   void beginStop(const QVector<GameStop::GameIdentity>& games);
+  // The followed window of this game, or empty.
+  [[nodiscard]] QVariantMap windowSessionFor(const QString& source, const QString& appId) const;
   void publish(const GameStopOutcome& outcome);
 
   std::shared_ptr<std::atomic_bool> m_discoveryCancel = std::make_shared<std::atomic_bool>(false);
@@ -97,6 +107,8 @@ private:
   bool m_scanning = false;
   bool m_refreshAgain = false;
   RowsProvider m_rows;
+  WindowSessionsFn m_windowSessions;
+  WindowCloseFn m_windowCloser;
   std::function<QVector<ProcessSnapshot>()> m_snapshot;
   GameStop::Stopper::LivenessFn m_liveness;
   ProcessProfileSet m_profiles;

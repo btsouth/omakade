@@ -27,7 +27,8 @@ QByteArray encoded(const LauncherGameRecord& game) {
                          {"arguments", QJsonArray::fromStringList(game.arguments)},
                          {"directory", game.directory},
                          {"desktopEntry", game.desktopEntry},
-                         {"link", game.link}})
+                         {"link", game.link},
+                         {"keyboardOnly", game.keyboardOnly}})
       .toJson(QJsonDocument::Compact);
 }
 
@@ -49,7 +50,8 @@ LauncherGameRecord decoded(const QByteArray& json) {
           .arguments = arguments,
           .directory = object.value("directory").toString(),
           .desktopEntry = object.value("desktopEntry").toString(),
-          .link = object.value("link").toString()};
+          .link = object.value("link").toString(),
+          .keyboardOnly = object.value("keyboardOnly").toBool()};
 }
 } // namespace
 
@@ -231,7 +233,9 @@ void LauncherGameModel::applyScan(const LauncherScanResult& result) {
 QVariant LauncherGameModel::valueForRole(const Game& game, int role) const {
   const LauncherGameRecord& record = game.record;
   const QString historyKey =
-      m_definition.source == QLatin1String("Ports") ? record.gameId : record.path;
+      m_definition.source == QLatin1String("Ports") || m_definition.source == QLatin1String("Game Vibes")
+          ? record.gameId
+          : record.path;
   if (const QVariant playtime =
           GameModelUtils::trackedPlaytimeRole(m_playSessions, historyKey, role);
       playtime.isValid()) {
@@ -278,6 +282,8 @@ QVariant LauncherGameModel::valueForRole(const Game& game, int role) const {
     return game.hidden;
   case GameRoles::System:
     return record.system;
+  case GameRoles::KeyboardOnly:
+    return record.keyboardOnly;
   default:
     return {};
   }
