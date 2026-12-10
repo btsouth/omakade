@@ -47,6 +47,16 @@ Item {
         try { root.status = JSON.parse(line) } catch (e) {}
       }
     }
+    onExited: {
+      if (root.active) watcherRestart.restart()
+    }
+  }
+
+  Timer {
+    id: watcherRestart
+    interval: 2000
+    repeat: false
+    onTriggered: if (root.active && !watcher.running) watcher.running = true
   }
 
   function refresh() {

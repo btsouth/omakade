@@ -1579,7 +1579,7 @@ QtObject {
               .contains(R"(Counts.text(libraryView.count, "GAME", "GAMES"))"));
   QFile settings(QDir(root).filePath("components/SettingsPanel.qml"));
   QVERIFY(settings.open(QIODevice::ReadOnly));
-  QVERIFY(QString::fromUtf8(settings.readAll()).contains(QStringLiteral("Counts.inStatus(modelData.status)")));
+  QVERIFY(QString::fromUtf8(settings.readAll()).contains(QStringLiteral("Counts.inStatus(sourceRow.sourceStatus)")));
   const QRegularExpression gluedPlural(R"re([cC]ount\b[^"\n]{0,8}\+\s*"\s+[A-Za-z][A-Za-z ]*[sS]")re");
   QDirIterator files(root, {"*.qml"}, QDir::Files, QDirIterator::Subdirectories);
   while (files.hasNext()) {

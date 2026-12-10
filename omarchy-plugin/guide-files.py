@@ -96,10 +96,13 @@ def number(path, divisor=1):
 
 # ------------------------------------------------------------------ readings
 
-_cpu_temp_sensor = ...
-_drm_gpu_sensor = ...
+_cpu_temp_sensor = None
+_cpu_temp_retry_at = 0.0
+_drm_gpu_sensor = None
+_drm_gpu_retry_at = 0.0
 _boot_time = ...
 _last_cpu_ticks = None
+SENSOR_RETRY_INTERVAL = 10.0
 
 
 def cpu_ticks():
@@ -136,38 +139,53 @@ def cpu_load(persist=True):
 
 
 def cpu_temperature():
-    global _cpu_temp_sensor
-    if _cpu_temp_sensor is ...:
+    global _cpu_temp_sensor, _cpu_temp_retry_at
+    if _cpu_temp_sensor is not None:
+        value = number(_cpu_temp_sensor, 1000)
+        if value is not None:
+            return value
         _cpu_temp_sensor = None
-        for sensor in Path('/sys/class/hwmon').glob('hwmon*'):
-            if (read(sensor / 'name') or '').strip() in ('coretemp', 'k10temp', 'zenpower'):
-                candidate = sensor / 'temp1_input'
-                if number(candidate, 1000) is not None:
-                    _cpu_temp_sensor = candidate
-                    break
-    return number(_cpu_temp_sensor, 1000) if _cpu_temp_sensor is not None else None
+    now = time.monotonic()
+    if now < _cpu_temp_retry_at:
+        return None
+    for sensor in Path('/sys/class/hwmon').glob('hwmon*'):
+        if (read(sensor / 'name') or '').strip() in ('coretemp', 'k10temp', 'zenpower'):
+            candidate = sensor / 'temp1_input'
+            value = number(candidate, 1000)
+            if value is not None:
+                _cpu_temp_sensor = candidate
+                return value
+    _cpu_temp_retry_at = now + SENSOR_RETRY_INTERVAL
+    return None
 
 
 def gpu_readings():
     # Only driver-provided counters; a missing sensor stays absent.
-    global _drm_gpu_sensor
-    if _drm_gpu_sensor is ...:
+    global _drm_gpu_sensor, _drm_gpu_retry_at
+    if _drm_gpu_sensor is not None:
+        busy_path, temp_path = _drm_gpu_sensor
+        busy = number(busy_path)
+        if busy is not None:
+            return busy, (number(temp_path, 1000) if temp_path is not None else None)
         _drm_gpu_sensor = None
+    now = time.monotonic()
+    if now >= _drm_gpu_retry_at:
         for device in sorted(Path('/sys/class/drm').glob('card[0-9]*/device')):
             busy_path = device / 'gpu_busy_percent'
-            if number(busy_path) is None:
+            busy = number(busy_path)
+            if busy is None:
                 continue
             temp_path = None
+            temp = None
             for hwmon in (device / 'hwmon').glob('hwmon*'):
                 candidate = hwmon / 'temp1_input'
-                if number(candidate, 1000) is not None:
+                temp = number(candidate, 1000)
+                if temp is not None:
                     temp_path = candidate
                     break
             _drm_gpu_sensor = (busy_path, temp_path)
-            break
-    if _drm_gpu_sensor is not None:
-        busy_path, temp_path = _drm_gpu_sensor
-        return number(busy_path), (number(temp_path, 1000) if temp_path is not None else None)
+            return busy, temp
+        _drm_gpu_retry_at = now + SENSOR_RETRY_INTERVAL
     return nvidia_readings()
 
 

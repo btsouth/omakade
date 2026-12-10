@@ -42,9 +42,14 @@ HomeModel::HomeModel(UnifiedGameModel* games, const QString& path, QObject* pare
   connect(&m_watcher, &QFutureWatcher<Shelves>::finished, this, [this] {
     m_inFlight = false;
     const Shelves shelves = m_watcher.result();
-    // A build finished in place since this one started describes a newer library.
-    if (shelves.generation == m_generation && !m_cacheInvalid && !m_needsBuild)
+    // A build finished in place or a pending row change means this snapshot may be stale.
+    if (shelves.generation == m_generation && !m_cacheInvalid && !m_needsBuild &&
+        m_dirtyRows.isEmpty()) {
       apply(shelves);
+    } else if (!m_dirtyRows.isEmpty()) {
+      m_needsBuild = true;
+      m_rerun = true;
+    }
     if (m_rerun) {
       m_rerun = false;
       if (m_active)

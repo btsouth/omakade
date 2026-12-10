@@ -663,7 +663,14 @@ QString SwitchTitleReader::cachedIcon(const QString& romPath, const QString& cac
   const SwitchTitleInfo embedded = read(romPath, keyFiles, titleKeyFiles);
   if (info != nullptr)
     *info = embedded;
-  return cached ? path : storeIcon(path, cacheRoot, embedded.icon);
+  if (!embedded.icon.isEmpty()) {
+    QFile existing(path);
+    if (cached && existing.size() == embedded.icon.size() && existing.open(QIODevice::ReadOnly) &&
+        existing.readAll() == embedded.icon)
+      return path;
+    return storeIcon(path, cacheRoot, embedded.icon);
+  }
+  return cached ? path : QString{};
 }
 
 QString SwitchTitleReader::cacheExtractedIcon(const QByteArray& icon, const QString& cacheKey,
@@ -671,5 +678,12 @@ QString SwitchTitleReader::cacheExtractedIcon(const QByteArray& icon, const QStr
   const QString path = iconCachePath(cacheKey, cacheRoot);
   if (path.isEmpty())
     return {};
-  return validCachedIcon(path) ? path : storeIcon(path, cacheRoot, icon);
+  if (!icon.isEmpty()) {
+    QFile existing(path);
+    if (existing.exists() && existing.size() == icon.size() && existing.open(QIODevice::ReadOnly) &&
+        existing.readAll() == icon)
+      return path;
+    return storeIcon(path, cacheRoot, icon);
+  }
+  return validCachedIcon(path) ? path : QString{};
 }

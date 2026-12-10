@@ -431,14 +431,13 @@ import "Counts.js" as Counts
                           note: "Most Game Vibes games are played with a keyboard and mouse; their couch cards say Keyboard." },
                         { name: "DOLPHIN", enabled: () => Preferences.dolphinEnabled, scanner: DolphinLibrary },
                         { name: "ROMM", enabled: () => Preferences.rommEnabled, scanner: RommLibrary }
-                    ].map(source => Object.defineProperty(source, "status", {
-                        get: () => source.scanner ? source.scanner.statusText : "Unavailable"
-                    }))
+                    ]
                     ColumnLayout {
                         id: sourceRow
                         required property var modelData
                         readonly property bool sourceEnabled: modelData.enabled()
                         readonly property var scanner: modelData.scanner
+                        readonly property string sourceStatus: scanner ? scanner.statusText : "Unavailable"
                         readonly property string errorText: scanner ? scanner.errorText : ""
                         readonly property var detectedPaths: scanner ? scanner.detectedPaths : []
                         readonly property real lastScan: scanner && modelData.name !== "ROMM" ? scanner.lastScan : 0
@@ -450,13 +449,13 @@ import "Counts.js" as Counts
                         readonly property Item sourceToggle: sourceSwitch
                         // Scanners report "Imported 32 installed game(s)"; this reads 1 game or 32 games.
                         readonly property string displayStatus: sourceRow.sourceEnabled
-                            && modelData.status === "Unavailable" ? "Not detected" : Counts.inStatus(modelData.status)
+                            && sourceRow.sourceStatus === "Unavailable" ? "Not detected" : Counts.inStatus(sourceRow.sourceStatus)
                         // In use means switched on and found, by a scan or by games in the library.
                         // A source that is on but was not found is listed under Available. Without a
                         // scanner (demo and test libraries) the status reads Unavailable and only the
                         // switch counts.
                         readonly property bool inUse: sourceRow.sourceEnabled
-                            && (modelData.status === "Unavailable"
+                            && (sourceRow.sourceStatus === "Unavailable"
                                 || detected
                                 || host.listedSources.some(source => source.toUpperCase() === (modelData.source || modelData.name).toUpperCase()))
                         visible: settingsOverlay.sourceDetail ? detail

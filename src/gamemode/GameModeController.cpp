@@ -1438,12 +1438,12 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
     }
   }
   if (!state.sessionSink.isEmpty()) {
+    const auto sinks = m_audio->sinks();
     QString current;
     if (!readGameModeDefaultSink(m_audio, &current)) {
       complete = false;
       note(QStringLiteral("The sound output could not be put back."));
     } else {
-      const auto sinks = m_audio->sinks();
       const auto exists = [&](const QString& name) {
         for (const auto& sink : sinks)
           if (sink.name == name)

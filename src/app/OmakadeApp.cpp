@@ -535,10 +535,13 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     consolePortals->addRomModel(shadps4Games.get());
     consolePortals->addRomModel(kytyGames.get());
     consolePortals->addRomModel(nativePortGames.get());
-  }
-  if (consolePortals != nullptr) {
     consolePortals->setCardSystems(preferences.cardSystems());
     consolePortals->endBatchUpdate();
+  }
+  if (consolePortals != nullptr) {
+    if (syntheticLibrary) {
+      consolePortals->setCardSystems(preferences.cardSystems());
+    }
     QObject::connect(&preferences, &AppSettings::consoleLayoutsChanged, consolePortals.get(),
                      [&preferences, portals = consolePortals.get()] {
                        portals->setCardSystems(preferences.cardSystems());
