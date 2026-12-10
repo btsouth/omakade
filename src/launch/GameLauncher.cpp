@@ -1015,7 +1015,8 @@ LaunchCommand GameLauncher::pcsx2Command(const QString& id, bool isElf, bool fla
     return {};
   }
   const QString target = id.mid(5);
-  QStringList arguments{QStringLiteral("-fullscreen")};
+  // -nogui hides PCSX2's main window while running and implies -batch (exits when the game stops).
+  QStringList arguments{QStringLiteral("-nogui"), QStringLiteral("-fullscreen")};
   if (isElf) {
     arguments << QStringLiteral("-elf") << target;
   } else {
@@ -1327,7 +1328,7 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
       setError(QStringLiteral("This game has an invalid Steam App ID."));
       return false;
     }
-    if (!SteamLauncher::openUrl(url)) {
+    if (!SteamLauncher::openUrl(url, true)) {
       setError(QStringLiteral("Steam could not open the game. Check that Steam is installed."));
       return false;
     }

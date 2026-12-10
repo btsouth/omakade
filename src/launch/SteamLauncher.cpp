@@ -55,30 +55,34 @@ QUrl SteamLauncher::installUrl(const QString& appId) {
 }
 
 QList<LaunchCommand> SteamLauncher::steamCommands(const QUrl& url, const QString& steamExecutable,
-                                                  bool flatpakSteamInstalled) {
+                                                  bool flatpakSteamInstalled, bool silent) {
   if (!url.isValid() || url.isEmpty() || url.scheme() != QStringLiteral("steam")) {
     return {};
   }
   const QString target = url.toString(QUrl::FullyEncoded);
   QList<LaunchCommand> commands;
   if (!steamExecutable.isEmpty()) {
-    commands.append(LaunchCommand{steamExecutable, {target}});
+    QStringList args;
+    if (silent) args.append(QStringLiteral("-silent"));
+    args.append(target);
+    commands.append(LaunchCommand{steamExecutable, args});
   }
   if (flatpakSteamInstalled) {
-    commands.append(
-        LaunchCommand{QStringLiteral("flatpak"),
-                      {QStringLiteral("run"), QStringLiteral("com.valvesoftware.Steam"), target}});
+    QStringList args{QStringLiteral("run"), QStringLiteral("com.valvesoftware.Steam")};
+    if (silent) args.append(QStringLiteral("-silent"));
+    args.append(target);
+    commands.append(LaunchCommand{QStringLiteral("flatpak"), args});
   }
   return commands;
 }
 
-bool SteamLauncher::openUrl(const QUrl& url) {
+bool SteamLauncher::openUrl(const QUrl& url, bool silent) {
   if (!url.isValid() || url.isEmpty()) {
     return false;
   }
   const QList<LaunchCommand> commands =
       steamCommands(url, QStandardPaths::findExecutable(QStringLiteral("steam")),
-                    flatpakAppInstalled(QStringLiteral("com.valvesoftware.Steam")));
+                    flatpakAppInstalled(QStringLiteral("com.valvesoftware.Steam")), silent);
   for (const LaunchCommand& command : commands) {
     if (QProcess::startDetached(command.program, command.arguments)) {
       return true;
@@ -133,17 +137,17 @@ bool SteamLauncher::startInBackground() {
   return false;
 }
 
-bool SteamLauncher::launch(const QString& appId) { return open(launchUrl(appId)); }
+bool SteamLauncher::launch(const QString& appId) { return open(launchUrl(appId), true); }
 
 bool SteamLauncher::manage(const QString& appId) { return open(manageUrl(appId)); }
 
 bool SteamLauncher::install(const QString& appId) { return open(installUrl(appId)); }
 
-bool SteamLauncher::open(const QUrl& url) {
+bool SteamLauncher::open(const QUrl& url, bool silent) {
   QString error;
   if (!url.isValid() || url.isEmpty()) {
     error = QStringLiteral("This game has an invalid Steam App ID.");
-  } else if (!openUrl(url)) {
+  } else if (!openUrl(url, silent)) {
     error = QStringLiteral("Steam could not open the game. Check that Steam is installed.");
   }
   if (m_lastError != error) {

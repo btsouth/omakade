@@ -228,9 +228,9 @@ private slots:
   void launchLinksTakeOnlyValidIds() {
     QCOMPARE(EpicLauncherScanner::launchUri(QStringLiteral("%1:%2:%3").arg(kNamespace, kItem, kApp)),
              QStringLiteral("com.epicgames.launcher://apps/") + kNamespace + "%3A" + kItem + "%3A" +
-                 kApp + "?action=launch");
+                 kApp + "?action=launch&silent=true");
     QCOMPARE(EpicLauncherScanner::launchUri(QStringLiteral("Fortnite")),
-             QStringLiteral("com.epicgames.launcher://apps/Fortnite?action=launch"));
+             QStringLiteral("com.epicgames.launcher://apps/Fortnite?action=launch&silent=true"));
     for (const QString& bad :
          {QString{}, QStringLiteral("a:b"), QStringLiteral("a:b:c:d"), QStringLiteral("a::c"),
           QStringLiteral("Fort nite"), QStringLiteral("x?action=uninstall"), QStringLiteral("x&y"),
@@ -242,7 +242,7 @@ private slots:
         GameLauncher::epicCommand("/usr/bin/EpicGamesLauncher", QStringLiteral("Fortnite"));
     QCOMPARE(play.program, QStringLiteral("/usr/bin/EpicGamesLauncher"));
     QCOMPARE(play.arguments,
-             QStringList{"com.epicgames.launcher://apps/Fortnite?action=launch"});
+             QStringList{"com.epicgames.launcher://apps/Fortnite?action=launch&silent=true"});
     const LaunchCommand manage = GameLauncher::epicCommand("/usr/bin/EpicGamesLauncher");
     QVERIFY(manage.isValid());
     QVERIFY(manage.arguments.isEmpty());

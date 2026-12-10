@@ -241,7 +241,7 @@ QString launchUri(const QString& appId) {
   if (parts.size() != 1 && parts.size() != 3) return {};
   for (const QString& part : parts)
     if (!EpicGames::validId(part)) return {};
-  return QStringLiteral("com.epicgames.launcher://apps/%1?action=launch")
+  return QStringLiteral("com.epicgames.launcher://apps/%1?action=launch&silent=true")
       .arg(parts.join(QStringLiteral("%3A")));
 }
 

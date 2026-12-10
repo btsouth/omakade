@@ -1676,27 +1676,83 @@ void CoreTests::steamLauncherBuildsSafeUrls() {
   // Native Steam is tried first, then Flatpak Steam, so a stale native binary still
   // reaches an installed Flatpak client.
   const QUrl launch = SteamLauncher::launchUrl(QStringLiteral("440"));
+  const QList<LaunchCommand> silentBoth =
+      SteamLauncher::steamCommands(launch, QStringLiteral("/usr/bin/steam"), true, true);
+  QCOMPARE(silentBoth.size(), 2);
+  QCOMPARE(silentBoth.at(0).program, QStringLiteral("/usr/bin/steam"));
+  QCOMPARE(silentBoth.at(0).arguments,
+           (QStringList{QStringLiteral("-silent"), QStringLiteral("steam://rungameid/440")}));
+  QCOMPARE(silentBoth.at(1).program, QStringLiteral("flatpak"));
+  QCOMPARE(silentBoth.at(1).arguments,
+           (QStringList{QStringLiteral("run"), QStringLiteral("com.valvesoftware.Steam"),
+                        QStringLiteral("-silent"), QStringLiteral("steam://rungameid/440")}));
+  // Manage and install intentionally surface the Steam window and omit -silent.
+  const QUrl manage = SteamLauncher::manageUrl(QStringLiteral("440"));
   const QList<LaunchCommand> both =
-      SteamLauncher::steamCommands(launch, QStringLiteral("/usr/bin/steam"), true);
+      SteamLauncher::steamCommands(manage, QStringLiteral("/usr/bin/steam"), true);
   QCOMPARE(both.size(), 2);
   QCOMPARE(both.at(0).program, QStringLiteral("/usr/bin/steam"));
-  QCOMPARE(both.at(0).arguments, QStringList{QStringLiteral("steam://rungameid/440")});
+  QCOMPARE(both.at(0).arguments, QStringList{QStringLiteral("steam://nav/games/details/440")});
   QCOMPARE(both.at(1).program, QStringLiteral("flatpak"));
   QCOMPARE(both.at(1).arguments,
            (QStringList{QStringLiteral("run"), QStringLiteral("com.valvesoftware.Steam"),
-                        QStringLiteral("steam://rungameid/440")}));
+                        QStringLiteral("steam://nav/games/details/440")}));
   const QList<LaunchCommand> nativeOnly =
-      SteamLauncher::steamCommands(launch, QStringLiteral("/usr/bin/steam"), false);
+      SteamLauncher::steamCommands(launch, QStringLiteral("/usr/bin/steam"), false, true);
   QCOMPARE(nativeOnly.size(), 1);
   QCOMPARE(nativeOnly.at(0).program, QStringLiteral("/usr/bin/steam"));
-  const QList<LaunchCommand> flatpakOnly = SteamLauncher::steamCommands(launch, QString{}, true);
+  QCOMPARE(nativeOnly.at(0).arguments,
+           (QStringList{QStringLiteral("-silent"), QStringLiteral("steam://rungameid/440")}));
+  const QList<LaunchCommand> flatpakOnly =
+      SteamLauncher::steamCommands(launch, QString{}, true, true);
   QCOMPARE(flatpakOnly.size(), 1);
   QCOMPARE(flatpakOnly.at(0).program, QStringLiteral("flatpak"));
-  QVERIFY(SteamLauncher::steamCommands(launch, QString{}, false).isEmpty());
+  QCOMPARE(flatpakOnly.at(0).arguments,
+           (QStringList{QStringLiteral("run"), QStringLiteral("com.valvesoftware.Steam"),
+                        QStringLiteral("-silent"), QStringLiteral("steam://rungameid/440")}));
+  QVERIFY(SteamLauncher::steamCommands(launch, QString{}, false, true).isEmpty());
   QVERIFY(SteamLauncher::steamCommands(QUrl(QStringLiteral("https://example.com")),
-                                       QStringLiteral("/usr/bin/steam"), true)
+                                       QStringLiteral("/usr/bin/steam"), true, true)
               .isEmpty());
-  QVERIFY(SteamLauncher::steamCommands(QUrl{}, QStringLiteral("/usr/bin/steam"), true).isEmpty());
+  QVERIFY(
+      SteamLauncher::steamCommands(QUrl{}, QStringLiteral("/usr/bin/steam"), true, true).isEmpty());
+
+  // Launching a Steam game passes -silent; Manage and Install open the Steam client UI.
+  QTemporaryDir fakeBin;
+  QVERIFY(fakeBin.isValid());
+  const QString recorded = fakeBin.filePath(QStringLiteral("args.txt"));
+  const QString fakeSteam = fakeBin.filePath(QStringLiteral("steam"));
+  writeFile(fakeSteam, QStringLiteral("#!/bin/sh\n"
+                                      "printf '%s\\n' \"$*\" > \"%1.part\"\n"
+                                      "mv \"%1.part\" \"%1\"\n")
+                           .arg(recorded)
+                           .toUtf8());
+  QVERIFY(QFile::setPermissions(fakeSteam, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+  const auto path = redirectPath(fakeBin.path() + QLatin1Char(':') + qEnvironmentVariable("PATH"));
+  const auto readRecorded = [&]() -> QString {
+    QFile file(recorded);
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).trimmed() : QString{};
+  };
+  GameLauncher gameLauncher;
+  QVERIFY(gameLauncher.launch(QStringLiteral("Steam"), QStringLiteral("440")));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(recorded), 5000);
+  QCOMPARE(readRecorded(), QStringLiteral("-silent steam://rungameid/440"));
+  QVERIFY(QFile::remove(recorded));
+
+  SteamLauncher steamLauncher;
+  QVERIFY(steamLauncher.launch(QStringLiteral("440")));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(recorded), 5000);
+  QCOMPARE(readRecorded(), QStringLiteral("-silent steam://rungameid/440"));
+  QVERIFY(QFile::remove(recorded));
+
+  QVERIFY(gameLauncher.manage(QStringLiteral("Steam"), QStringLiteral("440")));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(recorded), 5000);
+  QCOMPARE(readRecorded(), QStringLiteral("steam://nav/games/details/440"));
+  QVERIFY(QFile::remove(recorded));
+
+  QVERIFY(gameLauncher.install(QStringLiteral("Steam"), QStringLiteral("440")));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(recorded), 5000);
+  QCOMPARE(readRecorded(), QStringLiteral("steam://install/440"));
 }
 
 void CoreTests::steamStartsInTheBackground() {
