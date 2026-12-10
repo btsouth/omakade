@@ -35,6 +35,20 @@ Item {
     }
   }
 
+  // Reuse one long-lived sampler process while the card is open instead of
+  // spawning Python and re-globbing hwmon/drm sensors every two seconds.
+  Process {
+    id: watcher
+    command: ["python3", "-I", root.helper, "watch", "2"]
+    running: root.active
+    stdout: SplitParser {
+      onRead: function(line) {
+        if (!line) return
+        try { root.status = JSON.parse(line) } catch (e) {}
+      }
+    }
+  }
+
   function refresh() {
     if (root.busy) return
     root.busy = true
@@ -44,9 +58,6 @@ Item {
       try { root.status = JSON.parse(text) } catch (e) {}
     })
   }
-
-  onActiveChanged: if (active) refresh()
-  Timer { interval: 2000; running: root.active; repeat: true; onTriggered: root.refresh() }
 
   // `done(ok)` runs once the file exists, or once it is known not to.
   function screenshot(done) {

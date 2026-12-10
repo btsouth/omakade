@@ -148,6 +148,11 @@ QVector<SessionRow>
 reconcileOpenSessions(QSqlDatabase& database,
                       const std::function<bool(qint64 pid, qint64 procStart)>& processAlive);
 
+struct PlayStats {
+  QHash<QString, qint64> trackedSeconds;
+  QHash<QString, qint64> lastPlayed;
+};
+[[nodiscard]] PlayStats playStatsByPath(QSqlDatabase& database);
 [[nodiscard]] QHash<QString, qint64> trackedSecondsByPath(QSqlDatabase& database);
 [[nodiscard]] QHash<QString, qint64> lastPlayedByPath(QSqlDatabase& database);
 

@@ -1,16 +1,37 @@
 #include "tracking/HyprlandEval.h"
 
+#include <QDeadlineTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <sys/stat.h>
+#include <utility>
 
 namespace HyprlandEval {
 namespace {
 constexpr int kCommandTimeoutMs = 2500;
+
+QString socketPath(const QString& name, const QString& executable) {
+  const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+  const QString instance = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
+  if (runtime.isEmpty() || instance.isEmpty()) return {};
+
+  // A PATH override (including the test shims) owns the command even if a real
+  // compositor is running. With no hyprctl installed the socket still works.
+  if (!executable.isEmpty() &&
+      QFileInfo(executable).canonicalFilePath() != QStringLiteral("/usr/bin/hyprctl"))
+    return {};
+
+  const QString path = runtime + QStringLiteral("/hypr/") + instance + u'/' + name;
+  struct stat info {};
+  return ::stat(QFile::encodeName(path).constData(), &info) == 0 && S_ISSOCK(info.st_mode)
+             ? path : QString{};
 }
 
-bool run(const QString& program, const QStringList& arguments, QByteArray* output) {
-  const QString executable = QStandardPaths::findExecutable(program);
+bool runExecutable(const QString& executable, const QStringList& arguments, QByteArray* output) {
   if (executable.isEmpty()) {
     return false;
   }
@@ -30,9 +51,54 @@ bool run(const QString& program, const QStringList& arguments, QByteArray* outpu
   return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
 }
 
+} // namespace
+
+bool run(const QString& program, const QStringList& arguments, QByteArray* output) {
+  return runExecutable(QStandardPaths::findExecutable(program), arguments, output);
+}
+
+bool command(const QStringList& arguments, QByteArray* output) {
+  const QString executable = QStandardPaths::findExecutable(QStringLiteral("hyprctl"));
+  const QString path = socketPath(QStringLiteral(".socket.sock"), executable);
+  QLocalSocket socket;
+  if (!path.isEmpty()) {
+    socket.connectToServer(path);
+    if (socket.state() == QLocalSocket::ConnectedState || socket.waitForConnected(100)) {
+      QStringList words = arguments;
+      const QByteArray flags = words.removeAll(QStringLiteral("-j")) ? "j/" : "/";
+      const QByteArray request = flags + words.join(u' ').toUtf8();
+      const QDeadlineTimer deadline(kCommandTimeoutMs);
+      if (socket.write(request) != request.size()) return false;
+      while (socket.bytesToWrite() > 0 && !deadline.hasExpired())
+        if (!socket.waitForBytesWritten(static_cast<int>(deadline.remainingTime()))) return false;
+      if (socket.bytesToWrite() != 0) return false;
+
+      QByteArray reply;
+      while (true) {
+        reply += socket.readAll();
+        if (socket.state() == QLocalSocket::UnconnectedState) break;
+        if (deadline.hasExpired()) return false;
+        if (!socket.waitForReadyRead(static_cast<int>(deadline.remainingTime())) &&
+            socket.state() != QLocalSocket::UnconnectedState)
+          return false;
+      }
+      if (socket.error() != QLocalSocket::PeerClosedError || reply.isEmpty()) return false;
+      if (output) *output = std::move(reply);
+      // Once connected, never replay a command that may already have taken effect.
+      return true;
+    }
+  }
+  return runExecutable(executable, arguments, output);
+}
+
+QString eventSocketPath() {
+  return socketPath(QStringLiteral(".socket2.sock"),
+                    QStandardPaths::findExecutable(QStringLiteral("hyprctl")));
+}
+
 bool eval(const QString& script, QString* error) {
   QByteArray output;
-  const bool ran = run(QStringLiteral("hyprctl"), {QStringLiteral("eval"), script}, &output);
+  const bool ran = command({QStringLiteral("eval"), script}, &output);
   if (ran && output.trimmed() == "ok") {
     return true;
   }
@@ -43,11 +109,8 @@ bool eval(const QString& script, QString* error) {
 }
 
 bool available() {
-  QByteArray output;
   return !qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE").isEmpty() &&
-         run(QStringLiteral("hyprctl"), {QStringLiteral("eval"), QStringLiteral("return 1")},
-             &output) &&
-         output.trimmed() == "ok";
+         eval(QStringLiteral("return 1"));
 }
 
 QString luaString(const QString& value) {

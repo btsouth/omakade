@@ -26,6 +26,9 @@ public:
                    QString* error) override;
   bool processAlive(const GameModeProcess& process) override;
   bool desktopFocus(GameModeDesktopFocus* focus, QString* error) override;
+  bool desktopFocus(const QVector<GameModeOutput>& monitors, GameModeDesktopFocus* focus,
+                    QString* error);
+  void sessionWindows(qint64 pid, GameModeWindow* window, GameModeWindow* placeholder);
   bool moveWorkspace(const QString& workspace, const QString& output, QString* error) override;
   [[nodiscard]] static QString moveWorkspaceScript(const QString& workspace, const QString& output);
   [[nodiscard]] GameModeWindow placeholderForPid(qint64 pid) override;
@@ -117,6 +120,7 @@ public:
   [[nodiscard]] bool available() override;
   [[nodiscard]] QVector<GameModeSink> sinks(QString* error = nullptr) override;
   [[nodiscard]] QString defaultSink() override;
+  bool readDefaultSink(QString* sink);
   bool setDefaultSink(const QString& name, QString* error = nullptr) override;
 
   bool streams(QVector<GameModeStream>* streams, QString* error) override;
@@ -138,3 +142,6 @@ public:
   [[nodiscard]] bool silenced(bool* silenced) override;
   bool setSilenced(bool silenced) override;
 };
+
+// Reads the current sink and checks sound availability in one pactl call.
+bool readGameModeDefaultSink(GameModeAudio* audio, QString* sink);

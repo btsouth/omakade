@@ -1,13 +1,17 @@
 #include "gamemode/GameModeController.h"
+#include "gamemode/GameModeDesktop.h"
+#include "tracking/HyprlandEval.h"
 #include "tracking/ProcFs.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalSocket>
 #include <QSaveFile>
 #include <QThread>
 #include <limits>
@@ -124,7 +128,7 @@ bool GameModeState::fromJson(const QJsonObject& object, GameModeState* state) {
     record.index = static_cast<quint32>(streamIndex);
     record.process = {stream.value("pid").toVariant().toLongLong(),
                       stream.value("start").toVariant().toLongLong(),
-                      stream.value("steam").toString()};
+                      stream.value("steam").toString(), {}, {}};
     record.token = stream.value("token").toString();
     record.muted = stream.value("muted").toBool();
     if (!record.process.valid() || record.token.isEmpty())
@@ -238,19 +242,50 @@ void GameModeController::forget() const {
 }
 
 bool GameModeController::waitFor(const std::function<bool()>& ready, int timeoutMs,
-                                 int stepMs) const {
-  for (int waited = 0;; waited += stepMs) {
-    if (ready()) {
-      return true;
-    }
-    if (waited >= timeoutMs) {
-      return false;
-    }
-    if (m_sleep) {
+                                 int stepMs, bool windowEvents) const {
+  // Injected sleeps also advance simulated desktop state in tests.
+  if (m_sleep) {
+    for (int waited = 0;; waited += stepMs) {
+      if (ready()) return true;
+      if (waited >= timeoutMs) return false;
       m_sleep(stepMs);
-    } else {
-      QThread::msleep(stepMs);
     }
+  }
+
+  QElapsedTimer elapsed;
+  elapsed.start();
+  QLocalSocket events;
+  if (windowEvents && timeoutMs > 0 &&
+      dynamic_cast<HyprlandGameModeCompositor*>(m_compositor)) {
+    const QString path = HyprlandEval::eventSocketPath();
+    if (!path.isEmpty()) {
+      events.connectToServer(path, QIODevice::ReadOnly);
+      if (events.state() != QLocalSocket::ConnectedState &&
+          !events.waitForConnected(qMin(50, timeoutMs)))
+        events.abort();
+    }
+  }
+  while (true) {
+    if (ready()) return true;
+    const qint64 remaining = timeoutMs - elapsed.elapsed();
+    if (remaining <= 0) return false;
+    const qint64 pollAt = elapsed.elapsed() + qMin<qint64>(stepMs, remaining);
+    bool changed = false;
+    while (elapsed.elapsed() < pollAt && events.state() == QLocalSocket::ConnectedState) {
+      if (!events.canReadLine() &&
+          !events.waitForReadyRead(static_cast<int>(qMax<qint64>(0, pollAt - elapsed.elapsed()))))
+        break;
+      while (events.canReadLine() && elapsed.elapsed() < pollAt) {
+        const QByteArray event = events.readLine();
+        if (event.startsWith("openwindow>>") || event.startsWith("closewindow>>") ||
+            event.startsWith("activewindow>>") || event.startsWith("activewindowv2>>") ||
+            event.startsWith("movewindow>>") || event.startsWith("movewindowv2>>"))
+          changed = true;
+      }
+      if (changed) break;
+    }
+    if (!changed && elapsed.elapsed() < pollAt)
+      QThread::msleep(static_cast<unsigned long>(qMax<qint64>(0, pollAt - elapsed.elapsed())));
   }
 }
 
@@ -283,9 +318,16 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
 
   GameModeState state;
   state.ownerPid = QCoreApplication::applicationPid();
-  for (const auto& process : ProcFs::listProcesses()) {
-    if (process.pid == state.ownerPid)
-      state.ownerStart = process.procStart;
+  QFile selfStat(QStringLiteral("/proc/self/stat"));
+  if (selfStat.open(QIODevice::ReadOnly)) {
+    const QByteArray stat = selfStat.readAll();
+    const qsizetype commEnd = stat.lastIndexOf(')');
+    // The twentieth field after comm is starttime (procfs stat field 22).
+    if (commEnd >= 0) {
+      bool ok = false;
+      const qint64 start = stat.mid(commEnd + 2).simplified().split(' ').value(19).toLongLong(&ok);
+      if (ok) state.ownerStart = start;
+    }
   }
   state.temporaryWindow = m_temporaryWindow;
   const bool displayChosen =
@@ -312,14 +354,14 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
   GameModeWindow window;
   if (compositor) {
     QString snapshotError;
+    QString error;
+    const QVector<GameModeOutput> outputs = m_compositor->outputs(&error);
     // Capture before showing a cold root: mapping it may take focus.
-    const bool captured = captureDesktop(&state, &snapshotError);
+    const bool captured = captureDesktop(&state, &snapshotError, &outputs);
     if (state.temporaryWindow && !captured) {
       result.error = snapshotError;
       return result;
     }
-    QString error;
-    const QVector<GameModeOutput> outputs = m_compositor->outputs(&error);
     if (outputs.isEmpty()) {
       result.error = QStringLiteral("Hyprland did not report any displays.");
       return result;
@@ -354,7 +396,7 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
           window = m_compositor->windowForPid(windowPid);
           return window.valid();
         },
-        m_timings.windowWaitMs, m_timings.pollStepMs);
+        m_timings.windowWaitMs, m_timings.pollStepMs, true);
     if (displayChosen && !window.valid()) {
       return fail(QStringLiteral("Could not find Omakade's window on the desktop."));
     }
@@ -430,7 +472,8 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
   }
 
   if (!settings.sinkName.isEmpty()) {
-    if (m_audio == nullptr || !m_audio->available()) {
+    QString previous;
+    if (!readGameModeDefaultSink(m_audio, &previous)) {
       return fail(QStringLiteral("The sound output cannot be changed because pactl is not "
                                  "available."));
     }
@@ -447,7 +490,9 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
     if (!present) {
       return fail(QStringLiteral("The Game Mode sound output is not available."));
     }
-    const QString previous = m_audio->defaultSink();
+    // The desktop may have selected a new default while the powered-on display settled.
+    if (state.enabledOutput && !readGameModeDefaultSink(m_audio, &previous))
+      return fail(QStringLiteral("The Game Mode sound output is not available."));
     if (previous != settings.sinkName) {
       state.previousSink = previous;
       state.sessionSink = settings.sinkName;
@@ -475,7 +520,7 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
             placeholder = m_compositor->placeholderForPid(windowPid);
             return placeholder.valid();
           },
-          m_timings.placeholderWaitMs, m_timings.placeholderStepMs);
+          m_timings.placeholderWaitMs, m_timings.placeholderStepMs, true);
       if (!placeholder.valid()) {
         showPlaceholder(false);
       }
@@ -528,7 +573,8 @@ void GameModeController::visibility(bool visible) const {
     m_windowVisibility(visible);
 }
 
-bool GameModeController::captureDesktop(GameModeState* state, QString* error) {
+bool GameModeController::captureDesktop(GameModeState* state, QString* error,
+                                        const QVector<GameModeOutput>* outputs) {
   GameModeDesktopFocus focus;
   if (!managed()) {
     if (error)
@@ -536,8 +582,11 @@ bool GameModeController::captureDesktop(GameModeState* state, QString* error) {
           QStringLiteral("The desktop compositor is unavailable; the session is still retained.");
     return false;
   }
-  if (!m_compositor->desktopFocus(&focus, error))
-    return false;
+  auto* hyprland = dynamic_cast<HyprlandGameModeCompositor*>(m_compositor);
+  const bool captured = hyprland && outputs
+      ? hyprland->desktopFocus(*outputs, &focus, error)
+      : m_compositor->desktopFocus(&focus, error);
+  if (!captured) return false;
   state->focusedOutput = focus.output;
   state->focusedWorkspace = focus.workspace;
   state->focusedWindow = focus.address;
@@ -851,8 +900,9 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
   const GameModeState parkedState = m_state;
   QString error;
   GameModeState next = m_state;
+  const auto outputs = m_compositor->outputs(&error);
   // Capture the desktop before a hidden cold root is mapped or any focus changes.
-  if (!captureDesktop(&next, &error)) {
+  if (!captureDesktop(&next, &error, &outputs)) {
     result.error = error;
     return result;
   }
@@ -864,7 +914,6 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
       next.windowFullscreenClient = currentWindow.fullscreenClient;
     }
   }
-  const auto outputs = m_compositor->outputs(&error);
   QString chosen = m_state.output;
   if (!settings.outputName.isEmpty() || !settings.outputDescription.isEmpty()) {
     const int index = findOutput(outputs, settings.outputName, settings.outputDescription);
@@ -925,7 +974,8 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
   }
   if (!settings.sinkName.isEmpty()) {
     bool present = false;
-    if (m_audio && m_audio->available())
+    QString previous;
+    if (readGameModeDefaultSink(m_audio, &previous))
       present = waitFor(
           [&] {
             for (const auto& sink : m_audio->sinks())
@@ -936,7 +986,8 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
           m_state.enabledOutput ? m_timings.sinkWaitMs : 0, m_timings.pollStepMs);
     if (!present)
       return fail(QStringLiteral("The Game Mode sound output is unavailable."));
-    const auto previous = m_audio->defaultSink();
+    if (m_state.enabledOutput && !readGameModeDefaultSink(m_audio, &previous))
+      return fail(QStringLiteral("The Game Mode sound output is unavailable."));
     if (previous != settings.sinkName) {
       m_state.previousSink = previous;
       m_state.sessionSink = settings.sinkName;
@@ -962,7 +1013,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
             window = m_compositor->windowForPid(windowPid);
             return window.valid();
           },
-          m_timings.windowWaitMs, m_timings.pollStepMs))
+          m_timings.windowWaitMs, m_timings.pollStepMs, true))
     return fail(QStringLiteral("Omakade's session window could not be mapped."));
   // The warm window may have moved while parked; this cycle owns its current home.
   if (window.workspace != workspace()) {
@@ -974,7 +1025,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
             placeholder = m_compositor->placeholderForPid(windowPid);
             return placeholder.valid();
           },
-          m_timings.placeholderWaitMs, m_timings.placeholderStepMs);
+          m_timings.placeholderWaitMs, m_timings.placeholderStepMs, true);
       if (!placeholder.valid())
         showPlaceholder(false);
     }
@@ -1289,10 +1340,16 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
   if (compositor && state.windowPlaced) {
     bool returned = true;
     if (!ownerGone && !state.temporaryWindow && windowPid > 0 && !state.windowWorkspace.isEmpty()) {
-      const auto window = m_compositor->windowForPid(windowPid);
+      GameModeWindow window, placeholder;
+      auto* hyprland = dynamic_cast<HyprlandGameModeCompositor*>(m_compositor);
+      if (state.placeholder && hyprland) {
+        hyprland->sessionWindows(windowPid, &window, &placeholder);
+      } else {
+        window = m_compositor->windowForPid(windowPid);
+        if (state.placeholder && window.valid() && window.workspace == workspace())
+          placeholder = m_compositor->placeholderForPid(windowPid);
+      }
       if (window.valid() && window.workspace == workspace()) {
-        const auto placeholder =
-            state.placeholder ? m_compositor->placeholderForPid(windowPid) : GameModeWindow{};
         const bool traded =
             placeholder.valid() &&
             m_compositor->returnWindow(window.address, state.windowWorkspace,
@@ -1311,7 +1368,7 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       if (putFocusBack) (void)focusDesktop(state, nullptr);
       visibility(false);
       if (!waitFor([&] { return !m_compositor->windowForPid(windowPid).valid(); }, m_timings.windowWaitMs,
-                   m_timings.placeholderStepMs)) {
+                   m_timings.placeholderStepMs, true)) {
         returned = false;
         complete = false;
         note(QStringLiteral(
@@ -1322,7 +1379,7 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       showPlaceholder(false);
       if (!ownerGone &&
           !waitFor([&] { return !m_compositor->placeholderForPid(windowPid).valid(); },
-                   m_timings.placeholderWaitMs, m_timings.placeholderStepMs)) {
+                   m_timings.placeholderWaitMs, m_timings.placeholderStepMs, true)) {
         returned = false;
         complete = false;
         note(QStringLiteral("The layout placeholder did not hide; desktop recovery is pending."));
@@ -1381,7 +1438,8 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
     }
   }
   if (!state.sessionSink.isEmpty()) {
-    if (!m_audio || !m_audio->available()) {
+    QString current;
+    if (!readGameModeDefaultSink(m_audio, &current)) {
       complete = false;
       note(QStringLiteral("The sound output could not be put back."));
     } else {
@@ -1392,7 +1450,6 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
             return true;
         return false;
       };
-      const QString current = m_audio->defaultSink();
       bool restored = true;
       if (current == state.sessionSink || !exists(state.sessionSink)) {
         if (state.previousSink.isEmpty() || !exists(state.previousSink))

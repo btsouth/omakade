@@ -3,6 +3,7 @@
 #include "sources/epic/EpicLauncherScanner.h"
 #include "sources/xodus/XodusScanner.h"
 #include "tracking/EpicGames.h"
+#include "tracking/HyprlandEval.h"
 #include "launch/RetroArchHome.h"
 #include "saves/SaveBackups.h"
 #include "library/ManualGameModel.h"
@@ -314,16 +315,8 @@ GameLauncher::GameLauncher(QObject* parent) : QObject(parent) {
   m_windowTimer.setInterval(1000);
   connect(&m_windowTimer, &QTimer::timeout, this, &GameLauncher::pollWindowSessions);
   m_monitorsReader = [] {
-    QProcess hyprctl;
-    hyprctl.start(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("monitors")});
-    if (!hyprctl.waitForFinished(2000)) {
-      hyprctl.kill();
-      hyprctl.waitForFinished(500);
-      return QByteArray();
-    }
-    return hyprctl.exitStatus() == QProcess::NormalExit && hyprctl.exitCode() == 0
-               ? hyprctl.readAllStandardOutput()
-               : QByteArray();
+    QByteArray monitors;
+    return HyprlandEval::command({"-j", "monitors"}, &monitors) ? monitors : QByteArray{};
   };
 }
 
@@ -407,7 +400,9 @@ QVariantMap earlyExitGame(const QVariantMap& identity, const QString& logPath) {
 // True while a process is left in the session a launch started. A launch whose early exit
 // is watched starts as a session leader, so the game a wrapper script started, or a
 // launcher it handed off to, keeps that session after the wrapper exits.
-bool sessionHasProcesses(qint64 session) {
+QSet<qint64> sessionsWithProcesses(QSet<qint64> sessions) {
+  QSet<qint64> active;
+  if (sessions.isEmpty()) return active;
   const QStringList processes =
       QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
   for (const QString& pid : processes) {
@@ -421,9 +416,14 @@ bool sessionHasProcesses(qint64 session) {
     const QList<QByteArray> fields = contents.mid(commEnd + 2).simplified().split(' ');
     if (fields.size() < 4) continue;
     const char state = fields.at(0).isEmpty() ? '?' : fields.at(0).at(0);
-    if (state != 'Z' && state != 'X' && fields.at(3).toLongLong() == session) return true;
+    if (state == 'Z' || state == 'X') continue;
+    const qint64 session = fields.at(3).toLongLong();
+    if (sessions.remove(session)) {
+      active.insert(session);
+      if (sessions.isEmpty()) break;
+    }
   }
-  return false;
+  return active;
 }
 
 // A manual game, Kyty game or port runs whatever its entry names. A program given no link
@@ -656,7 +656,7 @@ void GameLauncher::trackProcess(qint64 pid, bool watchEarlyExit, const QString& 
     // launcher stub handing the game off, is not reported; a game Omakade runs itself
     // that left nothing running closed at once. Settings a running game may still read
     // are left for the startup sweep.
-    const bool handedOff = sessionHasProcesses(pid);
+    const bool handedOff = sessionsWithProcesses({pid}).contains(pid);
     if (!handedOff) removeMangoConfig(m_launchIdentity);
     if (watchEarlyExit && !handedOff) {
       QMetaObject::invokeMethod(
@@ -854,11 +854,12 @@ void GameLauncher::pollTrackedProcesses() {
   }
   // A wrapper's game, or a launcher it handed off to, can outlive the process Omakade
   // started. It may still read its MangoHud settings, which the startup sweep removes later.
-  QList<bool> handedOff;
+  QSet<qint64> endedSessions;
+  for (const auto& process : std::as_const(ended)) endedSessions.insert(process.pid);
+  const QSet<qint64> handedOff = sessionsWithProcesses(std::move(endedSessions));
   for (const auto& process : std::as_const(ended)) {
     if (!process.logPath.isEmpty()) trimLaunchLog(process.logPath);
-    handedOff.append(sessionHasProcesses(process.pid));
-    if (!handedOff.last()) removeMangoConfig(process.installation);
+    if (!handedOff.contains(process.pid)) removeMangoConfig(process.installation);
   }
   if (!ended.isEmpty()) repairRetroArchHome();
   if (m_trackedProcesses.isEmpty()) {
@@ -868,9 +869,8 @@ void GameLauncher::pollTrackedProcesses() {
     emit gameRunningChanged();
   }
   if (!ended.isEmpty()) emit trackedGamesChanged();
-  for (qsizetype at = 0; at < ended.size(); ++at) {
-    const auto& process = ended.at(at);
-    if (process.watchEarlyExit && !handedOff.at(at) && now - process.startedMs <= m_earlyExitWindowMs)
+  for (const auto& process : std::as_const(ended)) {
+    if (process.watchEarlyExit && !handedOff.contains(process.pid) && now - process.startedMs <= m_earlyExitWindowMs)
       emit gameClosedEarly(earlyExitGame(process.installation, process.logPath));
   }
 }

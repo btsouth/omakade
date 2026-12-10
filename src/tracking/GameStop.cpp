@@ -1,6 +1,8 @@
 #include "tracking/GameStop.h"
 
 #include <QDir>
+#include <QHash>
+#include <algorithm>
 #include <QSet>
 
 namespace {
@@ -277,15 +279,45 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
     target.reason = reason;
     result.targets.append(target);
   };
+  QHash<qint64, qsizetype> indexByPid;
+  QHash<qint64, QVector<qint64>> childrenByParent;
+  indexByPid.reserve(processes.size());
+  for (qsizetype index = 0; index < processes.size(); ++index) {
+    const auto& process = processes.at(index);
+    indexByPid.insert(process.pid, index);
+    if (process.parentPid > 0 && process.parentPid != process.pid)
+      childrenByParent[process.parentPid].append(process.pid);
+  }
+  const auto treeIndices = [&](qint64 root) {
+    QSet<qint64> visited{root};
+    QVector<qint64> pending{root};
+    QVector<qsizetype> indices;
+    while (!pending.isEmpty()) {
+      const qint64 pid = pending.takeLast();
+      const auto index = indexByPid.constFind(pid);
+      if (index != indexByPid.cend()) indices.append(*index);
+      const auto children = childrenByParent.constFind(pid);
+      if (children == childrenByParent.cend()) continue;
+      for (qint64 child : *children) {
+        if (visited.contains(child)) continue;
+        visited.insert(child);
+        pending.append(child);
+      }
+    }
+    // Preserve snapshot order in the resulting stop plan.
+    std::sort(indices.begin(), indices.end());
+    return indices;
+  };
+
   // Gamescope ignores a polite stop, and a game whose Gamescope goes first can abort, but
   // Gamescope closes by itself once its game has. So the game inside it is asked to stop.
   const auto addProcessTarget = [&](const ProcessSnapshot& process, Confidence confidence,
                                     const QString& reason) {
     if (ProcFs::isGamescope(process)) {
-      const QSet<qint64> tree = ProcFs::processTree(processes, process.pid);
       bool inside = false;
-      for (const ProcessSnapshot& member : processes) {
-        if (!tree.contains(member.pid) || ProcFs::isGamescopeHelper(member) || isProtected(member))
+      for (qsizetype index : treeIndices(process.pid)) {
+        const auto& member = processes.at(index);
+        if (ProcFs::isGamescopeHelper(member) || isProtected(member))
           continue;
         addOneTarget(member, confidence,
                      reason + QStringLiteral(" It runs in Gamescope, which closes once it has."));
@@ -296,13 +328,9 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
     addOneTarget(process, confidence, reason);
   };
 
-  const auto processByPid = [&processes](qint64 pid) -> const ProcessSnapshot* {
-    for (const ProcessSnapshot& process : processes) {
-      if (process.pid == pid) {
-        return &process;
-      }
-    }
-    return nullptr;
+  const auto processByPid = [&](qint64 pid) -> const ProcessSnapshot* {
+    const auto index = indexByPid.constFind(pid);
+    return index == indexByPid.cend() ? nullptr : &processes.at(*index);
   };
 
   // 1. What Omakade started itself. The start time is the whole safety story: a
@@ -418,10 +446,10 @@ Plan plan(const GameIdentity& game, const QVector<ProcessSnapshot>& processes,
           ProcessMatcher::steamLaunchAppId(reaper.arguments) != game.appId) {
         continue;
       }
-      const QSet<qint64> launched = ProcFs::processTree(processes, reaper.pid);
-      for (const ProcessSnapshot& process : processes) {
+      for (qsizetype index : treeIndices(reaper.pid)) {
+        const auto& process = processes.at(index);
         // The reaper is Steam's and ends by itself once its tree is gone.
-        if (process.pid == reaper.pid || !launched.contains(process.pid)) {
+        if (process.pid == reaper.pid) {
           continue;
         }
         if (isProtected(process)) {

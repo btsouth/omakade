@@ -165,13 +165,14 @@ private:
                bool retained = false);
   bool muteGames(QString* error);
   bool unmuteGames(QStringList* notes);
-  bool captureDesktop(GameModeState* state, QString* error);
+  bool captureDesktop(GameModeState* state, QString* error,
+                      const QVector<GameModeOutput>* outputs = nullptr);
   bool exposeGames(QStringList* notes, bool focus);
   bool finishRetention(qint64 windowPid, QStringList* notes);
   void visibility(bool visible) const;
 
   [[nodiscard]] bool waitFor(const std::function<bool()>& ready, int timeoutMs,
-                             int stepMs) const;
+                             int stepMs, bool windowEvents = false) const;
   void showPlaceholder(bool visible) const;
 
   GameModeCompositor* m_compositor = nullptr;

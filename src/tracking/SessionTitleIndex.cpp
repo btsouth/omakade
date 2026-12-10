@@ -3,10 +3,12 @@
 #include <QSet>
 #include <QCryptographicHash>
 #include <QtEndian>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QStringList>
 #include <QtGlobal>
+#include <optional>
 
 namespace {
 // Emulator caches that carry both a display name and a content path. Each entry
@@ -63,16 +65,17 @@ QString cacheSourceFor(const QString& profile) {
   return profile;
 }
 
-QStringList columnsOf(QSqlDatabase& database, const QString& table) {
+std::optional<QStringList> columnsOf(QSqlDatabase& database, const QString& table) {
   QStringList columns;
   QSqlQuery query(database);
   // The table name comes from the fixed list above, never from user input.
   if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table))) {
-    return columns;
+    return std::nullopt;
   }
   while (query.next()) {
     columns.append(query.value(1).toString());
   }
+  if (query.lastError().isValid()) return std::nullopt;
   return columns;
 }
 } // namespace
@@ -115,16 +118,18 @@ qint64 SessionTitleIndex::cacheChangeToken(QSqlDatabase& database) {
   while (tables.next()) {
     present.insert(tables.value(0).toString());
   }
+  if (tables.lastError().isValid()) return 0;
   QCryptographicHash digestHash(QCryptographicHash::Sha256);
   for (const CacheSpec& cache : kCaches) {
     const QString table = QString::fromLatin1(cache.table);
     if (!present.contains(table)) {
       continue;
     }
-    const QStringList columns = columnsOf(database, table);
+    const auto columns = columnsOf(database, table);
+    if (!columns) return 0;
     const QString titleColumn = QString::fromLatin1(cache.titleColumn);
     const QString pathColumn = QString::fromLatin1(cache.pathColumn);
-    if (!columns.contains(titleColumn) || !columns.contains(pathColumn)) {
+    if (!columns->contains(titleColumn) || !columns->contains(pathColumn)) {
       continue;
     }
     // The identity column is part of the fingerprint as well: a rescan can correct a disc id
@@ -132,13 +137,13 @@ qint64 SessionTitleIndex::cacheChangeToken(QSqlDatabase& database) {
     // adapters resolve through that column.
     QStringList selected{titleColumn, pathColumn};
     const QString identityColumn = QString::fromLatin1(cache.identityColumn);
-    if (!identityColumn.isEmpty() && columns.contains(identityColumn)) {
+    if (!identityColumn.isEmpty() && columns->contains(identityColumn)) {
       selected.append(identityColumn);
     }
     QSqlQuery digest(database);
     if (!digest.exec(QStringLiteral("SELECT %1 FROM %2 ORDER BY %1")
                          .arg(selected.join(QStringLiteral(", ")), table))) {
-      continue;
+      return 0;
     }
     digestHash.addData(table.toUtf8());
     while (digest.next()) {
@@ -147,6 +152,7 @@ qint64 SessionTitleIndex::cacheChangeToken(QSqlDatabase& database) {
         digestHash.addData(QByteArray::number(value.size()) + ':' + value);
       }
     }
+    if (digest.lastError().isValid()) return 0;
   }
   return static_cast<qint64>(qFromBigEndian<quint64>(digestHash.result().constData()) & 0x7fffffffffffffffULL);
 }
@@ -166,18 +172,20 @@ bool SessionTitleIndex::refresh(QSqlDatabase& database) {
   while (exists.next()) {
     tables.insert(exists.value(0).toString());
   }
+  if (exists.lastError().isValid()) return false;
   for (const CacheSpec& cache : kCaches) {
     const QString table = QString::fromLatin1(cache.table);
     if (!tables.contains(table)) {
       continue;
     }
-    const QStringList columns = columnsOf(database, table);
-    if (!columns.contains(QString::fromLatin1(cache.titleColumn)) ||
-        !columns.contains(QString::fromLatin1(cache.pathColumn))) {
+    const auto columns = columnsOf(database, table);
+    if (!columns) return false;
+    if (!columns->contains(QString::fromLatin1(cache.titleColumn)) ||
+        !columns->contains(QString::fromLatin1(cache.pathColumn))) {
       continue;
     }
     const QString identityColumn = QString::fromLatin1(cache.identityColumn);
-    const bool hasIdentity = !identityColumn.isEmpty() && columns.contains(identityColumn);
+    const bool hasIdentity = !identityColumn.isEmpty() && columns->contains(identityColumn);
     QStringList selected{QString::fromLatin1(cache.titleColumn),
                          QString::fromLatin1(cache.pathColumn)};
     if (hasIdentity) {
@@ -211,6 +219,7 @@ bool SessionTitleIndex::refresh(QSqlDatabase& database) {
         }
       }
     }
+    if (query.lastError().isValid()) return false;
   }
   m_entries = entries;
   m_identities = identities;

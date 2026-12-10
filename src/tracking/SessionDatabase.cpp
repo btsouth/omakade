@@ -80,6 +80,9 @@ bool ensureSchema(QSqlDatabase& database) {
   if (!query.exec(QStringLiteral(
           "CREATE INDEX IF NOT EXISTS play_sessions_path ON play_sessions(game_path)")))
     return false;
+  if (!query.exec(QStringLiteral(
+          "CREATE INDEX IF NOT EXISTS play_sessions_open ON play_sessions(id) WHERE ended_at = 0")))
+    return false;
   if (!query.exec(
           QStringLiteral("CREATE TABLE IF NOT EXISTS play_baselines (game_path TEXT PRIMARY "
                          "KEY, baseline_seconds INTEGER NOT NULL DEFAULT 0, captured_at "
@@ -738,31 +741,27 @@ bool lowerObservedWatermark(QSqlDatabase& database, const QString& gamePath, qin
   return query.exec();
 }
 
-QHash<QString, qint64> trackedSecondsByPath(QSqlDatabase& database) {
-  QHash<QString, qint64> totals;
+PlayStats playStatsByPath(QSqlDatabase& database) {
+  PlayStats stats;
   QSqlQuery query(database);
-  if (!query.exec(
-          QStringLiteral("SELECT game_path, SUM(seconds) FROM play_sessions GROUP BY game_path"))) {
-    return totals;
-  }
+  if (!query.exec(QStringLiteral(
+          "SELECT game_path, SUM(seconds), MAX(COALESCE(NULLIF(ended_at, 0), started_at)) "
+          "FROM play_sessions GROUP BY game_path")))
+    return stats;
   while (query.next()) {
-    totals.insert(query.value(0).toString(), query.value(1).toLongLong());
+    const QString path = query.value(0).toString();
+    stats.trackedSeconds.insert(path, query.value(1).toLongLong());
+    stats.lastPlayed.insert(path, query.value(2).toLongLong());
   }
-  return totals;
+  return stats;
+}
+
+QHash<QString, qint64> trackedSecondsByPath(QSqlDatabase& database) {
+  return playStatsByPath(database).trackedSeconds;
 }
 
 QHash<QString, qint64> lastPlayedByPath(QSqlDatabase& database) {
-  QHash<QString, qint64> lastPlayed;
-  QSqlQuery query(database);
-  if (!query.exec(QStringLiteral(
-          "SELECT game_path, MAX(COALESCE(NULLIF(ended_at, 0), started_at)) FROM play_sessions "
-          "GROUP BY game_path"))) {
-    return lastPlayed;
-  }
-  while (query.next()) {
-    lastPlayed.insert(query.value(0).toString(), query.value(1).toLongLong());
-  }
-  return lastPlayed;
+  return playStatsByPath(database).lastPlayed;
 }
 
 void captureBaseline(QSqlDatabase& database, const QString& gamePath, qint64 importedSeconds,
@@ -867,7 +866,12 @@ ImportWatermark observeImport(QSqlDatabase& database, const QString& gamePath,
     // to record, and no need to read anything else.
     return watermark;
   }
-  const qint64 trackedSeconds = trackedSecondsByPath(database).value(gamePath, 0);
+  QSqlQuery total(database);
+  total.prepare(QStringLiteral("SELECT COALESCE(SUM(seconds), 0) FROM play_sessions "
+                               "WHERE game_path = ?"));
+  total.addBindValue(gamePath);
+  const qint64 trackedSeconds = total.exec() && total.next() ? total.value(0).toLongLong() : 0;
+  total.finish();
   // A first observation captures the baseline the sources display today, so an
   // upgrade cannot move a number by itself.
   if (watermark.importedSeconds < 0) {
