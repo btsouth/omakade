@@ -1,17 +1,9 @@
 #include "guide/InGameGuide.h"
-#include "achievements/AchievementModel.h"
-#include "achievements/XodusAchievementsService.h"
 #include "guide/GuidePayload.h"
 #include "guide/GuideAnr.h"
-#include "gamemode/GameModeDesktop.h"
-#include "gamemode/GameModeSession.h"
-#include "library/GameRoles.h"
-#include "library/UnifiedGameModel.h"
-#include "launch/GameLauncher.h"
 #include "launch/RetroArchHome.h"
-#include "sources/steam/SteamScanner.h"
 #include "sources/steam/ValveKeyValues.h"
-#include "sources/xodus/XodusScanner.h"
+#include "tracking/HyprlandEval.h"
 #include "tracking/PlaySessionStore.h"
 #include "tracking/ProcFs.h"
 #include "tracking/SessionStopper.h"
@@ -72,13 +64,39 @@ bool sessionLive(const QVariantMap& session) {
   return WindowSession::isWindowSession(session) ||
          ProcFs::processAlive(session.value("pid").toLongLong(), session.value("procStart").toLongLong());
 }
+bool acceptsAchievementIconUrl(const QUrl& url) {
+  const QString host = url.host().toLower();
+  return url.scheme() == QStringLiteral("https") &&
+         (host == QStringLiteral("steamcdn-a.akamaihd.net") ||
+          host == QStringLiteral("steamstatic.com") ||
+          host.endsWith(QStringLiteral(".steamstatic.com")) ||
+          host == QStringLiteral("media.retroachievements.org") ||
+          host == QStringLiteral("images-eds-ssl.xboxlive.com") ||
+          host == QStringLiteral("images-eds.xboxlive.com"));
+}
+
+QStringList discoverSteamRoots() {
+  const QString home = QDir::homePath();
+  const QStringList candidates = {
+      home + QStringLiteral("/.local/share/Steam"),
+      home + QStringLiteral("/.steam/steam"),
+      home + QStringLiteral("/.var/app/com.valvesoftware.Steam/data/Steam"),
+  };
+  QStringList roots;
+  for (const QString& candidate : candidates) {
+    if (QFileInfo::exists(candidate + QStringLiteral("/steamapps"))) {
+      const QString canonical = QFileInfo(candidate).canonicalFilePath();
+      roots.append(canonical.isEmpty() ? QDir::cleanPath(candidate) : canonical);
+    }
+  }
+  roots.removeDuplicates();
+  return roots;
+}
 } // namespace
 
-InGameGuide::InGameGuide(PlaySessionStore* sessions, UnifiedGameModel* library,
-                          GameModeSession* gameMode, HyprlandGameModeCompositor* compositor,
-                          GameLauncher* launcher, bool enabled, QObject* parent)
-    : QObject(parent), m_sessions(sessions), m_library(library), m_gameMode(gameMode),
-      m_launcher(launcher), m_compositor(compositor), m_enabled(enabled) {
+InGameGuide::InGameGuide(PlaySessionStore* sessions, HostCallbacks host, bool enabled,
+                          QObject* parent)
+    : QObject(parent), m_sessions(sessions), m_host(std::move(host)), m_enabled(enabled) {
   m_socketPath = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
                  QStringLiteral("/omakade-guide-%1").arg(::getuid());
   m_server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -190,7 +208,7 @@ void InGameGuide::refreshGame() {
     QVariantMap chosen, metadata;
     const auto focusedPid = active.value("pid").toInteger();
     auto sessions = m_sessions ? m_sessions->nowPlaying() : QVariantList{};
-    if (m_launcher) sessions.append(m_launcher->trackedGames());
+    if (m_host.trackedGames) sessions.append(m_host.trackedGames());
     for (const auto& value : sessions) {
       const auto candidate = value.toMap();
       const bool focused = WindowSession::isWindowSession(candidate)
@@ -199,22 +217,8 @@ void InGameGuide::refreshGame() {
       if (focused) { chosen = candidate; break; }
     }
     if (chosen.isEmpty() && !sessions.isEmpty()) chosen = sessions.first().toMap();
-    if (m_library && !chosen.isEmpty()) {
-      for (int row = 0; row < m_library->rowCount(); ++row) {
-        for (const auto& value : m_library->installations(row)) {
-          const auto installation = value.toMap();
-          if (installation.value("source") != chosen.value("source") ||
-              (installation.value("installPath") != chosen.value("path") && installation.value("appId") != chosen.value("path") &&
-               installation.value("appId") != chosen.value("appId") && installation.value("launchTarget") != chosen.value("path"))) continue;
-          const auto index = m_library->index(row);
-          for (const int role : {GameRoles::Title, GameRoles::CoverPath, GameRoles::HeroPath, GameRoles::LogoPath,
-                                GameRoles::PlaytimeSeconds, GameRoles::AchievementsTotal, GameRoles::AchievementsUnlocked, GameRoles::Tags})
-            metadata.insert(QString::fromUtf8(GameRoles::names().value(role)), index.data(role));
-          metadata.insert("appId", installation.value("appId"));
-          break;
-        }
-        if (!metadata.isEmpty()) break;
-      }
+    if (m_host.lookupMetadata && !chosen.isEmpty()) {
+      metadata = m_host.lookupMetadata(chosen);
     }
     GameModeWindow window;
     if (WindowSession::isWindowSession(chosen)) {
@@ -222,7 +226,7 @@ void InGameGuide::refreshGame() {
     } else if (focusedPid == chosen.value("pid").toLongLong()) {
       window.address = active.value("address").toString();
     }
-    setSnapshot(chosen, metadata, m_gameMode ? m_gameMode->sessionOutputName() : QString{}, window);
+    setSnapshot(chosen, metadata, m_host.sessionOutputName ? m_host.sessionOutputName() : QString{}, window);
   };
   connect(process, &QProcess::finished, this, [complete](int code, QProcess::ExitStatus status) { complete(code == 0 && status == QProcess::NormalExit); });
   connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) { if (error == QProcess::FailedToStart) complete(false); });
@@ -306,7 +310,7 @@ QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& pa
       const auto iconPath = query.value(3).toString();
       const QUrl iconUrl(query.value(2).toString());
       if (!iconPath.isEmpty() && QFileInfo::exists(iconPath)) item.insert("icon", QUrl::fromLocalFile(iconPath).toString());
-      else if (AchievementModel::acceptsIconUrl(iconUrl)) item.insert("icon", iconUrl.toString());
+      else if (acceptsAchievementIconUrl(iconUrl)) item.insert("icon", iconUrl.toString());
       const auto time = query.value(5).toLongLong();
       if (unlocked && time > 0) item.insert("when", QLocale().toString(QDateTime::fromSecsSinceEpoch(time).date(), QStringLiteral("d MMM yyyy")));
       items.append(item);
@@ -319,8 +323,10 @@ QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& pa
 // the library's game ID, and Xbox under the key XodusAchievementsService writes.
 static QString achievementKey(const QString& source, const QVariantMap& metadata) {
   const auto id = metadata.value("appId").toString();
-  if (source == QStringLiteral("Xodus Nexus"))
-    return XodusScanner::validGameId(id) ? XodusAchievementsService::cacheKey(id) : QString{};
+  if (source == QStringLiteral("Xodus Nexus")) {
+    static const QRegularExpression validXodusId(QStringLiteral("^[a-f0-9]{16}$"));
+    return validXodusId.match(id).hasMatch() ? QStringLiteral("xodus:") + id : QString{};
+  }
   if (source == QStringLiteral("RetroArch")) return id;
   return GuideArt::appId(source, metadata);
 }
@@ -491,7 +497,7 @@ void InGameGuide::setContext(const QJsonObject& context) {
 void InGameGuide::reopen(const QString& node) {
   if (showing() || !hasGame() || !usable()) return;
   const auto address = gameWindow(m_session).address;
-  if (!HyprlandGameModeCompositor::validAddress(address)) return;
+  if (!HyprlandEval::validAddress(address)) return;
   // The library is mapped again and takes focus some time after the resume. Keep putting the
   // game in front, the way closing the guide does, until Hyprland reports it active and it
   // stays there; only then open the guide over it.
@@ -513,7 +519,7 @@ void InGameGuide::reopen(const QString& node) {
     for (const auto& value : QJsonDocument::fromJson(hyprctl({"-j", "clients"})).array()) {
       const auto client = value.toObject();
       if (pid > 0 && client.value("pid").toInteger() == pid && client.value("fullscreen").toInt() != 0 &&
-          HyprlandGameModeCompositor::validAddress(client.value("address").toString())) {
+          HyprlandEval::validAddress(client.value("address").toString())) {
         address = client.value("address").toString(); break;
       }
     }
@@ -524,7 +530,7 @@ void InGameGuide::reopen(const QString& node) {
         continue;
       }
       stable = 0;
-      hyprctl({"eval", "hl.dispatch(hl.dsp.focus({window=" + HyprlandGameModeCompositor::luaString("address:" + address) + "}))"});
+      hyprctl({"eval", "hl.dispatch(hl.dsp.focus({window=" + HyprlandEval::luaString("address:" + address) + "}))"});
     }
     return -1;
   }));
@@ -553,9 +559,9 @@ void InGameGuide::restoreWindow(std::function<void(bool)> done) {
       const auto client = value.toObject();
       if (client.value("pid").toInteger() == game.value("pid").toLongLong() && client.value("address").toString() == window.address) matches = true;
     }
-    if (!matches || !HyprlandGameModeCompositor::validAddress(window.address)) return false;
+    if (!matches || !HyprlandEval::validAddress(window.address)) return false;
     QProcess focus; focus.setProcessEnvironment(environment);
-    focus.start("hyprctl", {"eval", "hl.dispatch(hl.dsp.focus({window=" + HyprlandGameModeCompositor::luaString("address:" + window.address) + "}))"});
+    focus.start("hyprctl", {"eval", "hl.dispatch(hl.dsp.focus({window=" + HyprlandEval::luaString("address:" + window.address) + "}))"});
     if (!focus.waitForFinished(1000)) { focus.kill(); focus.waitForFinished(); return false; }
     return focus.exitStatus() == QProcess::NormalExit && focus.exitCode() == 0 && focus.readAllStandardOutput().trimmed() == "ok";
   }));
@@ -582,10 +588,10 @@ void InGameGuide::finishClose(bool hide) {
   if (hadGuide && m_restoreFocus && !m_session.isEmpty()) {
     const auto game = m_session;
     QTimer::singleShot(100, this, [this, game] {
-      if (m_opened || m_opening || (m_gameMode && m_gameMode->parked()) || !sessionLive(game)) return;
+      if (m_opened || m_opening || (m_host.gameModeParked && m_host.gameModeParked()) || !sessionLive(game)) return;
       const auto window = gameWindow(game);
       if (window.valid()) {
-        if (m_compositor) m_compositor->focusWindow(window.address);
+        if (m_host.focusWindow) m_host.focusWindow(window.address);
         else restoreWindow([](bool) {});
       }
     });
@@ -754,7 +760,7 @@ void InGameGuide::hintSteamChords() {
     else notifySteamChords();
   });
   watcher->setFuture(QtConcurrent::run([roots = m_steamRoots] {
-    return steamGuideChords(roots.isEmpty() ? SteamScanner::discoverSteamRoots() : roots);
+    return steamGuideChords(roots.isEmpty() ? discoverSteamRoots() : roots);
   }));
 }
 

@@ -1,9 +1,8 @@
 #include "guide/ResidentGuide.h"
 #include "tracking/AppNotify.h"
-#include "app/AppSettings.h"
 #include "guide/GuideClient.h"
 #include "guide/GuideEnvironment.h"
-#include "gamemode/GameModeDesktop.h"
+#include "tracking/HyprlandEval.h"
 #include "tracking/SessionDatabase.h"
 #include "tracking/EpicGames.h"
 #include "tracking/SteamInstalls.h"
@@ -29,6 +28,39 @@
 #include <chrono>
 
 namespace {
+bool homeButtonOpensGuide() {
+  const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
+                       QStringLiteral("/omakade/config.toml");
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return true;
+  static const QRegularExpression off(QStringLiteral("(?m)^home_button_opens_guide\\s*=\\s*false\\s*$"));
+  return !off.match(QString::fromUtf8(file.readAll())).hasMatch();
+}
+
+// Fast stat-only parent PID table for process-tree ancestry checks without reading cmdline/exe/environ.
+QHash<qint64, qint64> readParentPids() {
+  QHash<qint64, qint64> parents;
+  QDir procDir(QStringLiteral("/proc"));
+  for (const QString& entry : procDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    bool ok = false;
+    const qint64 pid = entry.toLongLong(&ok);
+    if (!ok || pid <= 0) continue;
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(entry));
+    if (!stat.open(QIODevice::ReadOnly)) continue;
+    const QByteArray raw = stat.read(512);
+    const qsizetype closeParen = raw.lastIndexOf(')');
+    if (closeParen < 0 || closeParen + 2 >= raw.size()) continue;
+    // After ") ": state ppid ...
+    const QList<QByteArray> fields = raw.mid(closeParen + 2).split(' ');
+    if (fields.size() >= 2) {
+      bool ppidOk = false;
+      const qint64 ppid = fields.at(1).toLongLong(&ppidOk);
+      if (ppidOk && ppid > 0) parents.insert(pid, ppid);
+    }
+  }
+  return parents;
+}
+
 QJsonArray sessionIdentities(const QJsonArray& sessions) {
   QJsonArray result;
   for (const auto& value : sessions) { auto session = value.toObject(); session.remove("elapsedSeconds"); result.append(session); }
@@ -116,8 +148,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
       }
       const auto focused = active.value("pid").toInteger();
       if (result.session.isEmpty() && !candidates.isEmpty()) {
-        QHash<qint64, qint64> parents;
-        for (const auto& process : ProcFs::listProcesses()) parents.insert(process.pid, process.parentPid);
+        const QHash<qint64, qint64> parents = readParentPids();
         result.session = ResidentGuide::processSession(candidates, clients, focused,
                                                        &ResidentGuide::readWindowProcess,
                                                        &ProcFs::processAlive, &ResidentGuide::isLauncherPid,
@@ -222,7 +253,7 @@ bool calmDesktop(const QProcessEnvironment& environment, const QJsonArray& publi
 }
 }
 
-ResidentGuide::ResidentGuide(QObject* parent) : QObject(parent), m_guide(nullptr, nullptr, nullptr, nullptr, nullptr, true) {
+ResidentGuide::ResidentGuide(QObject* parent) : QObject(parent), m_guide(nullptr, InGameGuide::HostCallbacks{}, true) {
   const auto paths = GuidePlugin::defaultPaths(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
       QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation), QCoreApplication::applicationDirPath());
   m_guide.setPluginPaths(paths);
@@ -347,7 +378,7 @@ void ResidentGuide::launch(const QString& argument) {
   });
   connect(process, &QProcess::errorOccurred, process, [process] { process->deleteLater(); });
   QTimer::singleShot(2000, process, [process] { process->kill(); });
-  process->start("hyprctl", {"eval", "hl.exec_cmd(" + HyprlandGameModeCompositor::luaString(command) + ")"});
+  process->start("hyprctl", {"eval", "hl.exec_cmd(" + HyprlandEval::luaString(command) + ")"});
 }
 QJsonObject ResidentGuide::command(const QJsonObject& data) {
   const auto action = data.value("action").toString();
@@ -399,7 +430,7 @@ QJsonObject ResidentGuide::command(const QJsonObject& data) {
     // place and back. Over a game in view it opens the guide, even while Game Mode is
     // parked, as when the game was started from the desktop.
     const bool controller = action == "shortcut" && !data.value("node").toString().isEmpty();
-    const bool guideHome = AppSettings::homeButtonOpensGuideAt(AppSettings::defaultPath());
+    const bool guideHome = homeButtonOpensGuide();
     if (controller && guideHome && !m_guide.showing() && !m_guide.hasGame()) return {{"result", "fullscreen"}};
     // No game, a disabled plugin, a parked Game Mode session with its game out of view or
     // the 1.15 setting: the shortcut does what it did in 1.15.

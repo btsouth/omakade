@@ -106,10 +106,31 @@ target_link_libraries(omakade_guide_runtime PUBLIC omakade_guide omakade_trackin
 qt_add_executable(omakade-guide-guard)
 target_link_libraries(omakade-guide-guard PRIVATE omakade_guide_runtime)
 
+# Resident in-game guide backend shared by omakade-sessiond and omakade without pulling
+# GUI-only dependencies (Qt6::Quick, LayerShellQt, SDL3, libsecret, libzip, libzstd, OpenSSL)
+# into the always-running background daemon.
+add_library(omakade_guide_resident STATIC)
+target_include_directories(omakade_guide_resident PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(omakade_guide_resident PUBLIC
+  omakade_guide_runtime
+  omakade_tracking
+  Qt6::Concurrent
+  Qt6::Core
+  Qt6::Gui
+  Qt6::Network
+  Qt6::Sql
+)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_options(omakade_guide_resident PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+target_link_libraries(omakade-sessiond PRIVATE omakade_guide_resident)
+
 add_library(omakade_core STATIC)
 
 target_include_directories(omakade_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(omakade_core PUBLIC
+  omakade_guide_resident
   omakade_guide_runtime
   omakade_tracking
   LayerShellQt::Interface
@@ -129,8 +150,6 @@ target_link_libraries(omakade_core PUBLIC
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(omakade_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-
-target_link_libraries(omakade-sessiond PRIVATE omakade_core)
 
 # The window: its composition, the QML module and the bundled resources. A library so the
 # shipped omakade binary and the omakade-uitest harness (src/selftest) run the same app.
@@ -210,13 +229,36 @@ set_target_properties(${omakade_executables} PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  foreach(omakade_target omakade_tracking omakade_guide omakade_guide_runtime omakade_core omakade_app ${omakade_executables})
+  foreach(omakade_target omakade_tracking omakade_guide omakade_guide_runtime omakade_guide_resident omakade_core omakade_app ${omakade_executables})
     target_compile_options(${omakade_target} PRIVATE -ffunction-sections -fdata-sections)
   endforeach()
   foreach(omakade_bin ${omakade_executables})
     target_link_options(${omakade_bin} PRIVATE -Wl,--gc-sections -Wl,--as-needed)
   endforeach()
 endif()
+
+# Precompile common Qt Core/SQL headers to speed up clean and incremental builds of omakade_core.
+target_precompile_headers(omakade_core PRIVATE
+  <QDateTime>
+  <QDir>
+  <QFile>
+  <QFileInfo>
+  <QHash>
+  <QJsonArray>
+  <QJsonDocument>
+  <QJsonObject>
+  <QList>
+  <QObject>
+  <QRegularExpression>
+  <QSet>
+  <QSqlDatabase>
+  <QSqlQuery>
+  <QString>
+  <QStringList>
+  <QVariant>
+  <QVariantMap>
+  <QVector>
+)
 
 add_subdirectory(achievements)
 add_subdirectory(app)

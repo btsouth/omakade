@@ -1,7 +1,9 @@
 # Keep the release source tarball (git archive) to what a build, its tests and
 # the installed docs need, including the README's screenshots. The website, demo
-# videos and desktop preview tools stay in the repository only.
+# videos, desktop preview tools and unbundled PNG console masters stay in the
+# repository only (the bundled WebP cards in resources/consoles/cards/ ship).
 /.gitattributes export-ignore
+/resources/consoles/*.png export-ignore
 /docs/assets/*.mp4 export-ignore
 /docs/index.html export-ignore
 /docs/styles.css export-ignore

@@ -18,6 +18,20 @@ qt_add_executable(omakade_core_tests
 target_compile_definitions(omakade_core_tests PRIVATE
   OMAKADE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   OMAKADE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+target_precompile_headers(omakade_core_tests PRIVATE
+  <QDir>
+  <QFile>
+  <QFileInfo>
+  <QJsonArray>
+  <QJsonDocument>
+  <QJsonObject>
+  <QSqlDatabase>
+  <QSqlQuery>
+  <QString>
+  <QStringList>
+  <QTemporaryDir>
+  <QtTest>
+)
 
 add_test(NAME omakade_details_recovery_isolation COMMAND ${CMAKE_COMMAND}
   -DOMAKADE=$<TARGET_FILE:omakade-uitest>
