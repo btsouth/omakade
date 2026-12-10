@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <utility>
 #include <QRandomGenerator>
 #include <QUuid>
 #include <QRegularExpression>
@@ -29,16 +30,21 @@ int sortRoleFor(LibraryFilterModel::SortMode mode) {
   }
 }
 
+// How many games the Recent view holds: the ones played last, not every game ever played.
+constexpr int kRecentGames = 50;
+
+bool gameIsInstalled(const QModelIndex& index) {
+  // Matches availability filtering: a source without an Installed role is installed.
+  const QVariant value = index.data(GameRoles::Installed);
+  return !value.isValid() || value.toBool();
+}
+}
+
 // Text as a search compares it: case folded, accents and trademark signs dropped. Other
 // punctuation is a word break in `spaced` and dropped in `joined`, so "Spider-Man" is found
 // by both "spider man" and "spiderman", and "Marvel's", curly apostrophe or straight, by
 // "marvels" and "marvel's".
-struct SearchForms {
-  QString spaced;
-  QString joined;
-};
-
-SearchForms searchForms(const QString& text) {
+LibraryFilterModel::SearchForms LibraryFilterModel::searchForms(const QString& text) {
   QString plain = text;
   // Compatibility decomposition would spell the trademark sign out as the letters TM.
   for (const char16_t sign : {u'\u2122', u'\u2120', u'\u00AE', u'\u00A9'})
@@ -64,43 +70,6 @@ SearchForms searchForms(const QString& text) {
   return forms;
 }
 
-// The words of a query, each in the spaced form: punctuation inside a word, as in
-// "spider-man" or "zelda:breath", is a space there. Every word has to be found.
-QStringList searchWords(const QString& query) {
-  static const QRegularExpression whitespace(QStringLiteral("\\s+"));
-  QStringList words;
-  for (const QString& part : query.split(whitespace, Qt::SkipEmptyParts)) {
-    const QString word = searchForms(part).spaced;
-    if (!word.isEmpty() && !words.contains(word))
-      words.append(word);
-  }
-  return words;
-}
-
-// A word is found run together, as "spiderman" finds "Spider-Man", or, when punctuation
-// split it, as its pieces, as "zelda:breath" finds "Zelda: Breath of the Wild".
-bool searchWordFound(const SearchForms& forms, const QString& word) {
-  const auto found = [&forms](const QString& text) {
-    return forms.joined.contains(text) || forms.spaced.contains(text);
-  };
-  if (found(QString(word).remove(QLatin1Char(' '))))
-    return true;
-  if (!word.contains(QLatin1Char(' ')))
-    return false;
-  const QStringList pieces = word.split(QLatin1Char(' '), Qt::SkipEmptyParts);
-  return std::all_of(pieces.cbegin(), pieces.cend(), found);
-}
-
-// How many games the Recent view holds: the ones played last, not every game ever played.
-constexpr int kRecentGames = 50;
-
-bool gameIsInstalled(const QModelIndex& index) {
-  // Matches availability filtering: a source without an Installed role is installed.
-  const QVariant value = index.data(GameRoles::Installed);
-  return !value.isValid() || value.toBool();
-}
-}
-
 LibraryFilterModel::LibraryFilterModel(QObject* parent)
     : QSortFilterProxyModel(parent), m_cardSystems(ConsoleCatalog::defaultCardSystems()) {
   setDynamicSortFilter(true);
@@ -108,82 +77,116 @@ LibraryFilterModel::LibraryFilterModel(QObject* parent)
   sort(0);
 }
 
-void LibraryFilterModel::refreshFilteredRows(bool hiddenChanged) {
+void LibraryFilterModel::refreshFilteredRows() {
   const bool hadConsoleCards = hasConsoleCards();
   beginFilterChange();
   recountSystems();
   endFilterChange(Direction::Rows);
-  emit metadataOptionsChanged();
-  if (hiddenChanged)
-    refreshLibrarySources();
   if (hadConsoleCards != hasConsoleCards())
     emit consoleNavigationChanged();
 }
 
+bool LibraryFilterModel::affectsActiveFilters(const QList<int>& roles) const {
+  return (roles.contains(GameRoles::Hidden) && (!m_showHidden || m_mode == Mode::Hidden)) ||
+         (m_mode == Mode::Favorites && roles.contains(GameRoles::Favorite)) ||
+         (m_mode == Mode::Recent && roles.contains(GameRoles::Recent)) ||
+         (m_availability != Availability::AllGames && roles.contains(GameRoles::Installed)) ||
+         (!m_searchText.isEmpty() && (roles.contains(GameRoles::Title) ||
+                                      roles.contains(GameRoles::Subtitle) ||
+                                      roles.contains(GameRoles::Tags))) ||
+         (!m_completionFilter.isEmpty() && roles.contains(GameRoles::CompletionStatus)) ||
+         (!m_collectionFilter.isEmpty() && roles.contains(GameRoles::Collections)) ||
+         (!m_tagFilter.isEmpty() && roles.contains(GameRoles::Tags)) ||
+         (!m_genreFilter.isEmpty() && roles.contains(GameRoles::Genres)) ||
+         (!m_decadeFilter.isEmpty() && roles.contains(GameRoles::Year)) ||
+         reviewFilterAffected(roles);
+}
+
+bool LibraryFilterModel::reviewFilterAffected(const QList<int>& roles) const {
+  if (m_reviewFilter.isEmpty())
+    return false;
+  if (roles.contains(GameRoles::ReviewReasons) || roles.contains(GameRoles::ReasonDetails))
+    return true;
+  if (m_reviewFilter == QStringLiteral("duplicates"))
+    return roles.contains(GameRoles::Title);
+  if (m_reviewFilter == QStringLiteral("either"))
+    return roles.contains(GameRoles::CoverPath) || roles.contains(GameRoles::NeedsIdentification);
+  if (m_reviewFilter == QStringLiteral("artwork"))
+    return roles.contains(GameRoles::CoverPath);
+  if (m_reviewFilter == QStringLiteral("identification"))
+    return roles.contains(GameRoles::NeedsIdentification);
+  return roles.contains(GameRoles::Installed);
+}
+
 void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
-  if (sourceModel() != nullptr) {
+  if (source == sourceModel())
+    return;
+  if (sourceModel() != nullptr)
     disconnect(sourceModel(), nullptr, this, nullptr);
-  }
+
   clearSelection();
+  m_searchCache.clear();
+  if (source != nullptr) {
+    // Invalidate before Qt asks filterAcceptsRow about the changed or remapped rows.
+    const auto clearCache = [this] { m_searchCache.clear(); };
+    connect(source, &QAbstractItemModel::modelReset, this, clearCache);
+    connect(source, &QAbstractItemModel::rowsInserted, this, clearCache);
+    connect(source, &QAbstractItemModel::rowsRemoved, this, clearCache);
+    connect(source, &QAbstractItemModel::rowsMoved, this, clearCache);
+    connect(source, &QAbstractItemModel::layoutChanged, this, clearCache);
+    connect(source, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex& first, const QModelIndex& last, const QList<int>& roles) {
+      if (!roles.isEmpty() && !roles.contains(GameRoles::Title) &&
+          !roles.contains(GameRoles::Subtitle) && !roles.contains(GameRoles::Tags))
+        return;
+      if (!first.isValid() || !last.isValid()) {
+        m_searchCache.clear();
+        return;
+      }
+      for (int row = first.row(); row <= last.row() && row < m_searchCache.size(); ++row)
+        m_searchCache[row].reset();
+    });
+  }
   QSortFilterProxyModel::setSourceModel(source);
   if (source != nullptr) {
     connect(source, &QAbstractItemModel::modelReset, this, &LibraryFilterModel::rebuildProxy);
-    connect(source, &QAbstractItemModel::dataChanged, this,
-            [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
-              const QList<int> metadataRoles{GameRoles::CoverPath, GameRoles::Rating,
-                  GameRoles::RatingCount, GameRoles::Popularity, GameRoles::Genres, GameRoles::Year,
-                  GameRoles::NeedsIdentification};
-              if (!roles.isEmpty() && m_genreFilter.isEmpty() && m_decadeFilter.isEmpty() &&
-                  m_reviewFilter.isEmpty() &&
-                  std::all_of(roles.cbegin(), roles.cend(),
-                              [&metadataRoles](int role) { return metadataRoles.contains(role); })) {
-                // Without a genre/year/review filter these updates cannot change portal
-                // membership. Qt updates changed rows and the active sort itself.
-                if (roles.contains(GameRoles::Genres) || roles.contains(GameRoles::Year))
-                  emit metadataOptionsChanged();
-                return;
-              }
-              const QList<int> filters{
-                  GameRoles::Title,     GameRoles::Subtitle,         GameRoles::Source,
-                  GameRoles::System,    GameRoles::IsPortal,         GameRoles::LinkedSources,
-                  GameRoles::Hidden,    GameRoles::Favorite,         GameRoles::Recent,
-                  GameRoles::Installed, GameRoles::CompletionStatus, GameRoles::Collections,
-                  GameRoles::Tags,      GameRoles::Genres,           GameRoles::Year,
-                  GameRoles::NeedsIdentification, GameRoles::ReviewReasons, GameRoles::ReasonDetails};
-              if (roles.isEmpty() || roles.contains(GameRoles::System) ||
-                  roles.contains(GameRoles::Source) || roles.contains(GameRoles::IsPortal) ||
-                  roles.contains(GameRoles::LinkedSources)) {
-                rebuildProxy();
-              } else if ((!m_reviewFilter.isEmpty() && roles.contains(GameRoles::CoverPath)) ||
-                         std::any_of(roles.cbegin(), roles.cend(),
-                                     [&filters](int role) { return filters.contains(role); })) {
-                // Metadata arrives one game at a time. Invalidating the full mapping here
-                // recreates visible delegates and briefly replaces all covers with placeholders.
-                refreshFilteredRows(roles.contains(GameRoles::Hidden));
-              } else if (roles.contains(GameRoles::LastPlayed) && m_mode == Mode::Recent &&
-                         !m_lastPlayedRefreshQueued) {
-                // Only Recent filters by when a game was played: it holds the last ones played.
-                // A playtime refresh reports every game of a source one row at a time, so the
-                // rows are looked at once after the whole refresh, not once for each game.
-                m_lastPlayedRefreshQueued = true;
-                QMetaObject::invokeMethod(this, [this] {
-                  m_lastPlayedRefreshQueued = false;
-                  if (m_mode == Mode::Recent)
-                    refreshFilteredRows(false);
-                }, Qt::QueuedConnection);
-              }
-            });
     connect(source, &QAbstractItemModel::rowsInserted, this, &LibraryFilterModel::rebuildProxy);
     connect(source, &QAbstractItemModel::rowsRemoved, this, &LibraryFilterModel::rebuildProxy);
+    connect(source, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+      if (roles.isEmpty() || roles.contains(GameRoles::System) ||
+          roles.contains(GameRoles::Source) || roles.contains(GameRoles::IsPortal) ||
+          roles.contains(GameRoles::LinkedSources)) {
+        rebuildProxy();
+        return;
+      }
+      if (affectsActiveFilters(roles)) {
+        refreshFilteredRows();
+      } else if (m_mode == Mode::Recent && roles.contains(GameRoles::LastPlayed) &&
+                 !m_lastPlayedRefreshQueued) {
+        // A playtime refresh can report many played times one row at a time.
+        // Explicit launches also report Recent and refresh the cutoff immediately.
+        m_lastPlayedRefreshQueued = true;
+        QMetaObject::invokeMethod(this, [this] {
+          m_lastPlayedRefreshQueued = false;
+          if (m_mode == Mode::Recent) {
+            refreshFilteredRows();
+            emit metadataOptionsChanged();
+          }
+        }, Qt::QueuedConnection);
+      }
+      const bool hiddenChanged = roles.contains(GameRoles::Hidden);
+      if (hiddenChanged && !m_showHidden && m_mode != Mode::Hidden)
+        refreshLibrarySources();
+      if (hiddenChanged || roles.contains(GameRoles::Genres) || roles.contains(GameRoles::Year))
+        emit metadataOptionsChanged();
+    });
   }
   rebuildProxy();
   if (auto* games = qobject_cast<UnifiedGameModel*>(source)) {
     connect(games, &QAbstractItemModel::modelReset, this, &LibraryFilterModel::reconcileSelection);
     connect(games, &UnifiedGameModel::savedFiltersChanged, this, &LibraryFilterModel::savedFiltersChanged);
     connect(games, &UnifiedGameModel::collectionsChanged, this, [this] {
-      beginFilterChange();
-      recountSystems();
-      endFilterChange(Direction::Rows);
       emit organizationNamesChanged();
       emit savedFiltersChanged();
     });
@@ -399,8 +402,7 @@ bool LibraryFilterModel::applyFilterState(const QVariantMap& state) {
   if (!validFilterState(state))
     return false;
   // Change the full query before invalidating so observers never see a partially applied view.
-  m_searchText = state.value("search").toString();
-  m_searchWords = searchWords(m_searchText);
+  updateSearchWords(state.value("search").toString());
   m_mode = Mode(state.value("mode").toInt());
   m_sortMode = SortMode(state.value("sort").toInt());
   m_availability = Availability(state.value("availability").toInt());
@@ -946,12 +948,30 @@ void LibraryFilterModel::setSearchText(const QString& value) {
     return;
   }
 
-  m_searchText = normalized;
-  m_searchWords = searchWords(normalized);
+  updateSearchWords(normalized);
   beginFilterChange();
   recountSystems();
   endFilterChange(Direction::Rows);
   emit searchTextChanged();
+}
+
+void LibraryFilterModel::updateSearchWords(const QString& text) {
+  m_searchText = text;
+  static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+  m_searchWords.clear();
+  QSet<QString> seen;
+  for (const QString& part : text.split(whitespace, Qt::SkipEmptyParts)) {
+    const QString spaced = searchForms(part).spaced;
+    if (spaced.isEmpty() || seen.contains(spaced))
+      continue;
+    seen.insert(spaced);
+    SearchWord word{spaced, {}};
+    if (spaced.contains(QLatin1Char(' '))) {
+      word.joined.remove(QLatin1Char(' '));
+      word.pieces = spaced.split(QLatin1Char(' '));
+    }
+    m_searchWords.append(std::move(word));
+  }
 }
 
 LibraryFilterModel::Mode LibraryFilterModel::mode() const { return m_mode; }
@@ -1267,10 +1287,11 @@ bool LibraryFilterModel::matchesGameFilters(const QModelIndex& sourceIndex) cons
   if (!m_genreFilter.isEmpty() &&
       !containsCaseInsensitive(sourceIndex.data(GameRoles::Genres).toStringList(), m_genreFilter))
     return false;
-  const int year = sourceIndex.data(GameRoles::Year).toInt();
-  if (!m_decadeFilter.isEmpty() &&
-      (year <= 0 || QString::number(year / 10 * 10) + "s" != m_decadeFilter))
-    return false;
+  if (!m_decadeFilter.isEmpty()) {
+    const int year = sourceIndex.data(GameRoles::Year).toInt();
+    if (year <= 0 || QString::number(year / 10 * 10) + "s" != m_decadeFilter)
+      return false;
+  }
   if (!m_platformFilter.isEmpty() && platformFor(sourceIndex) != m_platformFilter)
     return false;
 
@@ -1278,19 +1299,29 @@ bool LibraryFilterModel::matchesGameFilters(const QModelIndex& sourceIndex) cons
     return true;
   }
 
-  const QString title = sourceIndex.data(GameRoles::Title).toString();
-  const QString subtitle = sourceIndex.data(GameRoles::Subtitle).toString();
-  const QString tags = sourceIndex.data(GameRoles::Tags).toStringList().join(QLatin1Char(' '));
   // A query of punctuation alone has no words, so it is looked for as typed.
   if (m_searchWords.isEmpty()) {
-    return title.contains(m_searchText, Qt::CaseInsensitive) ||
-           subtitle.contains(m_searchText, Qt::CaseInsensitive) ||
-           tags.contains(m_searchText, Qt::CaseInsensitive);
+    return sourceIndex.data(GameRoles::Title).toString().contains(m_searchText, Qt::CaseInsensitive) ||
+           sourceIndex.data(GameRoles::Subtitle).toString().contains(m_searchText, Qt::CaseInsensitive) ||
+           sourceIndex.data(GameRoles::Tags).toStringList().join(QLatin1Char(' '))
+               .contains(m_searchText, Qt::CaseInsensitive);
   }
-  const SearchForms forms =
-      searchForms(title + QLatin1Char(' ') + subtitle + QLatin1Char(' ') + tags);
-  return std::all_of(m_searchWords.cbegin(), m_searchWords.cend(),
-                     [&forms](const QString& word) { return searchWordFound(forms, word); });
+
+  if (m_searchCache.size() != sourceModel()->rowCount())
+    m_searchCache.resize(sourceModel()->rowCount());
+  auto& cached = m_searchCache[sourceIndex.row()];
+  if (!cached) {
+    cached = searchForms(sourceIndex.data(GameRoles::Title).toString() + QLatin1Char(' ') +
+                         sourceIndex.data(GameRoles::Subtitle).toString() + QLatin1Char(' ') +
+                         sourceIndex.data(GameRoles::Tags).toStringList().join(QLatin1Char(' ')));
+  }
+  const auto found = [&cached](const QString& text) {
+    return cached->joined.contains(text) || cached->spaced.contains(text);
+  };
+  return std::all_of(m_searchWords.cbegin(), m_searchWords.cend(), [&found](const SearchWord& word) {
+    return found(word.joined) ||
+           (!word.pieces.isEmpty() && std::all_of(word.pieces.cbegin(), word.pieces.cend(), found));
+  });
 }
 
 bool LibraryFilterModel::lessThan(const QModelIndex& left, const QModelIndex& right) const {

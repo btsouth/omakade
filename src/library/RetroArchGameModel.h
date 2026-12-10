@@ -91,7 +91,9 @@ private:
   void pruneCoverCache();
   [[nodiscard]] QStringList coverLabels(const Game& game) const;
 
+  int rowForGameId(const QString& gameId) const;
   QVector<Game> m_games;
+  mutable QHash<QString, int> m_rowByGameId;
   QSqlDatabase m_database;
   QString m_connectionName;
   AppSettings* m_settings = nullptr;

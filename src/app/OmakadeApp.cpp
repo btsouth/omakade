@@ -520,6 +520,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     epicGames->setLaunchTarget([](const LauncherGameRecord& game) { return game.serial; });
     epicLibrary = epicGames.get();
     consolePortals = std::make_unique<ConsolePortalModel>();
+    consolePortals->beginBatchUpdate();
     consolePortals->addRomModel(retroArchGames.get());
     consolePortals->addRomModel(dolphinGames.get());
     consolePortals->addRomModel(ryujinxGames.get());
@@ -537,6 +538,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   }
   if (consolePortals != nullptr) {
     consolePortals->setCardSystems(preferences.cardSystems());
+    consolePortals->endBatchUpdate();
     QObject::connect(&preferences, &AppSettings::consoleLayoutsChanged, consolePortals.get(),
                      [&preferences, portals = consolePortals.get()] {
                        portals->setCardSystems(preferences.cardSystems());
@@ -553,6 +555,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   UnifiedGameModel unifiedGames(libraryDatabasePath);
   app.manualGames = &manualGames;
   app.unifiedGames = &unifiedGames;
+  unifiedGames.beginBatchUpdate();
   unifiedGames.addSourceModel(games.get());
   unifiedGames.addSourceModel(&manualGames);
   if (rommGames) unifiedGames.addSourceModel(rommGames.get());
@@ -620,6 +623,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     unifiedGames.addSourceModel(consolePortals.get());
   }
   const auto applySourcePreferences = [&] {
+    unifiedGames.beginBatchUpdate();
     unifiedGames.setSourceEnabled(QStringLiteral("Steam"), preferences.steamEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Lutris"), preferences.lutrisEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Heroic"), preferences.heroicEnabled());
@@ -643,8 +647,10 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     unifiedGames.setSourceEnabled(QStringLiteral("Battle.net"), preferences.battleNetEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Xodus Nexus"), preferences.xodusEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Epic Games"), preferences.epicEnabled());
+    unifiedGames.endBatchUpdate();
   };
   applySourcePreferences();
+  unifiedGames.endBatchUpdate();
   QObject::connect(&preferences, &AppSettings::sourcesChanged, &unifiedGames,
                    applySourcePreferences);
   if (!playKey.isEmpty()) {
@@ -823,7 +829,6 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     return EXIT_SUCCESS;
   }
   LibraryFilterModel library;
-  library.setSourceModel(&unifiedGames);
   // Migrate legacy master-off to Games without disabling explicit system overrides.
   if (!preferences.consolePortalsEnabled()) {
     preferences.setExpandConsoles(true);
@@ -835,6 +840,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   library.setConsoleExpandLimit(preferences.consoleExpandLimit());
   library.setExpandConsoles(preferences.expandConsoles());
   library.setSortMode(static_cast<LibraryFilterModel::SortMode>(preferences.librarySortMode()));
+  library.setSourceModel(&unifiedGames);
   QObject::connect(&preferences, &AppSettings::consoleLayoutsChanged, &library,
                    [&] {
                      library.setFixedCardSystems(preferences.fixedCardSystems());
@@ -967,7 +973,11 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   });
   launcher.setSetupDatabase(libraryDatabasePath.isEmpty() ? settingsPath + ".launch.sqlite3"
                                                           : libraryDatabasePath);
-  unifiedGames.setLaunchInspector([&launcher](const QVariantMap& game) { return launcher.inspect(game); });
+  unifiedGames.setLaunchInspector([&launcher](const QVariantMap& game) {
+    // UnifiedGameModel uses inspection only for sources with an emulator plan.
+    return GameLauncher::isEmulatorSourceName(game.value(QStringLiteral("source")).toString())
+               ? launcher.inspect(game) : QVariantMap{};
+  });
   unifiedGames.setLaunchSetupResolver([&launcher](const QVariantMap& installation) {
     return launcher.setupOverride(installation);
   });

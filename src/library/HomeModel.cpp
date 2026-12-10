@@ -11,25 +11,20 @@
 #include <QUuid>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <utility>
 
 namespace {
-// The fields that decide whether a game is on a shelf and where. Everything else a row carries
-// is only shown, so a change to it never needs the shelves rebuilt.
-QVariantList rankOf(const QVariantMap& game) {
-  if (game.isEmpty()) return {};
-  return {game.value("identity"), game.value("hidden"), game.value("available"),
-          game.value("lastPlayed"), game.value("genres"), game.value("system"),
-          game.value("source"), game.value("collections"), game.value("completionStatus"),
-          game.value("favorite"), game.value("rating")};
+QString keyFor(const QString& source, const QString& runner, const QString& appId) {
+  return QString::fromUtf8(
+      QJsonDocument(QJsonArray{source, runner, appId}).toJson(QJsonDocument::Compact));
+}
+
+QString keyFor(const QVariantMap& game) {
+  return keyFor(game.value("source").toString(), game.value("runner").toString(),
+                game.value("appId").toString());
 }
 } // namespace
 
-QString HomeModel::keyFor(const QVariantMap& game) {
-  return QString::fromUtf8(
-      QJsonDocument(QJsonArray{game.value("source").toString(), game.value("runner").toString(),
-                               game.value("appId").toString()})
-          .toJson(QJsonDocument::Compact));
-}
 HomeModel::HomeModel(UnifiedGameModel* games, const QString& path, QObject* parent)
     : QObject(parent), m_games(games), m_connection(QUuid::createUuid().toString()) {
   m_database = QSqlDatabase::addDatabase("QSQLITE", m_connection);
@@ -48,7 +43,7 @@ HomeModel::HomeModel(UnifiedGameModel* games, const QString& path, QObject* pare
     m_inFlight = false;
     const Shelves shelves = m_watcher.result();
     // A build finished in place since this one started describes a newer library.
-    if (shelves.generation == m_generation)
+    if (shelves.generation == m_generation && !m_cacheInvalid && !m_needsBuild)
       apply(shelves);
     if (m_rerun) {
       m_rerun = false;
@@ -103,65 +98,89 @@ void HomeModel::scheduleRefresh() {
     if (m_active) backgroundRefresh();
   });
 }
+HomeModel::CachedGame HomeModel::readRank(int row) const {
+  const auto index = m_games->index(row);
+  if (index.data(GameRoles::IsPortal).toBool())
+    return {};
+
+  CachedGame game;
+  game.source = index.data(GameRoles::Source).toString();
+  game.identity = keyFor(game.source, index.data(GameRoles::Runner).toString(),
+                         index.data(GameRoles::AppId).toString());
+  if (index.data(GameRoles::Linked).toBool()) {
+    for (const auto& member : m_games->installationIdentities(row))
+      game.linkedIdentities.append(keyFor(member.toMap()));
+  }
+  game.hidden = index.data(GameRoles::Hidden).toBool();
+  game.available = !game.hidden && m_games->hasLaunchableInstallation(row);
+  if (game.available) {
+    game.lastPlayed = index.data(GameRoles::LastPlayed).toLongLong();
+    game.genres = index.data(GameRoles::Genres).toStringList();
+    game.system = index.data(GameRoles::System).toString();
+    game.collections = index.data(GameRoles::Collections).toStringList();
+    game.status = index.data(GameRoles::CompletionStatus).toString();
+    game.favorite = index.data(GameRoles::Favorite).toBool();
+    game.rating = index.data(GameRoles::Rating).toDouble();
+  }
+  return game;
+}
+
+QVariantMap HomeModel::displayGame(int row) const {
+  if (const auto cached = m_displayCache.constFind(row); cached != m_displayCache.cend())
+    return cached.value();
+  const auto index = m_games->index(row);
+  const auto roles = m_games->roleNames();
+  QVariantMap game;
+  for (auto role = roles.cbegin(); role != roles.cend(); ++role)
+    game.insert(QString::fromUtf8(role.value()), index.data(role.key()));
+  game.insert(QStringLiteral("identity"), m_gameCache.at(row).identity);
+  game.insert(QStringLiteral("available"), m_gameCache.at(row).available);
+  m_displayCache.insert(row, game);
+  return game;
+}
+
 bool HomeModel::updateCache(QSet<int>* patched) const {
-  bool rebuilt = false;
   if (m_cacheInvalid || m_gameCache.size() != m_games->rowCount()) {
     m_gameCache.clear();
-    m_gameCache.resize(m_games->rowCount());
+    m_displayCache.clear();
+    m_gameCache.reserve(m_games->rowCount());
+    for (int row = 0; row < m_games->rowCount(); ++row)
+      m_gameCache.append(readRank(row));
     m_dirtyRows.clear();
-    for (int row = 0; row < m_games->rowCount(); ++row) m_dirtyRows.insert(row);
     m_cacheInvalid = false;
-    rebuilt = true;
+    return true;
   }
-  bool rankChanged = rebuilt;
-  const auto roles = m_games->roleNames();
+
+  bool rankChanged = false;
   for (int row : std::as_const(m_dirtyRows)) {
-    if (row < 0 || row >= m_gameCache.size()) continue;
-    CachedGame fresh;
-    const auto index = m_games->index(row);
-    if (!index.data(GameRoles::IsPortal).toBool()) {
-      auto& game = fresh.game;
-      for (auto role = roles.begin(); role != roles.end(); ++role)
-        game.insert(QString::fromUtf8(role.value()), index.data(role.key()));
-      // One installation read supplies both availability and the linked identities.
-      // preferredInstallation is available iff at least one member can launch.
-      const auto installations = m_games->installations(row);
-      bool available = false;
-      for (const auto& member : installations) {
-        const auto installation = member.toMap();
-        available = available || installation.value("launchAvailable").toBool();
-        fresh.identities.append(keyFor(installation));
-      }
-      game["available"] = available;
-      game["identity"] = keyFor(game);
-      fresh.identities.append(game.value("identity").toString());
-      fresh.rank = rankOf(game);
-    }
+    if (row < 0 || row >= m_gameCache.size())
+      continue;
+    m_displayCache.remove(row);
+    auto fresh = readRank(row);
     auto& cached = m_gameCache[row];
-    if (!rebuilt) {
-      if (cached.rank != fresh.rank || cached.identities != fresh.identities)
-        rankChanged = true;
-      else if (patched && cached.game != fresh.game)
-        patched->insert(row);
+    if (cached != fresh) {
+      rankChanged = true;
+      cached = std::move(fresh);
+    } else if (patched && !cached.identity.isEmpty()) {
+      patched->insert(row);
     }
-    cached = std::move(fresh);
   }
   m_dirtyRows.clear();
   return rankChanged;
 }
-QHash<QString, QVariantMap> HomeModel::identityMap(const QVector<CachedGame>& cache) {
-  QHash<QString, QVariantMap> result;
+
+QHash<QString, int> HomeModel::identityRows(const QVector<CachedGame>& cache) {
+  QHash<QString, int> result;
   result.reserve(cache.size());
-  for (const auto& cached : cache)
-    for (const auto& identity : cached.identities) result.insert(identity, cached.game);
+  for (int row = 0; row < cache.size(); ++row) {
+    const auto& game = cache.at(row);
+    if (game.identity.isEmpty())
+      continue;
+    for (const auto& identity : game.linkedIdentities)
+      result.insert(identity, row);
+    result.insert(game.identity, row);
+  }
   return result;
-}
-QHash<QString, QVariantMap> HomeModel::gamesByIdentity() const {
-  QSet<int> patched;
-  // Queue actions can read rows the shelves have not caught up with yet; the next refresh
-  // then has to rebuild rather than patch.
-  if (updateCache(&patched) || !patched.isEmpty()) m_needsBuild = true;
-  return identityMap(m_gameCache);
 }
 QVariantList HomeModel::stored(bool* okay) const {
   QVariantList rows;
@@ -239,12 +258,9 @@ void HomeModel::backgroundRefresh() {
   }));
 }
 bool HomeModel::patchShelves(const QSet<int>& rows) {
-  QHash<QString, QVariantMap> fresh;
-  for (int row : rows) {
-    if (row < 0 || row >= m_gameCache.size()) continue;
-    const auto& game = m_gameCache.at(row).game;
-    if (!game.isEmpty()) fresh.insert(game.value("identity").toString(), game);
-  }
+  QHash<QString, int> fresh;
+  for (int row : rows)
+    fresh.insert(m_gameCache.at(row).identity, row);
   if (fresh.isEmpty()) return false;
   bool changedAny = false;
   const auto patch = [&](QVariantList& shelf) {
@@ -253,7 +269,7 @@ bool HomeModel::patchShelves(const QSet<int>& rows) {
       const auto found = fresh.constFind(entry.value("identity").toString());
       if (found == fresh.cend()) continue;
       // Keep what the shelf added to the row: queue keys and suggestion reasons.
-      auto merged = found.value();
+      auto merged = displayGame(found.value());
       for (auto it = entry.cbegin(); it != entry.cend(); ++it)
         if (!merged.contains(it.key())) merged.insert(it.key(), it.value());
       if (merged == entry) continue;
@@ -267,142 +283,156 @@ bool HomeModel::patchShelves(const QSet<int>& rows) {
   return changedAny;
 }
 void HomeModel::apply(const Shelves& shelves) {
+  const auto materialize = [this](const QVector<ShelfEntry>& entries) {
+    QVariantList result;
+    result.reserve(entries.size());
+    for (const auto& entry : entries) {
+      QVariantMap game = entry.row >= 0 ? displayGame(entry.row) : QVariantMap{};
+      for (auto detail = entry.details.cbegin(); detail != entry.details.cend(); ++detail)
+        game.insert(detail.key(), detail.value());
+      result.append(game);
+    }
+    return result;
+  };
+  const auto recent = materialize(shelves.recent);
+  const auto queue = materialize(shelves.queue);
+  const auto suggestions = materialize(shelves.suggestions);
   m_hasShelves = true;
-  if (m_recent != shelves.recent || m_queue != shelves.queue ||
-      m_suggestions != shelves.suggestions || m_shortcuts != shelves.shortcuts ||
+  if (m_recent != recent || m_queue != queue ||
+      m_suggestions != suggestions || m_shortcuts != shelves.shortcuts ||
       m_gameCount != shelves.gameCount) {
-    m_recent = shelves.recent;
-    m_queue = shelves.queue;
-    m_suggestions = shelves.suggestions;
+    m_recent = recent;
+    m_queue = queue;
+    m_suggestions = suggestions;
     m_shortcuts = shelves.shortcuts;
     m_gameCount = shelves.gameCount;
     emit changed();
   }
 }
+
 HomeModel::Shelves HomeModel::build(const QVector<CachedGame>& cache, const QVariantList& saved) {
-  const auto games = identityMap(cache);
+  Shelves shelves;
+  const auto games = identityRows(cache);
   QSet<QString> seen;
-  QVariantList recent, queue;
-  for (const auto& game : games) {
-    const auto id = game.value("identity").toString();
-    if (seen.contains(id) || game.value("hidden").toBool() || !game.value("available").toBool() ||
-        game.value("lastPlayed").toLongLong() <= 0)
+  QVector<int> recent;
+  for (int row : games) {
+    const auto& game = cache.at(row);
+    if (!game.available || game.lastPlayed <= 0 || seen.contains(game.identity))
       continue;
-    seen.insert(id);
-    recent.append(game);
+    seen.insert(game.identity);
+    recent.append(row);
   }
-  std::sort(recent.begin(), recent.end(), [](const QVariant& a, const QVariant& b) {
-    const auto x = a.toMap(), y = b.toMap();
-    const auto xt = x.value("lastPlayed").toLongLong(), yt = y.value("lastPlayed").toLongLong();
-    return xt != yt ? xt > yt : x.value("identity").toString() < y.value("identity").toString();
+  const auto recentCount = qMin(8, recent.size());
+  std::partial_sort(recent.begin(), recent.begin() + recentCount, recent.end(),
+                    [&cache](int a, int b) {
+    const auto& x = cache.at(a);
+    const auto& y = cache.at(b);
+    return x.lastPlayed != y.lastPlayed ? x.lastPlayed > y.lastPlayed : x.identity < y.identity;
   });
-  while (recent.size() > 8)
-    recent.removeLast();
+
+  QSet<QString> excluded, favoriteGenres;
+  for (qsizetype i = 0; i < recentCount; ++i) {
+    const int row = recent.at(i);
+    const auto& game = cache.at(row);
+    shelves.recent.append(ShelfEntry{row, {}});
+    excluded.insert(game.identity);
+    for (const auto& genre : game.genres)
+      favoriteGenres.insert(genre);
+  }
+
   QHash<QString, int> positions;
   for (const auto& value : saved) {
     const auto original = value.toMap();
     const auto key = keyFor(original);
-    auto game = games.value(key, original);
-    if (game.value("hidden").toBool())
+    const int row = games.value(key, -1);
+    if (row >= 0 && cache.at(row).hidden)
       continue;
-    const auto group = game.value("identity", key).toString();
-    if (positions.contains(group)) {
-      auto existing = queue.at(positions[group]).toMap();
-      auto keys = existing.value("queueKeys").toStringList();
+    const auto group = row >= 0 ? cache.at(row).identity : key;
+    if (row >= 0)
+      excluded.insert(group);
+    const auto position = positions.constFind(group);
+    if (position != positions.cend()) {
+      auto& details = shelves.queue[position.value()].details;
+      auto keys = details.value("queueKeys").toStringList();
       keys.append(key);
-      existing["queueKeys"] = keys;
-      queue[positions[group]] = existing;
+      details["queueKeys"] = keys;
       continue;
     }
-    game["queueKey"] = key;
-    game["queueKeys"] = QStringList{key};
-    game["available"] = game.value("available").toBool();
-    positions.insert(group, queue.size());
-    queue.append(game);
+    QVariantMap details;
+    if (row < 0) {
+      details = original;
+      details["available"] = false;
+    }
+    details["queueKey"] = key;
+    details["queueKeys"] = QStringList{key};
+    positions.insert(group, shelves.queue.size());
+    shelves.queue.append(ShelfEntry{row, std::move(details)});
   }
+
   // Derive discovery from the whole library, independently of its current filters.
-  // Keep choices stable through artwork refreshes and never suggest hidden or unavailable games.
-  QSet<QString> excluded, favoriteGenres;
-  for (const auto& value : recent) {
-    const auto game = value.toMap();
-    excluded.insert(game.value("identity").toString());
-    for (const auto& genre : game.value("genres").toStringList()) favoriteGenres.insert(genre);
-  }
-  for (const auto& value : queue) excluded.insert(value.toMap().value("identity").toString());
-  QVariantList suggestions, shortcuts;
   struct Suggestion {
-    const QVariantMap* game;
+    int row;
     int priority;
-    double rating;
-    QString identity, reason;
+    QString reason;
   };
   QVector<Suggestion> candidates;
-  candidates.reserve(games.size());
+  candidates.reserve(cache.size());
   QHash<QString, int> systems, collections, sources;
   seen.clear();
-  int gameCount = 0;
-  for (const auto& game : games) {
-    const auto id = game.value("identity").toString();
-    if (seen.contains(id) || game.value("hidden").toBool() || !game.value("available").toBool()) continue;
-    seen.insert(id);
-    ++gameCount;
-    const auto system = game.value("system").toString();
-    if (!system.isEmpty()) ++systems[system];
-    else ++sources[game.value("source").toString()];
-    for (const auto& collection : game.value("collections").toStringList()) ++collections[collection];
-    const auto status = game.value("completionStatus").toString();
-    if (excluded.contains(id) || status == "completed" || status == "abandoned") continue;
+  for (int row : games) {
+    const auto& game = cache.at(row);
+    if (!game.available || seen.contains(game.identity))
+      continue;
+    seen.insert(game.identity);
+    ++shelves.gameCount;
+    if (!game.system.isEmpty()) ++systems[game.system];
+    else ++sources[game.source];
+    for (const auto& collection : game.collections) ++collections[collection];
+    if (excluded.contains(game.identity) || game.status == "completed" || game.status == "abandoned")
+      continue;
     int score = 0;
     QString reason;
-    if (status == "backlog") { score = 300; reason = "From your backlog"; }
-    else if (game.value("favorite").toBool()) { score = 250; reason = "One of your favorites"; }
+    if (game.status == "backlog") { score = 300; reason = "From your backlog"; }
+    else if (game.favorite) { score = 250; reason = "One of your favorites"; }
     else {
-      for (const auto& genre : game.value("genres").toStringList()) {
+      for (const auto& genre : game.genres) {
         if (favoriteGenres.contains(genre)) {
           score = 200; reason = genre + " · like your recent games"; break;
         }
       }
     }
     if (reason.isEmpty()) {
-      if (game.value("lastPlayed").toLongLong() <= 0) { score = 100; reason = "Not played in Omakade yet"; }
+      if (game.lastPlayed <= 0) { score = 100; reason = "Not played in Omakade yet"; }
       else { score = 50; reason = "Rediscover your library"; }
     }
-    candidates.append({&game, score, game.value("rating").toDouble(), id, reason});
+    candidates.append({row, score, reason});
   }
-  const int suggestionCount = qMin(6, candidates.size());
+  const auto suggestionCount = qMin(6, candidates.size());
   std::partial_sort(candidates.begin(), candidates.begin() + suggestionCount, candidates.end(),
-                   [](const Suggestion& a, const Suggestion& b) {
+                    [&cache](const Suggestion& a, const Suggestion& b) {
+    const auto& x = cache.at(a.row);
+    const auto& y = cache.at(b.row);
     if (a.priority != b.priority) return a.priority > b.priority;
-    if (a.rating != b.rating) return a.rating > b.rating;
-    return a.identity < b.identity;
+    if (x.rating != y.rating) return x.rating > y.rating;
+    return x.identity < y.identity;
   });
-  // Materialize only the displayed recommendations. Adding fields to every
-  // candidate detached thousands of complete metadata maps on each refresh.
-  for (int i = 0; i < suggestionCount; ++i) {
-    const auto& candidate = candidates[i];
-    auto game = *candidate.game;
-    game["suggestionReason"] = candidate.reason;
-    game["suggestionPriority"] = candidate.priority;
-    suggestions.append(game);
+  for (qsizetype i = 0; i < suggestionCount; ++i) {
+    const auto& candidate = candidates.at(i);
+    shelves.suggestions.append(ShelfEntry{candidate.row, {{"suggestionReason", candidate.reason},
+                                                          {"suggestionPriority", candidate.priority}}});
   }
   const auto addShortcuts = [&](const QHash<QString, int>& groups, const QString& kind) {
     auto names = groups.keys();
     std::sort(names.begin(), names.end(), [&](const QString& a, const QString& b) {
       return groups[a] != groups[b] ? groups[a] > groups[b] : a < b;
     });
-    for (const auto& name : names) shortcuts.append(QVariantMap{
+    for (const auto& name : names) shelves.shortcuts.append(QVariantMap{
       {"kind", kind}, {"value", name}, {"count", groups[name]},
       {"title", kind == "console" ? ConsoleCatalog::displayNameFor(name) : name}});
   };
   addShortcuts(collections, "collection");
   addShortcuts(systems, "console");
   addShortcuts(sources, "source");
-  Shelves shelves;
-  shelves.recent = recent;
-  shelves.queue = queue;
-  shelves.suggestions = suggestions;
-  shelves.shortcuts = shortcuts;
-  shelves.gameCount = gameCount;
   return shelves;
 }
 bool HomeModel::write(const QVariantList& rows) {
@@ -437,11 +467,15 @@ bool HomeModel::write(const QVariantList& rows) {
   return true;
 }
 bool HomeModel::enqueue(const QString& source, const QString& runner, const QString& appId) {
-  const auto key = keyFor({{"source", source}, {"runner", runner}, {"appId", appId}});
-  const auto games = gamesByIdentity();
-  if (!games.contains(key) || games[key].value("hidden").toBool())
+  const auto key = keyFor(source, runner, appId);
+  QSet<int> patched;
+  if (updateCache(&patched) || !patched.isEmpty())
+    m_needsBuild = true;
+  const auto games = identityRows(m_gameCache);
+  const int gameRow = games.value(key, -1);
+  if (gameRow < 0 || m_gameCache.at(gameRow).hidden)
     return false;
-  const auto identity = games[key].value("identity").toString();
+  const auto& identity = m_gameCache.at(gameRow).identity;
   bool readOkay = false;
   auto rows = stored(&readOkay);
   if (!readOkay) {
@@ -451,7 +485,8 @@ bool HomeModel::enqueue(const QString& source, const QString& runner, const QStr
   }
   for (const auto& row : rows) {
     const auto existing = keyFor(row.toMap());
-    if (existing == key || games.value(existing).value("identity").toString() == identity)
+    const int existingRow = games.value(existing, -1);
+    if (existing == key || (existingRow >= 0 && m_gameCache.at(existingRow).identity == identity))
       return true;
   }
   if (rows.size() >= 100) {
@@ -462,7 +497,7 @@ bool HomeModel::enqueue(const QString& source, const QString& runner, const QStr
   rows.append(QVariantMap{{"source", source},
                           {"runner", runner},
                           {"appId", appId},
-                          {"title", games[key].value("title")}});
+                          {"title", m_games->index(gameRow).data(GameRoles::Title)}});
   return write(rows);
 }
 bool HomeModel::remove(const QString& key) {

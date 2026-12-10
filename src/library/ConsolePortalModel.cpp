@@ -90,7 +90,23 @@ int ConsolePortalModel::gameCount(const QString& systemId) const {
   return 0;
 }
 
+void ConsolePortalModel::beginBatchUpdate() {
+  ++m_batchDepth;
+}
+
+void ConsolePortalModel::endBatchUpdate() {
+  Q_ASSERT(m_batchDepth > 0);
+  if (--m_batchDepth == 0 && m_rebuildPending) {
+    m_rebuildPending = false;
+    rebuild();
+  }
+}
+
 void ConsolePortalModel::rebuild() {
+  if (m_batchDepth > 0) {
+    m_rebuildPending = true;
+    return;
+  }
   QHash<QString, Portal> grouped;
   for (QAbstractItemModel* model : m_models) {
     for (int row = 0; row < model->rowCount(); ++row) {

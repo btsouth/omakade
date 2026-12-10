@@ -82,7 +82,15 @@ QString normalizedCollectionName(const QString& input) {
 UnifiedGameModel::UnifiedGameModel(const QString& databasePath, QObject* parent)
     : QAbstractListModel(parent),
       m_connectionName(QStringLiteral("omakade-artwork-%1").arg(QUuid::createUuid().toString())) {
-  connect(this, &QAbstractItemModel::dataChanged, this, [this] { m_reviewIndexDirty = true; });
+  connect(this, &QAbstractItemModel::dataChanged, this,
+          [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
+    if (roles.isEmpty() || roles.contains(GameRoles::Title) || roles.contains(GameRoles::System) ||
+        roles.contains(GameRoles::IsPortal) || roles.contains(GameRoles::Source) ||
+        roles.contains(GameRoles::Hidden) || roles.contains(GameRoles::Linked) ||
+        roles.contains(GameRoles::LinkedSources) || roles.contains(GameRoles::NeedsIdentification) ||
+        roles.contains(GameRoles::ReviewReasons) || roles.contains(GameRoles::ReasonDetails))
+      m_reviewIndexDirty = true;
+  });
   connect(this, &QAbstractItemModel::modelReset, this, [this] { m_reviewIndexDirty = true; });
   connect(this, &QAbstractItemModel::rowsInserted, this, [this] { m_reviewIndexDirty = true; });
   connect(this, &QAbstractItemModel::rowsRemoved, this, [this] { m_reviewIndexDirty = true; });
@@ -162,11 +170,19 @@ void UnifiedGameModel::addSourceModel(QAbstractItemModel* model) {
                   changedRows.append(groupRow);
               }
             }
+            if (changedRows.isEmpty())
+              return;
             std::sort(changedRows.begin(), changedRows.end());
-            changedRows.erase(std::unique(changedRows.begin(), changedRows.end()),
-                              changedRows.end());
-            for (const int row : std::as_const(changedRows))
-              emit dataChanged(index(row), index(row), forwardedRoles);
+            int first = changedRows.constFirst();
+            int last = first;
+            for (const int row : std::as_const(changedRows)) {
+              if (row > last + 1) {
+                emit dataChanged(index(first), index(last), forwardedRoles);
+                first = row;
+              }
+              last = row;
+            }
+            emit dataChanged(index(first), index(last), forwardedRoles);
           });
 }
 
@@ -260,14 +276,21 @@ void UnifiedGameModel::recheckAvailability(const QStringList& keys) {
   scheduleReviewAvailability(keys.isEmpty(), keys);
 }
 void UnifiedGameModel::setSourceEnabled(const QString& source, bool enabled) {
-  const bool changed =
-      enabled ? m_disabledSources.remove(source) > 0 : !m_disabledSources.contains(source);
-  if (!enabled) {
+  if (enabled == !m_disabledSources.contains(source))
+    return;
+  if (enabled)
+    m_disabledSources.remove(source);
+  else
     m_disabledSources.insert(source);
-  }
-  if (changed) {
+
+  // This index includes disabled rows and the source reported by each console card.
+  // Pending registration or row changes are already covered by the deferred rebuild.
+  if (m_rebuildPending)
+    return;
+  if (m_modelForSource.contains(source))
     rebuildRows();
-  }
+  else
+    refreshSourceErrors();
 }
 
 void UnifiedGameModel::scheduleReviewAvailability(bool all, const QStringList& keys) {
@@ -836,6 +859,50 @@ QVariantList UnifiedGameModel::installationIdentities(int row) const {
   return result;
 }
 
+bool UnifiedGameModel::installationAvailable(const QVariantMap& installation) const {
+  const QString installPath = installation.value(QStringLiteral("installPath")).toString();
+  if ((installation.contains(QStringLiteral("installed")) &&
+       !installation.value(QStringLiteral("installed")).toBool()) ||
+      (!installPath.isEmpty() && !GameLauncher::contentAvailable(installPath)))
+    return false;
+  if (GameLauncher::storesLaunchCommand(installation.value(QStringLiteral("source")).toString())) {
+    QString executable, directory, error;
+    QStringList arguments;
+    if (!ManualGameModel::validateLaunch(installation.value(QStringLiteral("launchTarget")).toString(),
+                                         installation.value(QStringLiteral("appId")).toString(),
+                                         &executable, &arguments, &directory, &error))
+      return false;
+  }
+  if (m_launchInspector) {
+    const auto plan = m_launchInspector(installation);
+    if (plan.value(QStringLiteral("supported")).toBool())
+      return plan.value(QStringLiteral("available")).toBool();
+  }
+  return true;
+}
+
+bool UnifiedGameModel::hasLaunchableInstallation(int row) const {
+  for (const SourceRow& member : groupRows(mapRow(row))) {
+    const QModelIndex game = member.model->index(member.row, 0);
+    // These are the inputs used by launch inspection. Artwork and display roles
+    // are only needed when constructing an installation to show to the user.
+    QVariantMap installation{{QStringLiteral("source"), game.data(GameRoles::Source)},
+                             {QStringLiteral("runner"), game.data(GameRoles::Runner)},
+                             {QStringLiteral("appId"), game.data(GameRoles::AppId)},
+                             {QStringLiteral("system"), game.data(GameRoles::System)},
+                             {QStringLiteral("flatpak"), game.data(GameRoles::Flatpak)},
+                             {QStringLiteral("launchTarget"), game.data(GameRoles::LaunchTarget)},
+                             {QStringLiteral("installPath"), game.data(GameRoles::InstallPath)}};
+    const QVariant installed = game.data(GameRoles::Installed);
+    if (installed.toBool() || member.model->roleNames().contains(GameRoles::Installed))
+      installation.insert(QStringLiteral("installed"), installed);
+    applyInstallationPathOverride(gameKey(member), installation);
+    if (installationAvailable(installation))
+      return true;
+  }
+  return false;
+}
+
 QVariantList UnifiedGameModel::installations(int row) const {
   QVariantList result;
   const SourceRow source = mapRow(row);
@@ -845,20 +912,7 @@ QVariantList UnifiedGameModel::installations(int row) const {
     QVariantMap installation = gameMap(member);
     const bool isPreferred = !preferred.isEmpty() && gameKey(member) == preferred;
     installation.insert(QStringLiteral("preferred"), isPreferred);
-    const QString installPath = installation.value(QStringLiteral("installPath")).toString();
-    bool available = (!installation.contains(QStringLiteral("installed")) ||
-                            installation.value(QStringLiteral("installed")).toBool()) &&
-                           (installPath.isEmpty() || GameLauncher::contentAvailable(installPath));
-    if (available && GameLauncher::storesLaunchCommand(installation.value(QStringLiteral("source")).toString())) {
-      QString executable, directory, error;
-      QStringList arguments;
-      available = ManualGameModel::validateLaunch(installation.value(QStringLiteral("launchTarget")).toString(),
-          installation.value(QStringLiteral("appId")).toString(), &executable, &arguments, &directory, &error);
-    }
-    if (available && m_launchInspector) {
-      const auto plan=m_launchInspector(installation);
-      if(plan.value("supported").toBool()) available=plan.value("available").toBool();
-    }
+    const bool available = installationAvailable(installation);
     installation.insert(QStringLiteral("launchAvailable"), available);
     if (isPreferred && available) {
       preferredAvailable = true;
@@ -1389,11 +1443,31 @@ bool UnifiedGameModel::setCollectionMembership(int row, const QString& name, boo
     }
   }
   if (!m_database.commit()) {
+    m_database.rollback();
     return false;
   }
-  loadCollections();
+  for (const SourceRow& member : members)
+    updateCollectionMembership(gameKey(member), storedName, included);
   emit dataChanged(index(row), index(row), {GameRoles::Collections});
   return true;
+}
+
+void UnifiedGameModel::updateCollectionMembership(const QString& key, const QString& collection,
+                                                  bool included) {
+  if (included) {
+    auto& memberships = m_collectionsForGame[key];
+    if (!memberships.contains(collection)) {
+      memberships.append(collection);
+      memberships.sort(Qt::CaseInsensitive);
+    }
+  } else {
+    const auto found = m_collectionsForGame.find(key);
+    if (found == m_collectionsForGame.end())
+      return;
+    found->removeAll(collection);
+    if (found->isEmpty())
+      m_collectionsForGame.erase(found);
+  }
 }
 
 QStringList UnifiedGameModel::collectionNames() const { return m_collectionNames; }
@@ -1497,17 +1571,39 @@ QVariantMap UnifiedGameModel::gameMap(const SourceRow& source) const {
                 m_organizationForGame.value(gameKey(source)).status);
   result.insert(QStringLiteral("tags"), m_organizationForGame.value(gameKey(source)).tags);
   result.insert(QStringLiteral("collections"), m_collectionsForGame.value(gameKey(source)));
-  const QString repaired = m_launchSetups.value(gameKey(source)).value("path").toString();
-  if (!repaired.isEmpty()) {
-    result["installPath"] = repaired;
-    const auto availability = m_reviewAvailability.constFind(gameKey(source));
-    result["installed"] = availability != m_reviewAvailability.cend() && availability->pathChecked
-                               ? availability->contentAvailable : true;
-  }
+  applyInstallationPathOverride(gameKey(source), result);
   return result;
 }
 
+void UnifiedGameModel::applyInstallationPathOverride(const QString& key,
+                                                     QVariantMap& installation) const {
+  const QString repaired = m_launchSetups.value(key).value(QStringLiteral("path")).toString();
+  if (repaired.isEmpty())
+    return;
+  installation.insert(QStringLiteral("installPath"), repaired);
+  const auto availability = m_reviewAvailability.constFind(key);
+  installation.insert(QStringLiteral("installed"),
+                      availability == m_reviewAvailability.cend() || !availability->pathChecked ||
+                          availability->contentAvailable);
+}
+
+void UnifiedGameModel::beginBatchUpdate() {
+  ++m_batchDepth;
+}
+
+void UnifiedGameModel::endBatchUpdate() {
+  Q_ASSERT(m_batchDepth > 0);
+  if (--m_batchDepth == 0 && m_rebuildPending) {
+    m_rebuildPending = false;
+    rebuildRows();
+  }
+}
+
 void UnifiedGameModel::rebuildRows() {
+  if (m_batchDepth > 0) {
+    m_rebuildPending = true;
+    return;
+  }
   // Nine sources scan on startup and each one signals as it loads, so this runs many times in
   // the first seconds. A full reset destroys and recreates every card, which is what made the
   // grid blink through startup, so compose the library first and then emit the smallest change
@@ -1736,7 +1832,16 @@ bool UnifiedGameModel::bulkOrganize(const QStringList& identities, const QVarian
     }
   }
   if (!m_database.commit()) return fail();
-  loadUserFlags(); loadOrganization(); loadCollections();
+  loadUserFlags();
+  loadOrganization();
+  if (!collection.isEmpty()) {
+    if (!m_collectionNames.contains(collection))
+      loadCollections();
+    else
+      for (auto member = members.cbegin(); member != members.cend(); ++member)
+        updateCollectionMembership(member.key(), collection,
+                                   changes.value("collectionIncluded").toBool());
+  }
   if (!m_rows.isEmpty()) emit dataChanged(index(0), index(m_rows.size() - 1),
       {GameRoles::Favorite, GameRoles::Hidden, GameRoles::CompletionStatus, GameRoles::Tags, GameRoles::Collections});
   emit collectionsChanged();
