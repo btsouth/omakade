@@ -31,6 +31,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.20.1" date="2026-12-09">
+      <description>
+        <p>Faster startup, search, filtering and Home loading across large game and ROM libraries.</p>
+        <p>Faster Game Mode entry and exit over Hyprland's direct socket, with lighter background session tracking and guide polling.</p>
+        <p>Faster scans for Steam, RetroArch, ROM folders, Switch dumps, Heroic and RomM, plus lower memory use for artwork, clips, RetroAchievements hashing and backups.</p>
+      </description>
+    </release>
     <release version="1.20.0" date="2026-12-08">
       <description>
         <p>Omarchy's Game Vibes games, games from Epic's Linux launcher and ROMs in ~/Games/roms appear in the library.</p>

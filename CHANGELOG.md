@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.20.1
+
+Faster startup, Game Mode, library browsing and scans across the board, with lower memory and background overhead.
+
+### Startup, browsing and UI
+
+- Opening Omakade and Game Mode is substantially faster on large libraries. Sources register in one batch instead of rebuilding the library for each source, and desktop mode no longer builds the hidden couch view or on-screen keyboards until you open them.
+- Search and filtering cache normalized titles and parse queries once per edit, keeping typing smooth across thousands of games.
+- Opening Home only reads artwork for the games on its shelves instead of the whole library, and editing collections updates in place without reloading every collection from disk.
+- Updating one source in Settings no longer rebuilds all 23 source rows. Game details clip previews and achievement icons decode at display size instead of full resolution, and ProtonDB badges are only created on desktop cards when enabled.
+- Theme reloads avoid redundant redraws, and idle controller polling no longer copies the controller list every tick.
+
+### Game Mode, background tracking and the in-game guide
+
+- Entering and leaving Game Mode is much faster on Hyprland. Omakade talks directly to Hyprland's socket when available, wakes on window events instead of waiting out poll intervals, reuses display and window snapshots, and lets Game Mode entry go ahead without waiting behind Settings device discovery.
+- The background session recorder (`omakade-sessiond`) no longer links GUI libraries (LayerShellQt, SDL3, libsecret, libzip, libzstd and OpenSSL), cutting its size and memory footprint, and skips repeated full-library rescans while the library database has not changed.
+- Play history lookups index active sessions and read playtime and last-played totals in a single query. The guide's pause guard sleeps without periodic wakeups while a game is paused, and the in-game guide's live performance readout reuses one helper process while open instead of spawning Python every two seconds.
+
+### Scans, artwork, clips and backups
+
+- Steam, RetroArch playlists and ROM folders cache directory listings per scan, cutting tens of thousands of filesystem checks on large ROM sets. Heroic duplicate merging and RomM catalog refreshes scale linearly instead of rewriting or scanning quadratically.
+- Switch title scanning caches parsed key files and avoids reading packages twice. Downloaded cover processing moves off the UI thread, and highlight clip thumbnails run behind a small FFmpeg concurrency cap instead of launching all at once.
+- RetroAchievements hashing streams ROMs and ZIP entries in 64 KiB chunks instead of loading whole files into memory. Library backup exports store already-compressed images directly and write into place atomically.
+- Release source tarballs exclude unbundled console artwork masters while keeping the bundled WebP cards, shrinking source downloads from 82 MiB to 3.4 MiB.
+
 ## 1.20.0
 
 Omarchy 4.6's gaming features in one library: Game Vibes, Epic's Linux launcher, the
