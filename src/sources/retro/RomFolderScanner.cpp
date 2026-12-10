@@ -1,6 +1,5 @@
 #include "sources/retro/RomFolderScanner.h"
 
-#include "sources/ScannerUtils.h"
 #include "sources/retro/EmulationRoots.h"
 
 #include "library/ConsoleCatalog.h"
@@ -9,6 +8,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -63,17 +63,49 @@ const ConsoleDefinition* consoleForLooseFile(const QString& fileName) {
   return match != nullptr && !match->dedicatedSource ? match : nullptr;
 }
 
-RetroArchGameRecord recordFor(const QString& filePath, const ConsoleDefinition& console) {
-  QString title = displayTitle(QFileInfo(filePath).fileName());
+using SidecarListings = QHash<QString, QSet<QString>>;
+
+QString sidecarCover(const QFileInfo& rom, SidecarListings& listings) {
+  static const QStringList extensions{QStringLiteral(".png"), QStringLiteral(".jpg"),
+                                      QStringLiteral(".jpeg")};
+  static const QStringList filters{QStringLiteral("*.png"), QStringLiteral("*.jpg"),
+                                   QStringLiteral("*.jpeg")};
+  const QString directory = rom.absolutePath();
+  auto found = listings.find(directory);
+  if (found == listings.end()) {
+    QSet<QString> names;
+    // The old exists() checks accepted directories and other existing filesystem
+    // entries too, but excluded dangling symlinks.
+    const QDir::Filters entries =
+        QDir::Files | QDir::Dirs | QDir::System | QDir::Hidden | QDir::CaseSensitive;
+    for (const QFileInfo& image : QDir(directory).entryInfoList(filters, entries, QDir::Unsorted)) {
+      if (image.exists())
+        names.insert(image.fileName());
+    }
+    found = listings.insert(directory, names);
+  }
+  const QString stem = rom.completeBaseName();
+  for (const QString& extension : extensions) {
+    const QString filename = stem + extension;
+    if (found.value().contains(filename))
+      return directory + QLatin1Char('/') + filename;
+  }
+  return {};
+}
+
+RetroArchGameRecord recordFor(const QString& filePath, const ConsoleDefinition& console,
+                              SidecarListings& listings) {
+  const QFileInfo file(filePath);
+  QString title = displayTitle(file.fileName());
   if (title.isEmpty()) {
-    title = QFileInfo(filePath).completeBaseName();
+    title = file.completeBaseName();
   }
   return RetroArchGameRecord{.gameId = identityFor(filePath),
                              .title = title,
                              .contentPath = filePath,
                              .corePath = {},
                              .coreName = {},
-                             .coverPath = ScannerUtils::sidecarCover(filePath),
+                             .coverPath = sidecarCover(file, listings),
                              .heroPath = {},
                              .system = console.libretroPlaylist,
                              .playtimeSeconds = 0,
@@ -159,6 +191,7 @@ QVector<RomFolder> RomFolderScanner::discoverAutoFolders() {
 RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
   RetroArchScanResult result;
   QSet<QString> seenPaths;
+  SidecarListings listings;
   for (const RomFolder& folder : folders) {
     const QFileInfo info(folder.path);
     if (!info.isDir() || !info.isReadable()) {
@@ -167,15 +200,19 @@ RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
       continue;
     }
     result.roots.append(folder.path);
+    const QString canonicalRoot = info.canonicalFilePath();
+    const QString scanRoot = canonicalRoot.isEmpty() ? info.absoluteFilePath() : canonicalRoot;
     if (folder.loose) {
-      const QFileInfoList files = QDir(folder.path).entryInfoList(QDir::Files, QDir::Name);
+      const QFileInfoList files = QDir(scanRoot).entryInfoList(QDir::Files, QDir::Name);
       for (const QFileInfo& file : files) {
-        const QString filePath = canonicalPath(file.absoluteFilePath());
+        const QString filePath = file.isSymLink() || canonicalRoot.isEmpty()
+                                     ? canonicalPath(file.absoluteFilePath())
+                                     : file.absoluteFilePath();
         const ConsoleDefinition* console = consoleForLooseFile(filePath);
         if (console == nullptr || seenPaths.contains(filePath)) {
           continue;
         }
-        result.games.append(recordFor(filePath, *console));
+        result.games.append(recordFor(filePath, *console, listings));
         seenPaths.insert(filePath);
       }
       continue;
@@ -184,13 +221,16 @@ RetroArchScanResult RomFolderScanner::scan(const QVector<RomFolder>& folders) {
     if (console == nullptr || console->dedicatedSource || console->extensions.isEmpty()) {
       continue;
     }
-    QDirIterator iterator(folder.path, QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator iterator(scanRoot, QDir::Files, QDirIterator::Subdirectories);
     while (iterator.hasNext()) {
-      const QString filePath = canonicalPath(iterator.next());
+      const QString path = iterator.next();
+      const QString filePath = iterator.fileInfo().isSymLink() || canonicalRoot.isEmpty()
+                                   ? canonicalPath(path)
+                                   : path;
       if (seenPaths.contains(filePath) || !hasExtension(filePath, console->extensions)) {
         continue;
       }
-      result.games.append(recordFor(filePath, *console));
+      result.games.append(recordFor(filePath, *console, listings));
       seenPaths.insert(filePath);
     }
   }

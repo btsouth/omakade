@@ -1,7 +1,6 @@
 #include "sources/battlenet/BattleNetScanner.h"
 
 #include "sources/steam/SteamScanner.h"
-#include "sources/steam/ValveKeyValues.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -410,35 +409,7 @@ void appendChildPrefixes(const QString& parent, QStringList* prefixes) {
 QStringList steamLibraryRoots() {
   QStringList libraries;
   for (const QString& steamRoot : SteamScanner::discoverSteamRoots()) {
-    libraries.append(steamRoot);
-    QString libraryFile = steamRoot + QStringLiteral("/config/libraryfolders.vdf");
-    if (!QFileInfo::exists(libraryFile)) {
-      libraryFile = steamRoot + QStringLiteral("/steamapps/libraryfolders.vdf");
-    }
-    ValveKeyValues root;
-    if (!ValveKeyValuesParser::parseFile(libraryFile, &root)) {
-      continue;
-    }
-    const ValveKeyValues* folders = root.object(QStringLiteral("libraryfolders"));
-    if (folders == nullptr) {
-      folders = &root;
-    }
-    for (auto iterator = folders->values.cbegin(); iterator != folders->values.cend(); ++iterator) {
-      bool numeric = false;
-      iterator.key().toInt(&numeric);
-      if (numeric && !iterator.value().isEmpty()) {
-        libraries.append(cleanPath(iterator.value()));
-      }
-    }
-    for (auto iterator = folders->objects.cbegin(); iterator != folders->objects.cend();
-         ++iterator) {
-      bool numeric = false;
-      iterator.key().toInt(&numeric);
-      const QString path = iterator.value().value(QStringLiteral("path"));
-      if (numeric && !path.isEmpty()) {
-        libraries.append(cleanPath(path));
-      }
-    }
+    libraries.append(SteamScanner::libraryPathsForRoot(steamRoot));
   }
   libraries.removeDuplicates();
   return libraries;

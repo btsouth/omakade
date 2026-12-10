@@ -18,7 +18,11 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QTemporaryFile>
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <zip.h>
 
 namespace {
@@ -499,7 +503,7 @@ bool BackupArchive::write(const QString& path, const BackupPayload& payload, QSt
   QStringList names = payload.artwork.keys();
   names.sort();
   const QByteArray manifest = QJsonDocument(manifestFor(payload)).toJson(QJsonDocument::Compact);
-  auto add = [&](const QString& name, const QByteArray& bytes) {
+  auto add = [&](const QString& name, const QByteArray& bytes, bool image) {
     auto* source = zip_source_buffer(archive, bytes.constData(), zip_uint64_t(bytes.size()), 0);
     if (!source)
       return false;
@@ -511,12 +515,13 @@ bool BackupArchive::write(const QString& path, const BackupPayload& payload, QSt
     if (zip_file_set_external_attributes(archive, zip_uint64_t(index), 0, ZIP_OPSYS_UNIX,
                                          zip_uint32_t(0100600) << 16) != 0)
       return false;
-    return zip_set_file_compression(archive, zip_uint64_t(index), ZIP_CM_DEFLATE, 6) == 0;
+    return zip_set_file_compression(archive, zip_uint64_t(index),
+                                    image ? ZIP_CM_STORE : ZIP_CM_DEFLATE, image ? 0 : 6) == 0;
   };
-  bool okay = add("manifest.json", manifest);
+  bool okay = add("manifest.json", manifest, false);
   for (const auto& name : names)
     if (okay)
-      okay = add(name, payload.artwork.constFind(name).value());
+      okay = add(name, payload.artwork.constFind(name).value(), true);
   if (!okay) {
     zip_discard(archive);
     return fail(error, "Could not write the backup archive.");
@@ -526,10 +531,27 @@ bool BackupArchive::write(const QString& path, const BackupPayload& payload, QSt
     return fail(error, "Could not finish the backup archive.");
   }
   QFile input(temporaryPath);
-  QSaveFile output(path);
-  if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
+  if (!input.open(QIODevice::ReadOnly) ||
+      ::fchmod(input.handle(), S_IRUSR | S_IWUSR) != 0 ||
+      ::fsync(input.handle()) != 0)
     return fail(error, "Could not save the backup archive.");
-  output.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+
+  const QFileInfo current(path);
+  if (current.isSymLink() || (current.exists() && (!current.isFile() || !current.isWritable())))
+    return fail(error, "Could not replace the backup file.");
+  const QByteArray stagedName = QFile::encodeName(temporaryPath);
+  const QByteArray destinationName = QFile::encodeName(path);
+  if (::rename(stagedName.constData(), destinationName.constData()) == 0) {
+    temporary.setAutoRemove(false);
+    return true;
+  }
+  if (errno != EXDEV)
+    return fail(error, "Could not replace the backup file.");
+
+  QSaveFile output(path);
+  if (!output.open(QIODevice::WriteOnly) ||
+      !output.setPermissions(QFile::ReadOwner | QFile::WriteOwner))
+    return fail(error, "Could not save the backup archive.");
   while (!input.atEnd()) {
     const auto chunk = input.read(1024 * 1024);
     if (chunk.isEmpty() || output.write(chunk) != chunk.size()) {

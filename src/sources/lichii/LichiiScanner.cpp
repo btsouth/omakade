@@ -298,20 +298,20 @@ void addGame(const QString& filePath, ScanState* state) {
   QString cover = ScannerUtils::sidecarCover(path);
   if ((hasSuffix(path, QStringLiteral("nsp")) || hasSuffix(path, QStringLiteral("xci"))) &&
       SwitchTitleReader::keysAvailable(state->keyFiles)) {
-    SwitchTitleInfo embedded;
+    const SwitchTitleInfo embedded =
+        SwitchTitleReader::read(path, state->keyFiles, state->titleKeyFiles);
     const QString cacheKey =
         titleId.isEmpty() ? QString::fromLatin1(
                                 QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256)
                                     .toHex()
                                     .left(32))
                           : titleId;
-    const QString icon =
-        SwitchTitleReader::cachedIcon(path, cacheKey, SwitchTitleReader::defaultCacheRoot(),
-                                      &embedded, state->keyFiles, state->titleKeyFiles);
     if (titleId.isEmpty() && validTitleId(embedded.titleId.toUpper())) {
       titleId = embedded.titleId.toUpper();
     }
     embeddedTitle = embedded.title.simplified();
+    const QString icon = SwitchTitleReader::cacheExtractedIcon(
+        embedded.icon, cacheKey, SwitchTitleReader::defaultCacheRoot());
     if (cover.isEmpty()) {
       cover = icon;
     }

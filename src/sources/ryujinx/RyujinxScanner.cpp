@@ -510,8 +510,10 @@ RyujinxScanResult RyujinxScanner::scan(const QStringList& roots) {
         QString embeddedIcon;
         QString embeddedTitle;
         if (SwitchTitleReader::keysAvailable()) {
-          if (titleId.isEmpty() || !displayTitles.contains(titleId)) {
-            const SwitchTitleInfo info = SwitchTitleReader::read(filePath);
+          const bool needsMetadata = titleId.isEmpty() || !displayTitles.contains(titleId);
+          SwitchTitleInfo info;
+          if (needsMetadata) {
+            info = SwitchTitleReader::read(filePath);
             if (titleId.isEmpty() && validTitleId(info.titleId)) {
               titleId = info.titleId.toUpper();
             }
@@ -523,7 +525,10 @@ RyujinxScanResult RyujinxScanner::scan(const QStringList& roots) {
                                                                  .toHex()
                                                                  .left(32))
                                        : titleId;
-          embeddedIcon = SwitchTitleReader::cachedIcon(filePath, cacheKey, SwitchTitleReader::defaultCacheRoot());
+          const QString cacheRoot = SwitchTitleReader::defaultCacheRoot();
+          embeddedIcon =
+              needsMetadata ? SwitchTitleReader::cacheExtractedIcon(info.icon, cacheKey, cacheRoot)
+                            : SwitchTitleReader::cachedIcon(filePath, cacheKey, cacheRoot);
         }
         if (fileName.endsWith(QStringLiteral(".nsp"), Qt::CaseInsensitive) &&
             isUpdateTitleId(titleId)) {

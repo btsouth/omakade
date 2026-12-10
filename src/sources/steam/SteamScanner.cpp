@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -14,6 +15,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr qint64 kMaximumAchievementCacheBytes = 16LL * 1024 * 1024;
@@ -48,20 +50,69 @@ bool isSteamAppId(const QString& appId) {
   return digits.match(appId.trimmed()).hasMatch();
 }
 
-QString firstMatchingFile(const QString& directory, const QStringList& filters) {
-  const QDir dir(directory);
-  for (const QString& filter : filters) {
-    const QStringList matches = dir.entryList({filter}, QDir::Files, QDir::Name);
-    if (!matches.isEmpty()) {
-      return dir.absoluteFilePath(matches.first());
+struct SteamUser {
+  QString root;
+  QString config;
+};
+
+struct GridArtwork {
+  QString cover;
+  QString hero;
+  QString logo;
+};
+
+struct ArtworkRole {
+  QString SteamGameRecord::*field;
+  QString GridArtwork::*gridField;
+  QLatin1StringView gridSuffix;
+  QLatin1StringView cachePrefix;
+  QLatin1StringView fallbackName;
+};
+using namespace Qt::StringLiterals;
+
+constexpr ArtworkRole kArtworkRoles[] = {
+    {&SteamGameRecord::coverPath, &GridArtwork::cover, "p"_L1, "library_600x900."_L1,
+     "library_capsule.jpg"_L1},
+    {&SteamGameRecord::heroPath, &GridArtwork::hero, "_hero"_L1, "library_hero."_L1, "library_hero.jpg"_L1},
+    {&SteamGameRecord::logoPath, &GridArtwork::logo, "_logo"_L1, "logo."_L1, "logo.png"_L1},
+};
+using GridIndex = QHash<QString, GridArtwork>;
+
+QList<SteamUser> steamUsers(const QStringList& roots) {
+  QList<SteamUser> users;
+  for (const QString& root : roots) {
+    const QDir userdata(root + QStringLiteral("/userdata"));
+    for (const QString& user : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+      users.append({root, userdata.absoluteFilePath(user + QStringLiteral("/config"))});
     }
   }
-  return {};
+  return users;
 }
 
-QString firstMatchingFileRecursively(const QString& directory, const QString& filename) {
-  QDirIterator iterator(directory, {filename}, QDir::Files, QDirIterator::Subdirectories);
-  return iterator.hasNext() ? iterator.next() : QString{};
+QList<GridIndex> indexGrids(const QList<SteamUser>& users) {
+  QList<GridIndex> grids;
+  for (const SteamUser& user : users) {
+    const QDir directory(user.config + QStringLiteral("/grid"));
+    GridIndex grid;
+    for (const QString& name : directory.entryList(QDir::Files, QDir::Name)) {
+      const qsizetype dot = name.indexOf(QLatin1Char('.'));
+      if (dot < 0)
+        continue;
+      const QStringView stem = QStringView(name).left(dot);
+      for (const ArtworkRole& role : kArtworkRoles) {
+        if (stem.size() <= role.gridSuffix.size() ||
+            !stem.endsWith(role.gridSuffix, Qt::CaseInsensitive))
+          continue;
+        auto& path = grid[stem.chopped(role.gridSuffix.size()).toString()].*role.gridField;
+        if (path.isEmpty())
+          path = directory.absoluteFilePath(name);
+        break;
+      }
+    }
+    if (!grid.isEmpty())
+      grids.append(std::move(grid));
+  }
+  return grids;
 }
 
 const ValveKeyValues* descend(const ValveKeyValues& root, const QStringList& path) {
@@ -75,35 +126,32 @@ const ValveKeyValues* descend(const ValveKeyValues& root, const QStringList& pat
   return current;
 }
 
-QHash<QString, Activity> readActivity(const QStringList& roots) {
+QHash<QString, Activity> readActivity(const QList<SteamUser>& users) {
   QHash<QString, Activity> result;
-  for (const QString& root : roots) {
-    QDir userdata(root + QStringLiteral("/userdata"));
-    for (const QString& user : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-      ValveKeyValues values;
-      if (!ValveKeyValuesParser::parseFile(
-              userdata.absoluteFilePath(user + QStringLiteral("/config/localconfig.vdf")),
-              &values)) {
+  for (const SteamUser& user : users) {
+    ValveKeyValues values;
+    if (!ValveKeyValuesParser::parseFile(
+            user.config + QStringLiteral("/localconfig.vdf"),
+            &values)) {
+      continue;
+    }
+    const ValveKeyValues* apps = descend(
+        values, {QStringLiteral("UserLocalConfigStore"), QStringLiteral("Software"),
+                 QStringLiteral("Valve"), QStringLiteral("Steam"), QStringLiteral("apps")});
+    if (apps == nullptr) {
+      continue;
+    }
+    for (auto iterator = apps->objects.cbegin(); iterator != apps->objects.cend(); ++iterator) {
+      bool numeric = false;
+      iterator.key().toULongLong(&numeric);
+      if (!numeric) {
         continue;
       }
-      const ValveKeyValues* apps = descend(
-          values, {QStringLiteral("UserLocalConfigStore"), QStringLiteral("Software"),
-                   QStringLiteral("Valve"), QStringLiteral("Steam"), QStringLiteral("apps")});
-      if (apps == nullptr) {
-        continue;
-      }
-      for (auto iterator = apps->objects.cbegin(); iterator != apps->objects.cend(); ++iterator) {
-        bool numeric = false;
-        iterator.key().toULongLong(&numeric);
-        if (!numeric) {
-          continue;
-        }
-        Activity& activity = result[iterator.key()];
-        activity.lastPlayed = qMax(
-            activity.lastPlayed, iterator.value().value(QStringLiteral("LastPlayed")).toLongLong());
-        activity.playtimeMinutes = qMax(activity.playtimeMinutes,
-                                        iterator.value().value(QStringLiteral("Playtime")).toInt());
-      }
+      Activity& activity = result[iterator.key()];
+      activity.lastPlayed = qMax(
+          activity.lastPlayed, iterator.value().value(QStringLiteral("LastPlayed")).toLongLong());
+      activity.playtimeMinutes = qMax(activity.playtimeMinutes,
+                                      iterator.value().value(QStringLiteral("Playtime")).toInt());
     }
   }
   return result;
@@ -163,61 +211,57 @@ AchievementCache parseAchievementFile(const QString& path) {
   return {};
 }
 
-QHash<QString, AchievementCache> readAchievementCaches(const QStringList& roots) {
+QHash<QString, AchievementCache> readAchievementCaches(const QList<SteamUser>& users) {
   QHash<QString, AchievementCache> result;
-  for (const QString& root : roots) {
-    QDir userdata(root + QStringLiteral("/userdata"));
-    for (const QString& user : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-      const QString cachePath =
-          userdata.absoluteFilePath(user + QStringLiteral("/config/librarycache"));
-      QDir cacheDirectory(cachePath);
-      for (const QString& filename :
-           cacheDirectory.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
-        const QString appId = QFileInfo(filename).completeBaseName();
-        bool numeric = false;
-        appId.toULongLong(&numeric);
-        if (!numeric || filename == QStringLiteral("achievement_progress.json")) {
-          continue;
-        }
-        const AchievementCache cache =
-            parseAchievementFile(cacheDirectory.absoluteFilePath(filename));
-        AchievementCache& current = result[appId];
-        if (cache.achievements.size() > current.achievements.size()) {
-          current.achievements = cache.achievements;
-        }
-        current.unlocked = qMax(current.unlocked, cache.unlocked);
-        current.total = qMax(current.total, cache.total);
-      }
-
-      QFile progressFile(
-          cacheDirectory.absoluteFilePath(QStringLiteral("achievement_progress.json")));
-      if (!progressFile.open(QIODevice::ReadOnly) ||
-          progressFile.size() > kMaximumAchievementCacheBytes) {
+  for (const SteamUser& user : users) {
+    const QString cachePath = user.config + QStringLiteral("/librarycache");
+    QDir cacheDirectory(cachePath);
+    for (const QString& filename :
+         cacheDirectory.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+      const QString appId = QFileInfo(filename).completeBaseName();
+      bool numeric = false;
+      appId.toULongLong(&numeric);
+      if (!numeric || filename == QStringLiteral("achievement_progress.json")) {
         continue;
       }
-      const QJsonArray map = QJsonDocument::fromJson(progressFile.readAll())
-                                 .object()
-                                 .value(QStringLiteral("mapCache"))
-                                 .toArray();
-      for (const QJsonValue& entryValue : map) {
-        const QJsonArray entry = entryValue.toArray();
-        if (entry.size() != 2) {
-          continue;
-        }
-        const QString appId = QString::number(entry.at(0).toInteger());
-        const QJsonObject summary = entry.at(1).toObject();
-        AchievementCache& current = result[appId];
-        current.unlocked =
-            qMax(current.unlocked, summary.value(QStringLiteral("unlocked")).toInt());
-        current.total = qMax(current.total, summary.value(QStringLiteral("total")).toInt());
+      const AchievementCache cache =
+          parseAchievementFile(cacheDirectory.absoluteFilePath(filename));
+      AchievementCache& current = result[appId];
+      if (cache.achievements.size() > current.achievements.size()) {
+        current.achievements = cache.achievements;
       }
+      current.unlocked = qMax(current.unlocked, cache.unlocked);
+      current.total = qMax(current.total, cache.total);
+    }
+
+    QFile progressFile(
+        cacheDirectory.absoluteFilePath(QStringLiteral("achievement_progress.json")));
+    if (!progressFile.open(QIODevice::ReadOnly) ||
+        progressFile.size() > kMaximumAchievementCacheBytes) {
+      continue;
+    }
+    const QJsonArray map = QJsonDocument::fromJson(progressFile.readAll())
+                               .object()
+                               .value(QStringLiteral("mapCache"))
+                               .toArray();
+    for (const QJsonValue& entryValue : map) {
+      const QJsonArray entry = entryValue.toArray();
+      if (entry.size() != 2) {
+        continue;
+      }
+      const QString appId = QString::number(entry.at(0).toInteger());
+      const QJsonObject summary = entry.at(1).toObject();
+      AchievementCache& current = result[appId];
+      current.unlocked =
+          qMax(current.unlocked, summary.value(QStringLiteral("unlocked")).toInt());
+      current.total = qMax(current.total, summary.value(QStringLiteral("total")).toInt());
     }
   }
   return result;
 }
 
 void resolveArtwork(SteamGameRecord* game, const QStringList& steamRoots,
-                    QHash<QString, QStringList>* gridListings);
+                    const QList<GridIndex>& grids);
 
 QString unquotePath(const QString& value) {
   const QString trimmed = value.trimmed();
@@ -228,76 +272,76 @@ QString unquotePath(const QString& value) {
   return trimmed;
 }
 
-void importNonSteamShortcuts(const QStringList& steamRoots, const QHash<QString, Activity>& activity,
-                             QHash<QString, QStringList>* gridListings, QSet<QString>* importedIds,
+void importNonSteamShortcuts(const QStringList& steamRoots, const QList<SteamUser>& users,
+                             const QHash<QString, Activity>& activity,
+                             const QList<GridIndex>& grids, QSet<QString>* importedIds,
                              SteamScanResult* result) {
-  for (const QString& root : steamRoots) {
-    QDir userdata(root + QStringLiteral("/userdata"));
-    for (const QString& user : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-      const QString shortcutsPath =
-          userdata.absoluteFilePath(user + QStringLiteral("/config/shortcuts.vdf"));
-      if (!QFileInfo::exists(shortcutsPath)) {
+  for (const SteamUser& user : users) {
+    const QString shortcutsPath = user.config + QStringLiteral("/shortcuts.vdf");
+    if (!QFileInfo::exists(shortcutsPath)) {
+      continue;
+    }
+    ValveKeyValues parsed;
+    QString error;
+    if (!ValveKeyValuesParser::parseBinaryFile(shortcutsPath, &parsed, &error)) {
+      result->warnings.append(
+          QStringLiteral("Could not read %1: %2").arg(shortcutsPath, error));
+      result->unreadableManifests.append(shortcutsPath);
+      continue;
+    }
+    const ValveKeyValues* shortcuts = parsed.object(QStringLiteral("shortcuts"));
+    if (shortcuts == nullptr) {
+      continue;
+    }
+    for (auto iterator = shortcuts->objects.cbegin(); iterator != shortcuts->objects.cend();
+         ++iterator) {
+      const ValveKeyValues& entry = iterator.value();
+      const QString appId = entry.value(QStringLiteral("appid"));
+      const QString name = entry.value(QStringLiteral("AppName")).trimmed();
+      bool numeric = false;
+      appId.toULongLong(&numeric);
+      if (!numeric || appId == QStringLiteral("0") || name.isEmpty() ||
+          SteamScanner::isToolTitle(name) || importedIds->contains(appId)) {
         continue;
       }
-      ValveKeyValues parsed;
-      QString error;
-      if (!ValveKeyValuesParser::parseBinaryFile(shortcutsPath, &parsed, &error)) {
-        result->warnings.append(
-            QStringLiteral("Could not read %1: %2").arg(shortcutsPath, error));
-        result->unreadableManifests.append(shortcutsPath);
-        continue;
-      }
-      const ValveKeyValues* shortcuts = parsed.object(QStringLiteral("shortcuts"));
-      if (shortcuts == nullptr) {
-        continue;
-      }
-      for (auto iterator = shortcuts->objects.cbegin(); iterator != shortcuts->objects.cend();
-           ++iterator) {
-        const ValveKeyValues& entry = iterator.value();
-        const QString appId = entry.value(QStringLiteral("appid"));
-        const QString name = entry.value(QStringLiteral("AppName")).trimmed();
-        bool numeric = false;
-        appId.toULongLong(&numeric);
-        if (!numeric || appId == QStringLiteral("0") || name.isEmpty() ||
-            SteamScanner::isToolTitle(name) || importedIds->contains(appId)) {
-          continue;
-        }
 
-        const QString exe = unquotePath(entry.value(QStringLiteral("Exe")));
-        QString startDir = unquotePath(entry.value(QStringLiteral("StartDir")));
-        if (startDir.isEmpty() && !exe.isEmpty()) {
-          startDir = QFileInfo(exe).absolutePath();
-        }
-        const QString icon = unquotePath(entry.value(QStringLiteral("icon")));
-        const Activity gameActivity = activity.value(appId);
-        SteamGameRecord game{
-            .appId = appId,
-            .title = name,
-            .installDirectory = startDir,
-            .libraryPath = cleanPath(root),
-            .manifestPath = shortcutsPath,
-            .coverPath = {},
-            .heroPath = {},
-            .logoPath = {},
-            .lastPlayed = qMax(gameActivity.lastPlayed, entry.value(QStringLiteral("LastPlayTime"))
-                                                            .toLongLong()),
-            .playtimeMinutes = gameActivity.playtimeMinutes,
-            .achievementsUnlocked = 0,
-            .achievementsTotal = 0,
-            .achievements = {},
-        };
-        resolveArtwork(&game, steamRoots, gridListings);
-        if (game.coverPath.isEmpty() && !icon.isEmpty() && QFileInfo::exists(icon)) {
-          game.coverPath = icon;
-        }
-        result->games.append(game);
-        importedIds->insert(appId);
+      const QString exe = unquotePath(entry.value(QStringLiteral("Exe")));
+      QString startDir = unquotePath(entry.value(QStringLiteral("StartDir")));
+      if (startDir.isEmpty() && !exe.isEmpty()) {
+        startDir = QFileInfo(exe).absolutePath();
       }
+      const QString icon = unquotePath(entry.value(QStringLiteral("icon")));
+      const Activity gameActivity = activity.value(appId);
+      SteamGameRecord game{
+          .appId = appId,
+          .title = name,
+          .installDirectory = startDir,
+          .libraryPath = cleanPath(user.root),
+          .manifestPath = shortcutsPath,
+          .coverPath = {},
+          .heroPath = {},
+          .logoPath = {},
+          .lastPlayed = qMax(gameActivity.lastPlayed, entry.value(QStringLiteral("LastPlayTime"))
+                                                          .toLongLong()),
+          .playtimeMinutes = gameActivity.playtimeMinutes,
+          .achievementsUnlocked = 0,
+          .achievementsTotal = 0,
+          .achievements = {},
+      };
+      resolveArtwork(&game, steamRoots, grids);
+      if (game.coverPath.isEmpty() && !icon.isEmpty() && QFileInfo::exists(icon)) {
+        game.coverPath = icon;
+      }
+      result->games.append(game);
+      importedIds->insert(appId);
     }
   }
 }
 
-QStringList libraryPaths(const QString& steamRoot, QStringList* warnings, bool* incomplete) {
+} // namespace
+
+QStringList SteamScanner::libraryPathsForRoot(const QString& steamRoot, QStringList* warnings,
+                                              bool* incomplete) {
   QStringList paths{steamRoot};
   QString libraryFile = steamRoot + QStringLiteral("/config/libraryfolders.vdf");
   if (!QFileInfo::exists(libraryFile)) {
@@ -307,8 +351,10 @@ QStringList libraryPaths(const QString& steamRoot, QStringList* warnings, bool* 
   ValveKeyValues root;
   QString error;
   if (!ValveKeyValuesParser::parseFile(libraryFile, &root, &error)) {
-    warnings->append(QStringLiteral("Could not read %1: %2").arg(libraryFile, error));
-    *incomplete = true;
+    if (warnings)
+      warnings->append(QStringLiteral("Could not read %1: %2").arg(libraryFile, error));
+    if (incomplete)
+      *incomplete = true;
     return paths;
   }
   const ValveKeyValues* folders = root.object(QStringLiteral("libraryfolders"));
@@ -334,61 +380,56 @@ QStringList libraryPaths(const QString& steamRoot, QStringList* warnings, bool* 
   return paths;
 }
 
-// Custom artwork folders can hold thousands of files, so each grid directory is listed once
-// per scan and matched in memory instead of three times per game.
-QString firstCachedMatch(QHash<QString, QStringList>* listings, const QString& directory,
-                         const QString& appId, const QString& filter) {
-  if (!listings->contains(directory)) {
-    listings->insert(directory, QDir(directory).entryList(QDir::Files, QDir::Name));
-  }
-  for (const QString& name : listings->value(directory)) {
-    if (name.startsWith(appId) && QDir::match(filter, name)) {
-      return QDir(directory).absoluteFilePath(name);
-    }
-  }
-  return {};
+namespace {
+bool hasAllArtwork(const SteamGameRecord& game) {
+  return !game.coverPath.isEmpty() && !game.heroPath.isEmpty() && !game.logoPath.isEmpty();
 }
 
 void resolveArtwork(SteamGameRecord* game, const QStringList& steamRoots,
-                    QHash<QString, QStringList>* gridListings) {
-  for (const QString& root : steamRoots) {
-    QDir userdata(root + QStringLiteral("/userdata"));
-    for (const QString& user : userdata.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-      const QString grid = userdata.absoluteFilePath(user + QStringLiteral("/config/grid"));
-      if (game->coverPath.isEmpty()) {
-        game->coverPath =
-            firstCachedMatch(gridListings, grid, game->appId, game->appId + QStringLiteral("p.*"));
-      }
-      if (game->heroPath.isEmpty()) {
-        game->heroPath = firstCachedMatch(gridListings, grid, game->appId,
-                                          game->appId + QStringLiteral("_hero.*"));
-      }
-      if (game->logoPath.isEmpty()) {
-        game->logoPath = firstCachedMatch(gridListings, grid, game->appId,
-                                          game->appId + QStringLiteral("_logo.*"));
-      }
+                    const QList<GridIndex>& grids) {
+  for (const GridIndex& grid : grids) {
+    const auto found = grid.constFind(game->appId);
+    if (found == grid.cend())
+      continue;
+    for (const ArtworkRole& role : kArtworkRoles) {
+      if ((game->*role.field).isEmpty())
+        game->*role.field = found.value().*role.gridField;
     }
+    if (hasAllArtwork(*game))
+      return;
   }
   for (const QString& root : steamRoots) {
-    const QString cache = root + QStringLiteral("/appcache/librarycache/") + game->appId;
-    if (game->coverPath.isEmpty()) {
-      game->coverPath = firstMatchingFile(cache, {QStringLiteral("library_600x900.*")});
+    const QDir cache(root + QStringLiteral("/appcache/librarycache/") + game->appId);
+    QString header;
+    for (const QString& name : cache.entryList(QDir::Files, QDir::Name)) {
+      for (const ArtworkRole& role : kArtworkRoles) {
+        if ((game->*role.field).isEmpty() && name.startsWith(role.cachePrefix, Qt::CaseInsensitive))
+          game->*role.field = cache.absoluteFilePath(name);
+      }
+      if (header.isEmpty() && name.startsWith(QLatin1String("header."), Qt::CaseInsensitive))
+        header = name;
     }
-    if (game->coverPath.isEmpty()) {
-      game->coverPath = firstMatchingFileRecursively(cache, QStringLiteral("library_capsule.jpg"));
+    if (game->heroPath.isEmpty() && !header.isEmpty())
+      game->heroPath = cache.absoluteFilePath(header);
+    if (hasAllArtwork(*game))
+      return;
+
+    QStringList missing;
+    for (const ArtworkRole& role : kArtworkRoles) {
+      if ((game->*role.field).isEmpty())
+        missing.append(role.fallbackName.toString());
     }
-    if (game->heroPath.isEmpty()) {
-      game->heroPath =
-          firstMatchingFile(cache, {QStringLiteral("library_hero.*"), QStringLiteral("header.*")});
-    }
-    if (game->heroPath.isEmpty()) {
-      game->heroPath = firstMatchingFileRecursively(cache, QStringLiteral("library_hero.jpg"));
-    }
-    if (game->logoPath.isEmpty()) {
-      game->logoPath = firstMatchingFile(cache, {QStringLiteral("logo.*")});
-    }
-    if (game->logoPath.isEmpty()) {
-      game->logoPath = firstMatchingFileRecursively(cache, QStringLiteral("logo.png"));
+    QDirIterator iterator(cache.path(), missing, QDir::Files, QDirIterator::Subdirectories);
+    while (iterator.hasNext()) {
+      const QString path = iterator.next();
+      const QString name = iterator.fileName();
+      for (const ArtworkRole& role : kArtworkRoles) {
+        if ((game->*role.field).isEmpty() &&
+            name.compare(role.fallbackName, Qt::CaseInsensitive) == 0)
+          game->*role.field = path;
+      }
+      if (hasAllArtwork(*game))
+        return;
     }
   }
 }
@@ -423,14 +464,15 @@ QStringList SteamScanner::discoverSteamRoots() {
 SteamScanResult SteamScanner::scan(const QStringList& steamRoots) {
   SteamScanResult result;
   result.steamRoots = steamRoots;
-  const QHash<QString, Activity> activity = readActivity(steamRoots);
-  const QHash<QString, AchievementCache> achievementCaches = readAchievementCaches(steamRoots);
+  const QList<SteamUser> users = steamUsers(steamRoots);
+  const QHash<QString, Activity> activity = readActivity(users);
+  const QHash<QString, AchievementCache> achievementCaches = readAchievementCaches(users);
   QSet<QString> importedIds;
-  QHash<QString, QStringList> gridListings;
+  const QList<GridIndex> grids = indexGrids(users);
 
   for (const QString& steamRoot : steamRoots) {
     const QStringList discoveredLibraries =
-        libraryPaths(steamRoot, &result.warnings, &result.incomplete);
+        libraryPathsForRoot(steamRoot, &result.warnings, &result.incomplete);
     result.libraryPaths.append(discoveredLibraries);
     for (const QString& library : discoveredLibraries) {
       QDir steamapps(library + QStringLiteral("/steamapps"));
@@ -483,14 +525,14 @@ SteamScanResult SteamScanner::scan(const QStringList& steamRoots) {
             .achievementsTotal = achievementCache.total,
             .achievements = achievementCache.achievements,
         };
-        resolveArtwork(&game, steamRoots, &gridListings);
+        resolveArtwork(&game, steamRoots, grids);
         result.games.append(game);
         importedIds.insert(appId);
       }
     }
   }
 
-  importNonSteamShortcuts(steamRoots, activity, &gridListings, &importedIds, &result);
+  importNonSteamShortcuts(steamRoots, users, activity, grids, &importedIds, &result);
 
   result.libraryPaths.removeDuplicates();
   result.unavailableLibraries.removeDuplicates();

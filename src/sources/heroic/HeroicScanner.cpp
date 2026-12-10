@@ -208,7 +208,7 @@ QString cachedArtwork(const QString& root, const QString& appId, const QString& 
   return {};
 }
 
-void appendGame(HeroicScanResult* result, QSet<QString>* keys, const QString& root,
+void appendGame(HeroicScanResult* result, QHash<QString, int>* rowByKey, const QString& root,
                 const QString& runner, const QString& appId, const QString& fallbackTitle,
                 const QString& installPath, const Metadata& metadata, const Activity& activity,
                 bool flatpak, bool installed = true) {
@@ -217,27 +217,26 @@ void appendGame(HeroicScanResult* result, QSet<QString>* keys, const QString& ro
   if (appId.isEmpty() || title.trimmed().isEmpty()) {
     return;
   }
-  if (keys->contains(key)) {
+  const auto row = rowByKey->constFind(key);
+  if (row != rowByKey->cend()) {
     // Prefer a real installation over an owned-only entry from another Heroic root.
-    for (auto& game : result->games) {
-      if (game.key != key) continue;
-      if (!game.libraryRoots.contains(root)) game.libraryRoots.append(root);
-      if (installed && !game.installed) {
-        game.installPath = installPath;
-        game.flatpak = flatpak;
-        game.installed = true;
-        game.title = title.trimmed();
-        const QString cover = cachedArtwork(root, appId, metadata.coverUrl);
-        const QString hero = cachedArtwork(root, QString{}, metadata.heroUrl);
-        if (!cover.isEmpty()) game.coverPath = cover;
-        if (!hero.isEmpty()) game.heroPath = hero;
-        game.playtimeMinutes = std::max(game.playtimeMinutes, activity.playtimeMinutes);
-        game.lastPlayed = std::max(game.lastPlayed, activity.lastPlayed);
-        return;
-      }
+    auto& game = result->games[row.value()];
+    if (!game.libraryRoots.contains(root)) game.libraryRoots.append(root);
+    if (installed && !game.installed) {
+      game.installPath = installPath;
+      game.flatpak = flatpak;
+      game.installed = true;
+      game.title = title.trimmed();
+      const QString cover = cachedArtwork(root, appId, metadata.coverUrl);
+      const QString hero = cachedArtwork(root, QString{}, metadata.heroUrl);
+      if (!cover.isEmpty()) game.coverPath = cover;
+      if (!hero.isEmpty()) game.heroPath = hero;
+      game.playtimeMinutes = std::max(game.playtimeMinutes, activity.playtimeMinutes);
+      game.lastPlayed = std::max(game.lastPlayed, activity.lastPlayed);
     }
     return;
   }
+  rowByKey->insert(key, result->games.size());
   result->games.append({.key = key,
                         .appId = appId,
                         .runner = runner,
@@ -250,7 +249,6 @@ void appendGame(HeroicScanResult* result, QSet<QString>* keys, const QString& ro
                         .flatpak = flatpak,
                         .installed = installed,
                         .libraryRoots = {root}});
-  keys->insert(key);
 }
 
 // Store caches describe ownership; runner installed inventories remain authoritative
@@ -258,7 +256,7 @@ void appendGame(HeroicScanResult* result, QSet<QString>* keys, const QString& ro
 void scanOwnedLibrary(const QString& root, bool flatpak, const QString& runner,
                       const QString& filename, const QString& field,
                       const QHash<QString, Activity>& activity, HeroicScanResult* result,
-                      QSet<QString>* keys) {
+                      QHash<QString, int>* rowByKey) {
   const QString path = root + QStringLiteral("/store_cache/") + filename;
   if (!QFileInfo::exists(path)) {
     result->missingLibraries[root].append(runner);
@@ -290,7 +288,7 @@ void scanOwnedLibrary(const QString& root, bool flatpak, const QString& runner,
     if (game.value(QStringLiteral("is_dlc")).toBool() ||
         game.value(QStringLiteral("install")).toObject().value(QStringLiteral("is_dlc")).toBool())
       continue;
-    appendGame(result, keys, root, runner, appId, title, {},
+    appendGame(result, rowByKey, root, runner, appId, title, {},
                {.title = title,
                 .coverUrl = game.value(QStringLiteral("art_square")).toString(),
                 .heroUrl = game.value(QStringLiteral("art_background")).toString(
@@ -300,7 +298,7 @@ void scanOwnedLibrary(const QString& root, bool flatpak, const QString& runner,
 }
 
 void scanLegendary(const QString& root, bool flatpak, const QHash<QString, Activity>& activity,
-                   HeroicScanResult* result, QSet<QString>* keys) {
+                   HeroicScanResult* result, QHash<QString, int>* rowByKey) {
   QString path = root + QStringLiteral("/legendaryConfig/legendary/installed.json");
   if (!QFileInfo(path).isFile()) {
     path = QFileInfo(root).dir().absoluteFilePath(QStringLiteral("legendary/installed.json"));
@@ -323,7 +321,7 @@ void scanLegendary(const QString& root, bool flatpak, const QHash<QString, Activ
       continue;
     }
     const QString appId = game.value(QStringLiteral("app_name")).toString(iterator.key());
-    appendGame(result, keys, root, QStringLiteral("legendary"), appId,
+    appendGame(result, rowByKey, root, QStringLiteral("legendary"), appId,
                game.value(QStringLiteral("title")).toString(appId),
                game.value(QStringLiteral("install_path")).toString(), metadata.value(appId),
                activity.value(appId), flatpak);
@@ -331,7 +329,7 @@ void scanLegendary(const QString& root, bool flatpak, const QHash<QString, Activ
 }
 
 void scanGog(const QString& root, bool flatpak, const QHash<QString, Activity>& activity,
-             HeroicScanResult* result, QSet<QString>* keys) {
+             HeroicScanResult* result, QHash<QString, int>* rowByKey) {
   const QString path = root + QStringLiteral("/gog_store/installed.json");
   if (!QFileInfo(path).isFile()) {
     return;
@@ -359,13 +357,13 @@ void scanGog(const QString& root, bool flatpak, const QHash<QString, Activity>& 
     if (info.isObject()) {
       title = info.object().value(QStringLiteral("name")).toString(title);
     }
-    appendGame(result, keys, root, QStringLiteral("gog"), appId, title, installPath,
+    appendGame(result, rowByKey, root, QStringLiteral("gog"), appId, title, installPath,
                metadata.value(appId), activity.value(appId), flatpak);
   }
 }
 
 void scanNile(const QString& root, bool flatpak, const QHash<QString, Activity>& activity,
-              HeroicScanResult* result, QSet<QString>* keys) {
+              HeroicScanResult* result, QHash<QString, int>* rowByKey) {
   const QString base = root + QStringLiteral("/nile_config/nile");
   const QString path = base + QStringLiteral("/installed.json");
   if (!QFileInfo(path).isFile()) {
@@ -397,7 +395,7 @@ void scanNile(const QString& root, bool flatpak, const QHash<QString, Activity>&
   for (const QJsonValue& value : installed) {
     const QJsonObject game = value.toObject();
     const QString appId = game.value(QStringLiteral("id")).toVariant().toString();
-    appendGame(result, keys, root, QStringLiteral("nile"), appId, appId,
+    appendGame(result, rowByKey, root, QStringLiteral("nile"), appId, appId,
                game.value(QStringLiteral("path")).toString(), metadata.value(appId),
                activity.value(appId), flatpak);
   }
@@ -406,7 +404,7 @@ void scanNile(const QString& root, bool flatpak, const QHash<QString, Activity>&
 // Games added by hand live in sideload_apps/library.json. Unlike the store files this list
 // keeps uninstalled entries, so is_installed must be honoured.
 void scanSideload(const QString& root, bool flatpak, const QHash<QString, Activity>& activity,
-                  HeroicScanResult* result, QSet<QString>* keys) {
+                  HeroicScanResult* result, QHash<QString, int>* rowByKey) {
   const QString path = root + QStringLiteral("/sideload_apps/library.json");
   if (!QFileInfo(path).isFile()) {
     return;
@@ -431,12 +429,12 @@ void scanSideload(const QString& root, bool flatpak, const QHash<QString, Activi
     const Metadata metadata{.title = game.value(QStringLiteral("title")).toString(),
                             .coverUrl = game.value(QStringLiteral("art_square")).toString(),
                             .heroUrl = game.value(QStringLiteral("art_cover")).toString()};
-    appendGame(result, keys, root, runner, appId, appId, installPath, metadata,
+    appendGame(result, rowByKey, root, runner, appId, appId, installPath, metadata,
                activity.value(appId), flatpak);
   }
 }
 
-bool scanLooseGog(const QString& root, HeroicScanResult* result, QSet<QString>* keys,
+bool scanLooseGog(const QString& root, HeroicScanResult* result, QHash<QString, int>* rowByKey,
                   const QSet<QString>& managedInstallPaths) {
   bool foundManifest = false;
   QStringList directories{root};
@@ -461,7 +459,7 @@ bool scanLooseGog(const QString& root, HeroicScanResult* result, QSet<QString>* 
       }
       const QString appId = match.captured(1);
       const QString key = QStringLiteral("gog-direct:") + appId;
-      if (keys->contains(key)) {
+      if (rowByKey->contains(key)) {
         continue;
       }
       QFile file(manifest.absoluteFilePath());
@@ -488,6 +486,7 @@ bool scanLooseGog(const QString& root, HeroicScanResult* result, QSet<QString>* 
             QStringLiteral("Could not use GOG manifest %1").arg(manifest.absoluteFilePath()));
         continue;
       }
+      rowByKey->insert(key, result->games.size());
       result->games.append({.key = key,
                             .appId = appId,
                             .runner = QStringLiteral("gog-direct"),
@@ -496,7 +495,6 @@ bool scanLooseGog(const QString& root, HeroicScanResult* result, QSet<QString>* 
                             .coverPath = {},
                             .heroPath = {},
                             .libraryRoots = {root}});
-      keys->insert(key);
     }
   }
   return foundManifest;
@@ -529,7 +527,7 @@ QStringList HeroicScanner::discoverRoots(const QStringList& extraGogRoots) {
 
 HeroicScanResult HeroicScanner::scan(const QStringList& roots) {
   HeroicScanResult result;
-  QSet<QString> keys;
+  QHash<QString, int> rowByKey;
   QStringList validRoots;
   for (const QString& root : roots) {
     if (!QFileInfo(root).isDir() || !QDir(root).isReadable()) {
@@ -542,19 +540,19 @@ HeroicScanResult HeroicScanner::scan(const QStringList& roots) {
     const bool flatpak = root.contains(QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/"));
     const int before = result.games.size();
     const QHash<QString, Activity> activity = readActivity(root, &result);
-    scanLegendary(root, flatpak, activity, &result, &keys);
-    scanGog(root, flatpak, activity, &result, &keys);
-    scanNile(root, flatpak, activity, &result, &keys);
-    scanSideload(root, flatpak, activity, &result, &keys);
+    scanLegendary(root, flatpak, activity, &result, &rowByKey);
+    scanGog(root, flatpak, activity, &result, &rowByKey);
+    scanNile(root, flatpak, activity, &result, &rowByKey);
+    scanSideload(root, flatpak, activity, &result, &rowByKey);
     scanOwnedLibrary(root, flatpak, QStringLiteral("legendary"),
                      QStringLiteral("legendary_library.json"), QStringLiteral("library"),
-                     activity, &result, &keys);
+                     activity, &result, &rowByKey);
     scanOwnedLibrary(root, flatpak, QStringLiteral("gog"),
                      QStringLiteral("gog_library.json"), QStringLiteral("games"),
-                     activity, &result, &keys);
+                     activity, &result, &rowByKey);
     scanOwnedLibrary(root, flatpak, QStringLiteral("nile"),
                      QStringLiteral("nile_library.json"), QStringLiteral("library"),
-                     activity, &result, &keys);
+                     activity, &result, &rowByKey);
     const bool hasLegendary =
         QFileInfo(root + QStringLiteral("/legendaryConfig/legendary/installed.json")).isFile() ||
         QFileInfo(root).dir().exists(QStringLiteral("legendary/installed.json"));
@@ -589,7 +587,7 @@ HeroicScanResult HeroicScanner::scan(const QStringList& roots) {
     result.gogRoots.append(root);
     const int before = result.games.size();
     const bool foundManifest =
-        scanLooseGog(root, &result, &keys, managedGogInstallPaths);
+        scanLooseGog(root, &result, &rowByKey, managedGogInstallPaths);
     if ((foundManifest || result.games.size() > before) && !result.roots.contains(root)) {
       result.roots.append(root);
     }

@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -132,25 +133,33 @@ QString sanitizedThumbnailName(QString name) {
 
 QString shortenedLabel(QString label) {
   static const QRegularExpression suffix(QStringLiteral("\\s*(?:\\([^)]*\\)|\\[[^]]*\\])\\s*$"));
+  static const QRegularExpression spaces(QStringLiteral("\\s+"));
   while (suffix.match(label).hasMatch()) {
-    label.remove(suffix).replace(QRegularExpression(QStringLiteral("\\s+")), QStringLiteral(" "));
+    label.remove(suffix).replace(spaces, QStringLiteral(" "));
   }
   return label.trimmed();
 }
 
-QString artworkPath(const QString& thumbnails, const QString& playlist, const QString& directory,
-                    const QStringList& names) {
-  for (const QString& rawName : names) {
-    const QString name = sanitizedThumbnailName(rawName);
-    if (name.isEmpty()) {
-      continue;
-    }
-    const QString base = thumbnails + QLatin1Char('/') + playlist + QLatin1Char('/') + directory +
-                         QLatin1Char('/') + name;
+using DirectoryListings = QHash<QString, QSet<QString>>;
+
+const QSet<QString>& filenamesIn(DirectoryListings& listings, const QString& directory) {
+  auto found = listings.find(directory);
+  if (found == listings.end()) {
+    const auto names = QDir(directory).entryList(QDir::Files | QDir::Hidden, QDir::Unsorted);
+    found = listings.insert(directory, QSet<QString>(names.cbegin(), names.cend()));
+  }
+  return found.value();
+}
+
+QString artworkPath(const QString& directory, const QStringList& names,
+                    DirectoryListings& listings) {
+  const auto& files = filenamesIn(listings, directory);
+  for (const QString& name : names) {
     for (const QString& extension : {QStringLiteral(".png"), QStringLiteral(".jpg"),
                                      QStringLiteral(".jpeg"), QStringLiteral(".webp")}) {
-      if (QFileInfo(base + extension).isFile()) {
-        return base + extension;
+      const QString filename = name + extension;
+      if (files.contains(filename)) {
+        return directory + QLatin1Char('/') + filename;
       }
     }
   }
@@ -167,16 +176,17 @@ QString runtimeFileName(const QString& contentPath) {
 }
 
 void readRuntime(const Paths& paths, const QString& contentPath, const QStringList& coreNames,
-                 qint64* seconds, qint64* lastPlayed) {
+                 DirectoryListings& listings, qint64* seconds, qint64* lastPlayed) {
   const QString fileName = runtimeFileName(contentPath);
-  QStringList candidates;
+  QStringList directories;
   for (const QString& coreName : coreNames) {
-    candidates.append(paths.runtimeLogs + QLatin1Char('/') + coreName + QLatin1Char('/') +
-                      fileName);
+    directories.append(paths.runtimeLogs + QLatin1Char('/') + coreName);
   }
-  candidates.append(paths.runtimeLogs + QLatin1Char('/') + fileName);
-  for (const QString& path : candidates) {
-    QFile file(path);
+  directories.append(paths.runtimeLogs);
+  for (const QString& directory : directories) {
+    if (!filenamesIn(listings, directory).contains(fileName))
+      continue;
+    QFile file(directory + QLatin1Char('/') + fileName);
     if (!file.open(QIODevice::ReadOnly) || file.size() > kMaximumRuntimeBytes) {
       continue;
     }
@@ -246,6 +256,7 @@ RetroArchScanResult RetroArchScanner::scan(const QStringList& roots) {
   RetroArchScanResult result;
   QSet<QString> contentPaths;
   QHash<QString, QString> infoCache;
+  DirectoryListings listings;
   for (const QString& root : roots) {
     const Paths paths = pathsFor(root);
     QDir playlistDirectory(paths.playlists);
@@ -317,22 +328,27 @@ RetroArchScanResult RetroArchScanner::scan(const QStringList& roots) {
         }
         const QString artworkPlaylist = database.isEmpty() ? playlistName : database;
         const QFileInfo contentInfo(contentPath);
-        const QStringList artworkNames = {contentInfo.completeBaseName(), title,
-                                          shortenedLabel(title)};
+        QStringList artworkNames;
+        for (const QString& rawName : {contentInfo.completeBaseName(), title, shortenedLabel(title)}) {
+          const QString name = sanitizedThumbnailName(rawName);
+          if (!name.isEmpty() && !artworkNames.contains(name))
+            artworkNames.append(name);
+        }
+        const QString artworkRoot = paths.thumbnails + QLatin1Char('/') + artworkPlaylist;
         qint64 playtimeSeconds = 0;
         qint64 lastPlayed = 0;
         readRuntime(paths, contentPath, coreNameCandidates(paths, corePath, coreName, &infoCache),
-                    &playtimeSeconds, &lastPlayed);
+                    listings, &playtimeSeconds, &lastPlayed);
         result.games.append(
             {.gameId = identityFor(contentPath),
              .title = title,
              .contentPath = contentPath,
              .corePath = ScannerUtils::expandHomePath(corePath, true),
              .coreName = coreName,
-             .coverPath = artworkPath(paths.thumbnails, artworkPlaylist,
-                                      QStringLiteral("Named_Boxarts"), artworkNames),
-             .heroPath = artworkPath(paths.thumbnails, artworkPlaylist,
-                                     QStringLiteral("Named_Snaps"), artworkNames),
+             .coverPath = artworkPath(artworkRoot + QStringLiteral("/Named_Boxarts"),
+                                      artworkNames, listings),
+             .heroPath = artworkPath(artworkRoot + QStringLiteral("/Named_Snaps"),
+                                     artworkNames, listings),
              .system = database.isEmpty() ? playlistName : database,
              .playtimeSeconds = playtimeSeconds,
              .lastPlayed = lastPlayed,

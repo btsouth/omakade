@@ -9,9 +9,13 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QRegularExpression>
+#include <QScopeGuard>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QUrlQuery>
 #include <QUuid>
+
+#include <utility>
 
 namespace {
 constexpr qsizetype maxPageBytes = 16 * 1024 * 1024;
@@ -262,31 +266,58 @@ bool RommCatalog::save() {
   if (QFileInfo(m_root).canonicalFilePath() != m_root || !QFileInfo(m_root).isDir() ||
       !m_database.transaction())
     return false;
-  QSqlQuery query(m_database);
+  auto rollback = qScopeGuard([this] { m_database.rollback(); });
   const auto scope = cacheKey(m_server, m_root);
-  query.prepare("DELETE FROM romm_catalog WHERE scope=?");
-  query.addBindValue(scope);
-  bool okay = query.exec();
-  for (const auto& game : m_games) {
-    if (!okay)
-      break;
-    QJsonObject record{{"appId", game.appId},
-                       {"title", game.title},
-                       {"description", game.description},
-                       {"contentPath", game.contentPath},
-                       {"system", game.system},
-                       {"platform", game.platform},
-                       {"coverReference", game.coverReference}};
-    query.prepare("INSERT INTO romm_catalog(scope,id,record) VALUES(?,?,?)");
-    query.addBindValue(scope);
-    query.addBindValue(game.appId);
-    query.addBindValue(QJsonDocument(record).toJson(QJsonDocument::Compact));
-    okay = query.exec();
+  QSet<QString> removed;
+  {
+    QSqlQuery existing(m_database);
+    existing.setForwardOnly(true);
+    if (!existing.prepare("SELECT id FROM romm_catalog WHERE scope=?"))
+      return false;
+    existing.addBindValue(scope);
+    if (!existing.exec())
+      return false;
+    while (existing.next())
+      removed.insert(existing.value(0).toString());
+    if (existing.lastError().isValid())
+      return false;
   }
-  if (okay && m_database.commit())
-    return true;
-  m_database.rollback();
-  return false;
+
+  QSqlQuery insert(m_database);
+  QSqlQuery update(m_database);
+  QSqlQuery erase(m_database);
+  if (!insert.prepare("INSERT INTO romm_catalog(scope,id,record) VALUES(:scope,:id,:record)") ||
+      !update.prepare("UPDATE romm_catalog SET record=:record "
+                      "WHERE scope=:scope AND id=:id AND record<>:record") ||
+      !erase.prepare("DELETE FROM romm_catalog WHERE scope=? AND id=?"))
+    return false;
+
+  insert.bindValue(":scope", scope);
+  update.bindValue(":scope", scope);
+  for (const auto& game : m_games) {
+    const QJsonObject record{{"appId", game.appId},
+                             {"title", game.title},
+                             {"description", game.description},
+                             {"contentPath", game.contentPath},
+                             {"system", game.system},
+                             {"platform", game.platform},
+                             {"coverReference", game.coverReference}};
+    auto& query = removed.remove(game.appId) ? update : insert;
+    query.bindValue(":id", game.appId);
+    query.bindValue(":record", QJsonDocument(record).toJson(QJsonDocument::Compact));
+    if (!query.exec())
+      return false;
+  }
+  erase.bindValue(0, scope);
+  for (const auto& id : std::as_const(removed)) {
+    erase.bindValue(1, id);
+    if (!erase.exec())
+      return false;
+  }
+  if (!m_database.commit())
+    return false;
+  rollback.dismiss();
+  return true;
 }
 QVector<RommGameRecord> RommCatalog::cached(const QUrl& server, const QString& root) const {
   QVector<RommGameRecord> result;
