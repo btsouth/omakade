@@ -19,13 +19,16 @@ public:
   [[nodiscard]] static QUrl installUrl(const QString& appId);
   // Commands that hand a steam:// URL to the Steam client directly, in the order
   // they should be tried: the native executable, then Flatpak Steam. Empty when
-  // neither is available.
-  [[nodiscard]] static QList<LaunchCommand>
-  steamCommands(const QUrl& url, const QString& steamExecutable, bool flatpakSteamInstalled);
+  // neither is available. When silent is true, passes -silent so Steam starts in
+  // the background without popping up its main window.
+  [[nodiscard]] static QList<LaunchCommand> steamCommands(const QUrl& url,
+                                                          const QString& steamExecutable,
+                                                          bool flatpakSteamInstalled,
+                                                          bool silent = false);
   // Opens a steam:// URL through the Steam client, falling back to the desktop URL
   // handler. Some Steam packages register no x-scheme-handler, in which case the
   // handler fallback alone would open a web browser instead of Steam.
-  [[nodiscard]] static bool openUrl(const QUrl& url);
+  [[nodiscard]] static bool openUrl(const QUrl& url, bool silent = false);
   // Commands that start the Steam client minimized to its tray, in the same order as
   // steamCommands. Empty when Steam is not installed.
   [[nodiscard]] static QList<LaunchCommand> backgroundCommands(const QString& steamExecutable,
@@ -45,6 +48,6 @@ signals:
   void lastErrorChanged();
 
 private:
-  bool open(const QUrl& url);
+  bool open(const QUrl& url, bool silent = false);
   QString m_lastError;
 };

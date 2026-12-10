@@ -280,7 +280,7 @@ LaunchHold::LaunchHold(GameModeCompositor* compositor, QString workspace, Proces
         return ::readSteamPrompt(*log, appId, since);
       }),
       m_steamRelaunch([](const QString& appId) {
-        (void)SteamLauncher::openUrl(SteamLauncher::launchUrl(appId));
+        (void)SteamLauncher::openUrl(SteamLauncher::launchUrl(appId), true);
       }) {
   m_poll.setInterval(400);
   connect(&m_poll, &QTimer::timeout, this, &LaunchHold::scan);

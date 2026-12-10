@@ -2025,16 +2025,20 @@ void CoreTests::pcsx2LauncherBuildsSafeCommands() {
       GameLauncher::pcsx2Command(QStringLiteral("path:/games/Crash.iso"), false, false);
   QCOMPARE(native.program, QStringLiteral("pcsx2-qt"));
   QCOMPARE(native.arguments,
-           QStringList({QStringLiteral("-fullscreen"), QStringLiteral("/games/Crash.iso")}));
+           QStringList({QStringLiteral("-nogui"), QStringLiteral("-fullscreen"),
+                        QStringLiteral("/games/Crash.iso")}));
   const LaunchCommand flatpak =
       GameLauncher::pcsx2Command(QStringLiteral("path:/games/Crash.iso"), false, true);
   QCOMPARE(flatpak.program, QStringLiteral("flatpak"));
-  QCOMPARE(flatpak.arguments.at(1), QStringLiteral("net.pcsx2.PCSX2"));
-  QCOMPARE(flatpak.arguments.constLast(), QStringLiteral("/games/Crash.iso"));
+  QCOMPARE(flatpak.arguments,
+           QStringList({QStringLiteral("run"), QStringLiteral("net.pcsx2.PCSX2"),
+                        QStringLiteral("--"), QStringLiteral("-nogui"),
+                        QStringLiteral("-fullscreen"), QStringLiteral("/games/Crash.iso")}));
   // ELF entries must receive -elf <file>.
   const LaunchCommand elf =
       GameLauncher::pcsx2Command(QStringLiteral("path:/games/homebrew.elf"), true, false);
-  QCOMPARE(elf.arguments, QStringList({QStringLiteral("-fullscreen"), QStringLiteral("-elf"),
+  QCOMPARE(elf.arguments, QStringList({QStringLiteral("-nogui"), QStringLiteral("-fullscreen"),
+                                       QStringLiteral("-elf"),
                                        QStringLiteral("/games/homebrew.elf")}));
   QVERIFY(!GameLauncher::pcsx2Command(QStringLiteral("bad;id"), false, false).isValid());
 }
