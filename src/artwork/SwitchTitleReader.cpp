@@ -1,5 +1,6 @@
 #include "artwork/SwitchTitleReader.h"
 
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -640,6 +641,18 @@ bool validCachedIcon(const QString& path) {
   return size.isValid() && size.width() <= 4096 && size.height() <= 4096 && !reader.read().isNull();
 }
 
+bool validJpegBytes(const QByteArray& bytes) {
+  if (bytes.isEmpty() || bytes.size() > kMaximumIconBytes)
+    return false;
+  QByteArray copy = bytes;
+  QBuffer buffer(&copy);
+  if (!buffer.open(QIODevice::ReadOnly))
+    return false;
+  QImageReader reader(&buffer, "jpeg");
+  const QSize size = reader.size();
+  return size.isValid() && size.width() <= 4096 && size.height() <= 4096 && !reader.read().isNull();
+}
+
 QString storeIcon(const QString& path, const QString& cacheRoot, const QByteArray& icon) {
   if (icon.isEmpty() || !QDir().mkpath(cacheRoot))
     return {};
@@ -668,7 +681,8 @@ QString SwitchTitleReader::cachedIcon(const QString& romPath, const QString& cac
     if (cached && existing.size() == embedded.icon.size() && existing.open(QIODevice::ReadOnly) &&
         existing.readAll() == embedded.icon)
       return path;
-    return storeIcon(path, cacheRoot, embedded.icon);
+    if (!cached || validJpegBytes(embedded.icon))
+      return storeIcon(path, cacheRoot, embedded.icon);
   }
   return cached ? path : QString{};
 }
@@ -678,12 +692,14 @@ QString SwitchTitleReader::cacheExtractedIcon(const QByteArray& icon, const QStr
   const QString path = iconCachePath(cacheKey, cacheRoot);
   if (path.isEmpty())
     return {};
+  const bool cached = validCachedIcon(path);
   if (!icon.isEmpty()) {
     QFile existing(path);
-    if (existing.exists() && existing.size() == icon.size() && existing.open(QIODevice::ReadOnly) &&
+    if (cached && existing.size() == icon.size() && existing.open(QIODevice::ReadOnly) &&
         existing.readAll() == icon)
       return path;
-    return storeIcon(path, cacheRoot, icon);
+    if (!cached || validJpegBytes(icon))
+      return storeIcon(path, cacheRoot, icon);
   }
-  return validCachedIcon(path) ? path : QString{};
+  return cached ? path : QString{};
 }

@@ -35,12 +35,14 @@ Item {
     }
   }
 
+  property bool watcherCooldown: false
+
   // Reuse one long-lived sampler process while the card is open instead of
   // spawning Python and re-globbing hwmon/drm sensors every two seconds.
   Process {
     id: watcher
     command: ["python3", "-I", root.helper, "watch", "2"]
-    running: root.active
+    running: root.active && !root.watcherCooldown
     stdout: SplitParser {
       onRead: function(line) {
         if (!line) return
@@ -48,7 +50,10 @@ Item {
       }
     }
     onExited: {
-      if (root.active) watcherRestart.restart()
+      if (root.active) {
+        root.watcherCooldown = true
+        watcherRestart.restart()
+      }
     }
   }
 
@@ -56,7 +61,7 @@ Item {
     id: watcherRestart
     interval: 2000
     repeat: false
-    onTriggered: if (root.active && !watcher.running) watcher.running = true
+    onTriggered: root.watcherCooldown = false
   }
 
   function refresh() {

@@ -1438,32 +1438,37 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
     }
   }
   if (!state.sessionSink.isEmpty()) {
-    const auto sinks = m_audio->sinks();
     QString current;
-    if (!readGameModeDefaultSink(m_audio, &current)) {
+    if (m_audio == nullptr) {
       complete = false;
       note(QStringLiteral("The sound output could not be put back."));
     } else {
-      const auto exists = [&](const QString& name) {
-        for (const auto& sink : sinks)
-          if (sink.name == name)
-            return true;
-        return false;
-      };
-      bool restored = true;
-      if (current == state.sessionSink || !exists(state.sessionSink)) {
-        if (state.previousSink.isEmpty() || !exists(state.previousSink))
-          note(QStringLiteral("The previous sound output is gone, so the current one was kept."));
-        else if (current != state.previousSink && !m_audio->setDefaultSink(state.previousSink))
-          restored = false;
-      }
-      if (restored) {
-        state.sessionSink.clear();
-        state.previousSink.clear();
-        record();
-      } else {
+      const auto sinks = m_audio->sinks();
+      if (!readGameModeDefaultSink(m_audio, &current)) {
         complete = false;
         note(QStringLiteral("The sound output could not be put back."));
+      } else {
+        const auto exists = [&](const QString& name) {
+          for (const auto& sink : sinks)
+            if (sink.name == name)
+              return true;
+          return false;
+        };
+        bool restored = true;
+        if (current == state.sessionSink || !exists(state.sessionSink)) {
+          if (state.previousSink.isEmpty() || !exists(state.previousSink))
+            note(QStringLiteral("The previous sound output is gone, so the current one was kept."));
+          else if (current != state.previousSink && !m_audio->setDefaultSink(state.previousSink))
+            restored = false;
+        }
+        if (restored) {
+          state.sessionSink.clear();
+          state.previousSink.clear();
+          record();
+        } else {
+          complete = false;
+          note(QStringLiteral("The sound output could not be put back."));
+        }
       }
     }
   }
