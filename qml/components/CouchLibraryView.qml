@@ -13,51 +13,23 @@ FocusScope {
     property bool updatingGameViews: false
     property var currentGame: ({})
     property var pendingCurrent: null
-    property alias searchKeyboard: couchKeyboard
+    readonly property Item searchKeyboard: searchKeyboardLoader.item
     property bool searchOpen: false
     property string searchInitial: ""
     property bool browseOpen: false
-    readonly property var sourceOptions: [
-        { label: "ALL SOURCES", value: "" },
-        { label: "EMULATED", value: "Emulated", enabled: true, scanner: SteamLibrary },
-        { label: "STEAM", value: "Steam", enabled: Preferences.steamEnabled, scanner: SteamLibrary },
-        { label: "BATTLE.NET", value: "Battle.net", enabled: Preferences.battleNetEnabled, scanner: BattleNetLibrary },
-        { label: "XODUS NEXUS", value: "Xodus Nexus",
-          enabled: Preferences.xodusEnabled && XodusLibrary && XodusLibrary.xodusDetected,
-          scanner: XodusLibrary },
-        { label: "EPIC GAMES", value: "Epic Games", enabled: Preferences.epicEnabled, scanner: EpicLibrary },
-        { label: "LUTRIS", value: "Lutris", enabled: Preferences.lutrisEnabled, scanner: LutrisLibrary },
-        { label: "HEROIC", value: "Heroic", enabled: Preferences.heroicEnabled, scanner: HeroicLibrary },
-        { label: "GOG", value: "GOG", enabled: Preferences.gogEnabled, scanner: HeroicLibrary },
-        { label: "FAUGUS", value: "Faugus", enabled: Preferences.faugusEnabled, scanner: FaugusLibrary },
-        { label: "ROMM", value: "RomM", enabled: Preferences.rommEnabled, scanner: RommLibrary },
-        { label: "RETROARCH", value: "RetroArch", enabled: Preferences.retroArchEnabled, scanner: RetroArchLibrary },
-        { label: "PCSX2", value: "PCSX2", enabled: Preferences.pcsx2Enabled, scanner: Pcsx2Library },
-        { label: "RPCS3", value: "RPCS3", enabled: Preferences.rpcs3Enabled, scanner: Rpcs3Library },
-        { label: "PPSSPP", value: "PPSSPP", enabled: Preferences.ppssppEnabled, scanner: PpssppLibrary },
-        { label: "RYUJINX", value: "Ryujinx", enabled: Preferences.ryujinxEnabled, scanner: RyujinxLibrary },
-        { label: "SHADPS4", value: "shadPS4", enabled: Preferences.shadps4Enabled, scanner: Shadps4Library },
-        { label: "CEMU", value: "Cemu", enabled: Preferences.cemuEnabled, scanner: CemuLibrary },
-        { label: "MELONDS", value: "melonDS", enabled: Preferences.melondsEnabled, scanner: MelondsLibrary },
-        { label: "XENIA", value: "Xenia", enabled: Preferences.xeniaEnabled, scanner: XeniaLibrary },
-        { label: "LICHII", value: "Lichii", enabled: Preferences.lichiiEnabled, scanner: LichiiLibrary },
-        { label: "KYTY", value: "Kyty", enabled: Preferences.kytyEnabled, scanner: KytyLibrary },
-        { label: "PORTS", value: "Ports", enabled: Preferences.nativePortsEnabled, scanner: NativePortLibrary },
-        { label: "GAME VIBES", value: "Game Vibes", enabled: Preferences.gameVibesEnabled, scanner: GameVibesLibrary },
-        { label: "DOLPHIN", value: "Dolphin", enabled: Preferences.dolphinEnabled, scanner: DolphinLibrary },
-        // Manual games always have a model, so this matches the desktop button directly.
-        { label: "MANUAL", value: "Manual", enabled: !!ManualLibrary && ManualLibrary.count > 0 }
-    ].filter(function(option) {
-        // Only sources with games in the library. Demo and test libraries have no
-        // scanner objects, so every enabled source except Manual stays listed there.
-        if (option.enabled === undefined) return true
-        if (!option.enabled) return false
+    required property var sourceRegistry
+    property bool modelActive: false
+    // The key changes only when the set of choices changes. Updating a preference
+    // for a source with no games leaves the browse panel's option objects intact.
+    readonly property string sourceOptionKey: Object.values(root.sourceRegistry).filter(option => {
+        if (option.enabled && !option.enabled()) return false
         if (!option.scanner) return true
         const listed = root.libraryModel.librarySources
         return option.value === "Emulated"
-            ? root.libraryModel.emulatorSources.some(function(source) { return listed.indexOf(source) >= 0 })
+            ? root.libraryModel.emulatorSources.some(source => listed.indexOf(source) >= 0)
             : listed.indexOf(option.value) >= 0
-    })
+    }).map(option => option.value).join("|")
+    readonly property var sourceOptions: sourceOptionKey.split("|").map(source => root.sourceRegistry[source])
     readonly property bool detailView: (viewOverride.length > 0
                                         ? viewOverride : Preferences.couchLibraryView) !== "grid"
     readonly property bool gridFocused: root.activeGameView().activeFocus
@@ -97,12 +69,13 @@ FocusScope {
         // index from replacing the selected game while switching layouts.
         const selectedIndex = root.currentIndex
         root.updatingGameViews = true
-        gameStrip.model = root.detailView ? root.libraryModel : null
-        gameGrid.model = root.detailView ? null : root.libraryModel
+        gameStrip.model = root.modelActive && root.detailView ? root.libraryModel : null
+        gameGrid.model = root.modelActive && !root.detailView ? root.libraryModel : null
         const view = root.activeGameView()
-        view.currentIndex = selectedIndex
-        if (selectedIndex >= 0) {
-            view.positionViewAtIndex(selectedIndex, GridView.Contain)
+        if (view.model) {
+            view.currentIndex = selectedIndex
+            if (selectedIndex >= 0)
+                view.positionViewAtIndex(selectedIndex, GridView.Contain)
         }
         root.updatingGameViews = false
     }
@@ -286,9 +259,10 @@ FocusScope {
 
     function openSearch() {
         searchInitial = libraryModel.searchText
-        couchKeyboard.value = searchInitial
+        searchKeyboardLoader.retained = true
+        searchKeyboard.value = searchInitial
         searchOpen = true
-        Qt.callLater(couchKeyboard.focusKeyboard)
+        Qt.callLater(searchKeyboard.focusKeyboard)
     }
 
     function openBrowse() {
@@ -342,7 +316,13 @@ FocusScope {
         refreshCurrentGame()
         syncViewIndex()
     }
-    onVisibleChanged: if (visible) syncViewIndex()
+    onVisibleChanged: {
+        if (visible) {
+            refreshCurrentGame()
+            syncViewIndex()
+        }
+    }
+    onModelActiveChanged: syncGameViews()
     onLibraryModelChanged: {
         syncGameViews()
         refreshCurrentGame()
@@ -398,7 +378,10 @@ FocusScope {
                                 : -1
             root.refreshCurrentGame()
         }
-        function onDataChanged() { root.refreshCurrentGame() }
+        function onDataChanged(topLeft, bottomRight) {
+            if (root.visible && root.currentIndex >= topLeft.row && root.currentIndex <= bottomRight.row)
+                root.refreshCurrentGame()
+        }
     }
 
     Rectangle {
@@ -429,7 +412,7 @@ FocusScope {
     Image {
         id: heroArtwork
         anchors.fill: parent
-        source: root.currentGame.heroPath || ""
+        source: root.visible ? (root.currentGame.heroPath || "") : ""
         asynchronous: true
         cache: false
         fillMode: Image.PreserveAspectCrop
@@ -1472,23 +1455,30 @@ FocusScope {
         }
     }
 
-    CouchKeyboard {
-        id: couchKeyboard
-        objectName: "couchKeyboard"
+    Loader {
+        id: searchKeyboardLoader
+        // Couch navigation can retain its current key through mode transitions.
+        property bool retained: false
+        active: root.modelActive || retained
+        onLoaded: retained = true
         anchors.fill: parent
         visible: root.searchOpen
         enabled: visible
         z: 50
 
-        onValueEdited: function(value) {
-            root.libraryModel.searchText = value
-            root.currentIndex = root.libraryModel.rowCount() > 0 ? 0 : -1
+        sourceComponent: CouchKeyboard {
+            objectName: "couchKeyboard"
+
+            onValueEdited: function(value) {
+                root.libraryModel.searchText = value
+                root.currentIndex = root.libraryModel.rowCount() > 0 ? 0 : -1
+            }
+            onAccepted: function(value) {
+                root.libraryModel.searchText = value
+                root.closeSearch(true)
+            }
+            onCanceled: root.closeSearch(false)
         }
-        onAccepted: function(value) {
-            root.libraryModel.searchText = value
-            root.closeSearch(true)
-        }
-        onCanceled: root.closeSearch(false)
     }
 
     CouchBrowsePanel {

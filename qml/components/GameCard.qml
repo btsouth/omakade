@@ -396,18 +396,24 @@ FocusScope {
                 color: Qt.alpha(Theme.foreground, 0.32)
                 font.pixelSize: UiMetrics.supporting
             }
-            ProtonDbBadge {
+            Loader {
                 id: protonBadge
                 objectName: "cardProtonBadge"
-                compact: true
-                show: root.protonBadgesShown
-                      && (metaRow.width - metaRow.baseTrailingWidth)
-                         >= (protonBadgeDot.width + protonBadge.implicitWidth
-                             + metaRow.spacing * 2)
-                gameSource: root.gameSource
-                appId: root.appId
-                // Only queue reports for cards that are actually in the viewport.
-                fetchEnabled: root.protonBadgesShown && root.inViewport
+                active: root.protonBadgesShown && typeof ProtonDB !== "undefined" && ProtonDB
+                        && root.gameSource === "Steam" && /^[1-9][0-9]{0,9}$/.test(root.appId)
+                        && Number(root.appId) < 0x80000000
+                visible: !!item && item.badgeAvailable
+                readonly property string text: item ? item.text : ""
+
+                sourceComponent: ProtonDbBadge {
+                    compact: true
+                    show: (metaRow.width - metaRow.baseTrailingWidth)
+                          >= (protonBadgeDot.width + implicitWidth + metaRow.spacing * 2)
+                    gameSource: root.gameSource
+                    appId: root.appId
+                    // Only queue reports for cards that are actually in the viewport.
+                    fetchEnabled: root.inViewport
+                }
             }
         }
 

@@ -407,136 +407,57 @@ import "Counts.js" as Counts
                 Repeater {
                     id: sourceRows
                     model: [
-                        { name: "STEAM", enabled: Preferences.steamEnabled,
-                          status: SteamLibrary ? SteamLibrary.statusText : "Unavailable",
-                          error: SteamLibrary ? SteamLibrary.errorText : "",
-                          paths: SteamLibrary ? SteamLibrary.detectedPaths : [],
-                          lastScan: SteamLibrary ? SteamLibrary.lastScan : 0 },
-                        { name: "BATTLE.NET", enabled: Preferences.battleNetEnabled,
-                          status: BattleNetLibrary ? BattleNetLibrary.statusText : "Unavailable",
-                          error: BattleNetLibrary ? BattleNetLibrary.errorText : "",
-                          paths: BattleNetLibrary ? BattleNetLibrary.detectedPaths : [],
-                          lastScan: BattleNetLibrary ? BattleNetLibrary.lastScan : 0 },
-                        { name: "XODUS NEXUS", enabled: Preferences.xodusEnabled,
-                          status: XodusLibrary ? XodusLibrary.statusText : "Unavailable",
-                          error: XodusLibrary ? XodusLibrary.errorText : "",
-                          paths: XodusLibrary ? XodusLibrary.detectedPaths : [],
-                          lastScan: XodusLibrary ? XodusLibrary.lastScan : 0 },
-                        { name: "EPIC GAMES", enabled: Preferences.epicEnabled,
-                          status: EpicLibrary ? EpicLibrary.statusText : "Unavailable",
-                          error: EpicLibrary ? EpicLibrary.errorText : "",
-                          paths: EpicLibrary ? EpicLibrary.detectedPaths : [],
-                          lastScan: EpicLibrary ? EpicLibrary.lastScan : 0 },
-                        { name: "LUTRIS", enabled: Preferences.lutrisEnabled,
-                          status: LutrisLibrary ? LutrisLibrary.statusText : "Unavailable",
-                          error: LutrisLibrary ? LutrisLibrary.errorText : "",
-                          paths: LutrisLibrary ? LutrisLibrary.detectedPaths : [],
-                          lastScan: LutrisLibrary ? LutrisLibrary.lastScan : 0 },
-                        { name: "HEROIC", enabled: Preferences.heroicEnabled,
-                          status: HeroicLibrary ? HeroicLibrary.statusText : "Unavailable",
-                          error: HeroicLibrary ? HeroicLibrary.errorText : "",
-                          paths: HeroicLibrary ? HeroicLibrary.detectedPaths : [],
-                          lastScan: HeroicLibrary ? HeroicLibrary.lastScan : 0 },
-                        { name: "GOG", enabled: Preferences.gogEnabled,
-                          status: HeroicLibrary ? HeroicLibrary.statusText : "Unavailable",
-                          error: HeroicLibrary ? HeroicLibrary.errorText : "",
-                          // The paths are Heroic's, so they do not mean GOG was found.
-                          found: HeroicLibrary ? HeroicLibrary.gogDetected : false,
-                          paths: HeroicLibrary ? HeroicLibrary.detectedPaths : [],
-                          lastScan: HeroicLibrary ? HeroicLibrary.lastScan : 0 },
-                        { name: "FAUGUS", enabled: Preferences.faugusEnabled,
-                          status: FaugusLibrary ? FaugusLibrary.statusText : "Unavailable",
-                          error: FaugusLibrary ? FaugusLibrary.errorText : "",
-                          paths: FaugusLibrary ? FaugusLibrary.detectedPaths : [],
-                          lastScan: FaugusLibrary ? FaugusLibrary.lastScan : 0 },
-                        { name: "RETROARCH", enabled: Preferences.retroArchEnabled,
-                          status: RetroArchLibrary ? RetroArchLibrary.statusText : "Unavailable",
-                          error: RetroArchLibrary ? RetroArchLibrary.errorText : "",
-                          paths: RetroArchLibrary ? RetroArchLibrary.detectedPaths : [],
-                          lastScan: RetroArchLibrary ? RetroArchLibrary.lastScan : 0 },
-                        { name: "PCSX2", enabled: Preferences.pcsx2Enabled,
-                          status: Pcsx2Library ? Pcsx2Library.statusText : "Unavailable",
-                          error: Pcsx2Library ? Pcsx2Library.errorText : "",
-                          paths: Pcsx2Library ? Pcsx2Library.detectedPaths : [],
-                          lastScan: Pcsx2Library ? Pcsx2Library.lastScan : 0 },
-                        { name: "RPCS3", enabled: Preferences.rpcs3Enabled,
-                          status: Rpcs3Library ? Rpcs3Library.statusText : "Unavailable",
-                          error: Rpcs3Library ? Rpcs3Library.errorText : "",
-                          paths: Rpcs3Library ? Rpcs3Library.detectedPaths : [],
-                          lastScan: Rpcs3Library ? Rpcs3Library.lastScan : 0 },
-                        { name: "PPSSPP", enabled: Preferences.ppssppEnabled,
-                          status: PpssppLibrary ? PpssppLibrary.statusText : "Unavailable",
-                          error: PpssppLibrary ? PpssppLibrary.errorText : "",
-                          paths: PpssppLibrary ? PpssppLibrary.detectedPaths : [],
-                          lastScan: PpssppLibrary ? PpssppLibrary.lastScan : 0 },
-                        { name: "RYUJINX", enabled: Preferences.ryujinxEnabled,
-                          status: RyujinxLibrary ? RyujinxLibrary.statusText : "Unavailable",
-                          error: RyujinxLibrary ? RyujinxLibrary.errorText : "",
-                          paths: RyujinxLibrary ? RyujinxLibrary.detectedPaths : [],
-                          lastScan: RyujinxLibrary ? RyujinxLibrary.lastScan : 0 },
-                        { name: "SHADPS4", enabled: Preferences.shadps4Enabled,
-                          status: Shadps4Library ? Shadps4Library.statusText : "Unavailable",
-                          error: Shadps4Library ? Shadps4Library.errorText : "",
-                          paths: Shadps4Library ? Shadps4Library.detectedPaths : [],
-                          lastScan: Shadps4Library ? Shadps4Library.lastScan : 0 },
-                        { name: "CEMU", enabled: Preferences.cemuEnabled,
-                          status: CemuLibrary ? CemuLibrary.statusText : "Unavailable",
-                          error: CemuLibrary ? CemuLibrary.errorText : "",
-                          paths: CemuLibrary ? CemuLibrary.detectedPaths : [],
-                          lastScan: CemuLibrary ? CemuLibrary.lastScan : 0 },
-                        { name: "MELONDS", enabled: Preferences.melondsEnabled,
-                          status: MelondsLibrary ? MelondsLibrary.statusText : "Unavailable",
-                          error: MelondsLibrary ? MelondsLibrary.errorText : "",
-                          paths: MelondsLibrary ? MelondsLibrary.detectedPaths : [],
-                          lastScan: MelondsLibrary ? MelondsLibrary.lastScan : 0 },
-                        { name: "XENIA", enabled: Preferences.xeniaEnabled,
-                          status: XeniaLibrary ? XeniaLibrary.statusText : "Unavailable",
-                          error: XeniaLibrary ? XeniaLibrary.errorText : "",
-                          paths: XeniaLibrary ? XeniaLibrary.detectedPaths : [],
-                          lastScan: XeniaLibrary ? XeniaLibrary.lastScan : 0 },
-                        { name: "LICHII", enabled: Preferences.lichiiEnabled,
-                          status: LichiiLibrary ? LichiiLibrary.statusText : "Unavailable",
-                          error: LichiiLibrary ? LichiiLibrary.errorText : "",
-                          paths: LichiiLibrary ? LichiiLibrary.detectedPaths : [],
-                          lastScan: LichiiLibrary ? LichiiLibrary.lastScan : 0 },
-                        { name: "KYTY", enabled: Preferences.kytyEnabled,
-                          status: KytyLibrary ? KytyLibrary.statusText : "Unavailable",
-                          error: KytyLibrary ? KytyLibrary.errorText : "",
-                          paths: KytyLibrary ? KytyLibrary.detectedPaths : [],
-                          lastScan: KytyLibrary ? KytyLibrary.lastScan : 0 },
-                        { name: "NATIVE PORTS", source: "Ports", enabled: Preferences.nativePortsEnabled,
-                          status: NativePortLibrary ? NativePortLibrary.statusText : "Unavailable",
-                          error: NativePortLibrary ? NativePortLibrary.errorText : "",
-                          paths: NativePortLibrary ? NativePortLibrary.detectedPaths : [],
-                          lastScan: NativePortLibrary ? NativePortLibrary.lastScan : 0 },
-                        { name: "GAME VIBES", source: "Game Vibes", enabled: Preferences.gameVibesEnabled,
-                          status: GameVibesLibrary ? GameVibesLibrary.statusText : "Unavailable",
-                          error: GameVibesLibrary ? GameVibesLibrary.errorText : "",
-                          paths: GameVibesLibrary ? GameVibesLibrary.detectedPaths : [],
-                          lastScan: GameVibesLibrary ? GameVibesLibrary.lastScan : 0,
+                        { name: "STEAM", enabled: () => Preferences.steamEnabled, scanner: SteamLibrary },
+                        { name: "BATTLE.NET", enabled: () => Preferences.battleNetEnabled, scanner: BattleNetLibrary },
+                        { name: "XODUS NEXUS", enabled: () => Preferences.xodusEnabled, scanner: XodusLibrary },
+                        { name: "EPIC GAMES", enabled: () => Preferences.epicEnabled, scanner: EpicLibrary },
+                        { name: "LUTRIS", enabled: () => Preferences.lutrisEnabled, scanner: LutrisLibrary },
+                        { name: "HEROIC", enabled: () => Preferences.heroicEnabled, scanner: HeroicLibrary },
+                        { name: "GOG", enabled: () => Preferences.gogEnabled, scanner: HeroicLibrary },
+                        { name: "FAUGUS", enabled: () => Preferences.faugusEnabled, scanner: FaugusLibrary },
+                        { name: "RETROARCH", enabled: () => Preferences.retroArchEnabled, scanner: RetroArchLibrary },
+                        { name: "PCSX2", enabled: () => Preferences.pcsx2Enabled, scanner: Pcsx2Library },
+                        { name: "RPCS3", enabled: () => Preferences.rpcs3Enabled, scanner: Rpcs3Library },
+                        { name: "PPSSPP", enabled: () => Preferences.ppssppEnabled, scanner: PpssppLibrary },
+                        { name: "RYUJINX", enabled: () => Preferences.ryujinxEnabled, scanner: RyujinxLibrary },
+                        { name: "SHADPS4", enabled: () => Preferences.shadps4Enabled, scanner: Shadps4Library },
+                        { name: "CEMU", enabled: () => Preferences.cemuEnabled, scanner: CemuLibrary },
+                        { name: "MELONDS", enabled: () => Preferences.melondsEnabled, scanner: MelondsLibrary },
+                        { name: "XENIA", enabled: () => Preferences.xeniaEnabled, scanner: XeniaLibrary },
+                        { name: "LICHII", enabled: () => Preferences.lichiiEnabled, scanner: LichiiLibrary },
+                        { name: "KYTY", enabled: () => Preferences.kytyEnabled, scanner: KytyLibrary },
+                        { name: "NATIVE PORTS", source: "Ports", enabled: () => Preferences.nativePortsEnabled, scanner: NativePortLibrary },
+                        { name: "GAME VIBES", source: "Game Vibes", enabled: () => Preferences.gameVibesEnabled, scanner: GameVibesLibrary,
                           note: "Most Game Vibes games are played with a keyboard and mouse; their couch cards say Keyboard." },
-                        { name: "DOLPHIN", enabled: Preferences.dolphinEnabled,
-                          status: DolphinLibrary ? DolphinLibrary.statusText : "Unavailable",
-                          error: DolphinLibrary ? DolphinLibrary.errorText : "",
-                          paths: DolphinLibrary ? DolphinLibrary.detectedPaths : [],
-                          lastScan: DolphinLibrary ? DolphinLibrary.lastScan : 0 },
-                        { name: "ROMM", enabled: Preferences.rommEnabled, status: RommLibrary ? RommLibrary.statusText : "Unavailable", error: RommLibrary ? RommLibrary.errorText : "", paths: RommLibrary ? RommLibrary.detectedPaths : [], lastScan: 0 }
-                    ]
+                        { name: "DOLPHIN", enabled: () => Preferences.dolphinEnabled, scanner: DolphinLibrary },
+                        { name: "ROMM", enabled: () => Preferences.rommEnabled, scanner: RommLibrary }
+                    ].map(source => Object.defineProperty(source, "status", {
+                        get: () => source.scanner ? source.scanner.statusText : "Unavailable"
+                    }))
                     ColumnLayout {
+                        id: sourceRow
                         required property var modelData
+                        readonly property bool sourceEnabled: modelData.enabled()
+                        readonly property var scanner: modelData.scanner
+                        readonly property string errorText: scanner ? scanner.errorText : ""
+                        readonly property var detectedPaths: scanner ? scanner.detectedPaths : []
+                        readonly property real lastScan: scanner && modelData.name !== "ROMM" ? scanner.lastScan : 0
+                        // Heroic paths alone do not mean GOG was found.
+                        readonly property bool detected: modelData.name === "GOG"
+                            ? !!scanner && scanner.gogDetected : detectedPaths.length > 0
                         enabled: !DemoMode
                         readonly property bool detail: settingsOverlay.sourceDetail === modelData.name
                         readonly property Item sourceToggle: sourceSwitch
                         // Scanners report "Imported 32 installed game(s)"; this reads 1 game or 32 games.
-                        readonly property string displayStatus: modelData.enabled
+                        readonly property string displayStatus: sourceRow.sourceEnabled
                             && modelData.status === "Unavailable" ? "Not detected" : Counts.inStatus(modelData.status)
                         // In use means switched on and found, by a scan or by games in the library.
                         // A source that is on but was not found is listed under Available. Without a
                         // scanner (demo and test libraries) the status reads Unavailable and only the
                         // switch counts.
-                        readonly property bool inUse: modelData.enabled
+                        readonly property bool inUse: sourceRow.sourceEnabled
                             && (modelData.status === "Unavailable"
-                                || (modelData.found !== undefined ? modelData.found : modelData.paths.length > 0)
+                                || detected
                                 || host.listedSources.some(source => source.toUpperCase() === (modelData.source || modelData.name).toUpperCase()))
                         visible: settingsOverlay.sourceDetail ? detail
                                  : (settingsOverlay.sourceSearch === "" ? inUse !== settingsOverlay.availableSources : true)
@@ -550,7 +471,7 @@ import "Counts.js" as Counts
                                 Layout.fillWidth: true
                                 text: modelData.name
                                 Layout.preferredWidth: 130
-                                color: modelData.enabled ? Theme.accent : Theme.mutedText
+                                color: sourceRow.sourceEnabled ? Theme.accent : Theme.mutedText
                                 font.family: Theme.fontFamily
                                 font.pixelSize: UiMetrics.body * settingsPanel.uiScale
                                 font.weight: Font.Bold
@@ -559,10 +480,10 @@ import "Counts.js" as Counts
                                 id: sourceSwitch
                                 objectName: "sourceToggle_" + modelData.name
                                 compact: true
-                                text: modelData.enabled ? "ON" : "OFF"
+                                text: sourceRow.sourceEnabled ? "ON" : "OFF"
                                 Accessible.name: modelData.name + " source"
                                 selectable: true
-                                selected: modelData.enabled
+                                selected: sourceRow.sourceEnabled
                                 onClicked: {
                                     let nowEnabled = false
                                     if (modelData.name === "STEAM") {
@@ -673,7 +594,7 @@ import "Counts.js" as Counts
                                 compact: true
                                 text: "RESCAN SOURCE"
                                 visible: detail
-                                enabled: modelData.enabled
+                                enabled: sourceRow.sourceEnabled
                                 onClicked: {
                                     if (modelData.name === "STEAM") SteamLibrary.refresh()
                                     else if (modelData.name === "BATTLE.NET" && BattleNetLibrary) BattleNetLibrary.refresh()
@@ -703,7 +624,7 @@ import "Counts.js" as Counts
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: displayStatus + (detail ? " · " + host.scanTime(modelData.lastScan) : "")
+                            text: displayStatus + (detail ? " · " + host.scanTime(sourceRow.lastScan) : "")
                             color: Theme.foreground
                             font.family: Theme.fontFamily
                             font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
@@ -722,8 +643,8 @@ import "Counts.js" as Counts
                         }
                         Text {
                             Layout.fillWidth: true
-                            visible: detail && modelData.paths.length > 0
-                            text: modelData.paths.join("\n")
+                            visible: detail && sourceRow.detectedPaths.length > 0
+                            text: sourceRow.detectedPaths.join("\n")
                             color: Theme.mutedText
                             font.family: Theme.fontFamily
                             font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
@@ -731,8 +652,8 @@ import "Counts.js" as Counts
                         }
                         Text {
                             Layout.fillWidth: true
-                            visible: detail && modelData.error.length > 0
-                            text: modelData.error
+                            visible: detail && sourceRow.errorText.length > 0
+                            text: sourceRow.errorText
                             color: Theme.yellow
                             font.family: Theme.fontFamily
                             font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale

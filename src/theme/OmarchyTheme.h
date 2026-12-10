@@ -11,8 +11,8 @@ class OmarchyTheme final : public QObject {
   Q_PROPERTY(QString themeName READ themeName NOTIFY themeChanged)
   Q_PROPERTY(QString mode READ mode NOTIFY themeChanged)
   Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY themeChanged)
-  Q_PROPERTY(int cornerRadius READ cornerRadius NOTIFY themeChanged)
-  Q_PROPERTY(int gapsOut READ gapsOut NOTIFY themeChanged)
+  Q_PROPERTY(int cornerRadius READ cornerRadius NOTIFY geometryChanged)
+  Q_PROPERTY(int gapsOut READ gapsOut NOTIFY geometryChanged)
   Q_PROPERTY(qreal surfaceAlpha READ surfaceAlpha NOTIFY themeChanged)
   Q_PROPERTY(QColor accent READ accent NOTIFY themeChanged)
   Q_PROPERTY(QColor selection READ selection NOTIFY themeChanged)
@@ -83,6 +83,7 @@ public:
 
 signals:
   void themeChanged();
+  void geometryChanged();
 
 private:
   using Values = QHash<QString, QString>;
@@ -96,6 +97,7 @@ private:
   [[nodiscard]] static QColor parsedColor(const Values& values, const QString& key,
                                           const QColor& fallback);
   [[nodiscard]] static QString resolvedMonospaceFamily();
+  [[nodiscard]] QColor resolveFocusRing() const;
   void applyFallback();
   void applyValues(const Values& values);
   void refreshHyprlandMetrics();
@@ -107,30 +109,37 @@ private:
   QFileSystemWatcher m_watcher;
   QTimer m_reloadTimer;
 
-  bool m_omarchyAvailable = false;
-  QString m_themeName = QStringLiteral("Omakade Dark");
-  QString m_mode = QStringLiteral("dark");
-  QString m_fontFamily = QStringLiteral("monospace");
+  struct ThemeState {
+    bool omarchyAvailable = false;
+    QString themeName = QStringLiteral("Omakade Dark");
+    QString mode = QStringLiteral("dark");
+    QString fontFamily = QStringLiteral("monospace");
+    qreal surfaceAlpha = 0.82;
+
+    QColor accent;
+    QColor selection;
+    QColor muted;
+    QColor background;
+    QColor darkBackground;
+    QColor darkerBackground;
+    QColor lighterBackground;
+    QColor foreground;
+    QColor darkForeground;
+    QColor lightForeground;
+    QColor brightForeground;
+    QColor mutedText;
+    QColor red;
+    QColor yellow;
+    QColor green;
+    QColor cyan;
+    QColor blue;
+    QColor magenta;
+
+    bool operator==(const ThemeState&) const = default;
+  };
+
+  ThemeState m_theme;
+  QColor m_focusRing;
   int m_cornerRadius = 10;
   int m_gapsOut = 5;
-  qreal m_surfaceAlpha = 0.82;
-
-  QColor m_accent;
-  QColor m_selection;
-  QColor m_muted;
-  QColor m_background;
-  QColor m_darkBackground;
-  QColor m_darkerBackground;
-  QColor m_lighterBackground;
-  QColor m_foreground;
-  QColor m_darkForeground;
-  QColor m_lightForeground;
-  QColor m_brightForeground;
-  QColor m_mutedText;
-  QColor m_red;
-  QColor m_yellow;
-  QColor m_green;
-  QColor m_cyan;
-  QColor m_blue;
-  QColor m_magenta;
 };

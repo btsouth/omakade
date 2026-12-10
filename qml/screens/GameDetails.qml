@@ -1831,6 +1831,8 @@ Item {
                                         Image {
                                             anchors.fill: parent
                                             source: clipCard.modelData.image
+                                            sourceSize.width: Math.max(1, Math.ceil(width * Math.max(1, Screen.devicePixelRatio)))
+                                            sourceSize.height: Math.max(1, Math.ceil(height * Math.max(1, Screen.devicePixelRatio)))
                                             asynchronous: true
                                             fillMode: Image.PreserveAspectCrop
                                             visible: source !== ""

@@ -61,39 +61,41 @@ OmarchyTheme::~OmarchyTheme() {
   }
 }
 
-bool OmarchyTheme::omarchyAvailable() const { return m_omarchyAvailable; }
-QString OmarchyTheme::themeName() const { return m_themeName; }
-QString OmarchyTheme::mode() const { return m_mode; }
-QString OmarchyTheme::fontFamily() const { return m_fontFamily; }
+bool OmarchyTheme::omarchyAvailable() const { return m_theme.omarchyAvailable; }
+QString OmarchyTheme::themeName() const { return m_theme.themeName; }
+QString OmarchyTheme::mode() const { return m_theme.mode; }
+QString OmarchyTheme::fontFamily() const { return m_theme.fontFamily; }
 int OmarchyTheme::cornerRadius() const { return m_cornerRadius; }
 int OmarchyTheme::gapsOut() const { return m_gapsOut; }
-qreal OmarchyTheme::surfaceAlpha() const { return m_surfaceAlpha; }
-QColor OmarchyTheme::accent() const { return m_accent; }
-QColor OmarchyTheme::selection() const { return m_selection; }
-QColor OmarchyTheme::muted() const { return m_muted; }
-QColor OmarchyTheme::background() const { return m_background; }
-QColor OmarchyTheme::darkBackground() const { return m_darkBackground; }
-QColor OmarchyTheme::darkerBackground() const { return m_darkerBackground; }
-QColor OmarchyTheme::lighterBackground() const { return m_lighterBackground; }
-QColor OmarchyTheme::foreground() const { return m_foreground; }
-QColor OmarchyTheme::darkForeground() const { return m_darkForeground; }
-QColor OmarchyTheme::lightForeground() const { return m_lightForeground; }
-QColor OmarchyTheme::brightForeground() const { return m_brightForeground; }
-QColor OmarchyTheme::mutedText() const { return m_mutedText; }
-QColor OmarchyTheme::red() const { return m_red; }
-QColor OmarchyTheme::yellow() const { return m_yellow; }
-QColor OmarchyTheme::green() const { return m_green; }
-QColor OmarchyTheme::cyan() const { return m_cyan; }
-QColor OmarchyTheme::blue() const { return m_blue; }
-QColor OmarchyTheme::magenta() const { return m_magenta; }
+qreal OmarchyTheme::surfaceAlpha() const { return m_theme.surfaceAlpha; }
+QColor OmarchyTheme::accent() const { return m_theme.accent; }
+QColor OmarchyTheme::selection() const { return m_theme.selection; }
+QColor OmarchyTheme::muted() const { return m_theme.muted; }
+QColor OmarchyTheme::background() const { return m_theme.background; }
+QColor OmarchyTheme::darkBackground() const { return m_theme.darkBackground; }
+QColor OmarchyTheme::darkerBackground() const { return m_theme.darkerBackground; }
+QColor OmarchyTheme::lighterBackground() const { return m_theme.lighterBackground; }
+QColor OmarchyTheme::foreground() const { return m_theme.foreground; }
+QColor OmarchyTheme::darkForeground() const { return m_theme.darkForeground; }
+QColor OmarchyTheme::lightForeground() const { return m_theme.lightForeground; }
+QColor OmarchyTheme::brightForeground() const { return m_theme.brightForeground; }
+QColor OmarchyTheme::mutedText() const { return m_theme.mutedText; }
+QColor OmarchyTheme::focusRing() const { return m_focusRing; }
+QColor OmarchyTheme::red() const { return m_theme.red; }
+QColor OmarchyTheme::yellow() const { return m_theme.yellow; }
+QColor OmarchyTheme::green() const { return m_theme.green; }
+QColor OmarchyTheme::cyan() const { return m_theme.cyan; }
+QColor OmarchyTheme::blue() const { return m_theme.blue; }
+QColor OmarchyTheme::magenta() const { return m_theme.magenta; }
 
 void OmarchyTheme::reload() {
+  const ThemeState previous = m_theme;
   applyFallback();
 
   const QString colorsPath = themeRoot() + QStringLiteral("/colors.toml");
   Values values = readSimpleToml(colorsPath);
-  m_omarchyAvailable = !values.isEmpty();
-  if (m_omarchyAvailable) {
+  m_theme.omarchyAvailable = !values.isEmpty();
+  if (m_theme.omarchyAvailable) {
     if (!values.contains(QStringLiteral("mode")) &&
         !values.contains(QStringLiteral("theme_type")) &&
         QFileInfo::exists(themeRoot() + QStringLiteral("/light.mode"))) {
@@ -101,17 +103,17 @@ void OmarchyTheme::reload() {
     }
     values = resolvedValues(std::move(values));
     applyValues(values);
-    m_surfaceAlpha =
+    m_theme.surfaceAlpha =
         readSectionAlpha(themeRoot() + QStringLiteral("/shell.toml"), QStringLiteral("launcher"),
-                         QStringLiteral("background-alpha"), m_surfaceAlpha);
+                         QStringLiteral("background-alpha"), m_theme.surfaceAlpha);
 
     QFile nameFile(currentRoot() + QStringLiteral("/theme.name"));
     if (nameFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
       const QString slug = QString::fromUtf8(nameFile.readAll()).trimmed();
       if (!slug.isEmpty()) {
-        m_themeName = slug;
-        m_themeName.replace(QLatin1Char('-'), QLatin1Char(' '));
-        const QStringList words = m_themeName.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        m_theme.themeName = slug;
+        m_theme.themeName.replace(QLatin1Char('-'), QLatin1Char(' '));
+        const QStringList words = m_theme.themeName.split(QLatin1Char(' '), Qt::SkipEmptyParts);
         QStringList titled;
         titled.reserve(words.size());
         for (const QString& word : words) {
@@ -119,19 +121,22 @@ void OmarchyTheme::reload() {
           transformed[0] = transformed.at(0).toUpper();
           titled.push_back(transformed);
         }
-        m_themeName = titled.join(QLatin1Char(' '));
+        m_theme.themeName = titled.join(QLatin1Char(' '));
       }
     }
   }
 
-  m_surfaceAlpha = readSectionAlpha(m_configHome + QStringLiteral("/omarchy/shell.toml"),
+  m_theme.surfaceAlpha = readSectionAlpha(m_configHome + QStringLiteral("/omarchy/shell.toml"),
                                     QStringLiteral("launcher"), QStringLiteral("background-alpha"),
-                                    m_surfaceAlpha);
+                                    m_theme.surfaceAlpha);
 
-  m_fontFamily = resolvedMonospaceFamily();
+  m_theme.fontFamily = resolvedMonospaceFamily();
   refreshHyprlandMetrics();
   refreshWatchPaths();
-  emit themeChanged();
+  if (m_theme != previous) {
+    m_focusRing = resolveFocusRing();
+    emit themeChanged();
+  }
 }
 
 QString OmarchyTheme::currentRoot() const {
@@ -308,13 +313,13 @@ double OmarchyTheme::contrastRatio(const QColor& first, const QColor& second) {
   return (brightest + 0.05) / (darkest + 0.05);
 }
 
-QColor OmarchyTheme::focusRing() const {
+QColor OmarchyTheme::resolveFocusRing() const {
   const auto floorContrast = [this](const QColor& color) {
-    return std::min({contrastRatio(color, m_background), contrastRatio(color, m_darkBackground),
-                     contrastRatio(color, m_darkerBackground)});
+    return std::min({contrastRatio(color, m_theme.background), contrastRatio(color, m_theme.darkBackground),
+                     contrastRatio(color, m_theme.darkerBackground)});
   };
-  QColor best = m_accent;
-  for (const QColor& candidate : {m_accent, m_brightForeground, m_foreground,
+  QColor best = m_theme.accent;
+  for (const QColor& candidate : {m_theme.accent, m_theme.brightForeground, m_theme.foreground,
                                   QColor(Qt::white), QColor(Qt::black)}) {
     if (floorContrast(candidate) >= 3.0) {
       return candidate;
@@ -328,27 +333,27 @@ QColor OmarchyTheme::focusRing() const {
 
 QColor OmarchyTheme::destructive() const {
   const auto apartFromAccent = [this](const QColor& color) {
-    return std::abs(color.redF() - m_accent.redF()) + std::abs(color.greenF() - m_accent.greenF()) +
-           std::abs(color.blueF() - m_accent.blueF());
+    return std::abs(color.redF() - m_theme.accent.redF()) + std::abs(color.greenF() - m_theme.accent.greenF()) +
+           std::abs(color.blueF() - m_theme.accent.blueF());
   };
   const auto clearlyRed = [](const QColor& color) {
     const QColor hsv = color.toHsv();
     const int hue = hsv.hsvHue();
     return hue >= 0 && (hue <= 25 || hue >= 335) && hsv.hsvSaturationF() >= 0.4;
   };
-  if (clearlyRed(m_red) && apartFromAccent(m_red) >= 0.45) {
-    return m_red;
+  if (clearlyRed(m_theme.red) && apartFromAccent(m_theme.red) >= 0.45) {
+    return m_theme.red;
   }
   // A red accent may sit near the fixed red too, so keep whichever red stands further apart.
   const QColor fixedRed(QStringLiteral("#d93a3a"));
-  return !clearlyRed(m_red) || apartFromAccent(fixedRed) >= apartFromAccent(m_red) ? fixedRed
-                                                                                   : m_red;
+  return !clearlyRed(m_theme.red) || apartFromAccent(fixedRed) >= apartFromAccent(m_theme.red) ? fixedRed
+                                                                                   : m_theme.red;
 }
 
 QColor OmarchyTheme::readableOn(const QColor& fill) const {
   QColor opaque = fill.toRgb();
   opaque.setAlpha(255);
-  for (const QColor& candidate : {m_brightForeground, m_darkerBackground}) {
+  for (const QColor& candidate : {m_theme.brightForeground, m_theme.darkerBackground}) {
     if (contrastRatio(candidate, opaque) >= 4.5) {
       return candidate;
     }
@@ -360,68 +365,68 @@ QColor OmarchyTheme::readableOn(const QColor& fill) const {
 }
 
 void OmarchyTheme::applyFallback() {
-  m_omarchyAvailable = false;
-  m_themeName = QStringLiteral("Omakade Dark");
-  m_mode = QStringLiteral("dark");
-  m_surfaceAlpha = 0.82;
-  m_accent = QColor(QStringLiteral("#78a98f"));
-  m_selection = QColor(QStringLiteral("#31453b"));
-  m_muted = QColor(QStringLiteral("#53685b"));
-  m_background = QColor(QStringLiteral("#111c18"));
-  m_darkBackground = QColor(QStringLiteral("#0c1512"));
-  m_darkerBackground = QColor(QStringLiteral("#090f0d"));
-  m_lighterBackground = QColor(QStringLiteral("#23372b"));
-  m_foreground = QColor(QStringLiteral("#c1c497"));
-  m_darkForeground = QColor(QStringLiteral("#81b8a8"));
-  m_lightForeground = QColor(QStringLiteral("#d6d5bc"));
-  m_brightForeground = QColor(QStringLiteral("#f7e8b2"));
-  m_mutedText = m_darkForeground;
-  m_red = QColor(QStringLiteral("#ff7166"));
-  m_yellow = QColor(QStringLiteral("#e5c736"));
-  m_green = QColor(QStringLiteral("#63b07a"));
-  m_cyan = QColor(QStringLiteral("#8cd3cb"));
-  m_blue = QColor(QStringLiteral("#7da6ff"));
-  m_magenta = QColor(QStringLiteral("#d2689c"));
+  m_theme.omarchyAvailable = false;
+  m_theme.themeName = QStringLiteral("Omakade Dark");
+  m_theme.mode = QStringLiteral("dark");
+  m_theme.surfaceAlpha = 0.82;
+  m_theme.accent = QColor(QStringLiteral("#78a98f"));
+  m_theme.selection = QColor(QStringLiteral("#31453b"));
+  m_theme.muted = QColor(QStringLiteral("#53685b"));
+  m_theme.background = QColor(QStringLiteral("#111c18"));
+  m_theme.darkBackground = QColor(QStringLiteral("#0c1512"));
+  m_theme.darkerBackground = QColor(QStringLiteral("#090f0d"));
+  m_theme.lighterBackground = QColor(QStringLiteral("#23372b"));
+  m_theme.foreground = QColor(QStringLiteral("#c1c497"));
+  m_theme.darkForeground = QColor(QStringLiteral("#81b8a8"));
+  m_theme.lightForeground = QColor(QStringLiteral("#d6d5bc"));
+  m_theme.brightForeground = QColor(QStringLiteral("#f7e8b2"));
+  m_theme.mutedText = m_theme.darkForeground;
+  m_theme.red = QColor(QStringLiteral("#ff7166"));
+  m_theme.yellow = QColor(QStringLiteral("#e5c736"));
+  m_theme.green = QColor(QStringLiteral("#63b07a"));
+  m_theme.cyan = QColor(QStringLiteral("#8cd3cb"));
+  m_theme.blue = QColor(QStringLiteral("#7da6ff"));
+  m_theme.magenta = QColor(QStringLiteral("#d2689c"));
 }
 
 void OmarchyTheme::applyValues(const Values& values) {
-  m_mode = values.value(QStringLiteral("mode"), m_mode);
-  m_accent = parsedColor(values, QStringLiteral("accent"), m_accent);
-  m_selection = parsedColor(values, QStringLiteral("selection"), m_selection);
-  m_muted = parsedColor(values, QStringLiteral("muted"), m_muted);
-  m_background = parsedColor(values, QStringLiteral("background"), m_background);
-  m_darkBackground = parsedColor(values, QStringLiteral("dark_background"), m_darkBackground);
-  m_darkerBackground = parsedColor(values, QStringLiteral("darker_background"), m_darkerBackground);
-  m_lighterBackground =
-      parsedColor(values, QStringLiteral("lighter_background"), m_lighterBackground);
-  m_foreground = parsedColor(values, QStringLiteral("foreground"), m_foreground);
-  m_darkForeground = parsedColor(values, QStringLiteral("dark_foreground"), m_darkForeground);
-  m_lightForeground = parsedColor(values, QStringLiteral("light_foreground"), m_lightForeground);
-  m_brightForeground = parsedColor(values, QStringLiteral("bright_foreground"), m_brightForeground);
-  m_red = parsedColor(values, QStringLiteral("red"), m_red);
-  m_yellow = parsedColor(values, QStringLiteral("yellow"), m_yellow);
-  m_green = parsedColor(values, QStringLiteral("green"), m_green);
-  m_cyan = parsedColor(values, QStringLiteral("cyan"), m_cyan);
-  m_blue = parsedColor(values, QStringLiteral("blue"), m_blue);
-  m_magenta = parsedColor(values, QStringLiteral("magenta"), m_magenta);
+  m_theme.mode = values.value(QStringLiteral("mode"), m_theme.mode);
+  m_theme.accent = parsedColor(values, QStringLiteral("accent"), m_theme.accent);
+  m_theme.selection = parsedColor(values, QStringLiteral("selection"), m_theme.selection);
+  m_theme.muted = parsedColor(values, QStringLiteral("muted"), m_theme.muted);
+  m_theme.background = parsedColor(values, QStringLiteral("background"), m_theme.background);
+  m_theme.darkBackground = parsedColor(values, QStringLiteral("dark_background"), m_theme.darkBackground);
+  m_theme.darkerBackground = parsedColor(values, QStringLiteral("darker_background"), m_theme.darkerBackground);
+  m_theme.lighterBackground =
+      parsedColor(values, QStringLiteral("lighter_background"), m_theme.lighterBackground);
+  m_theme.foreground = parsedColor(values, QStringLiteral("foreground"), m_theme.foreground);
+  m_theme.darkForeground = parsedColor(values, QStringLiteral("dark_foreground"), m_theme.darkForeground);
+  m_theme.lightForeground = parsedColor(values, QStringLiteral("light_foreground"), m_theme.lightForeground);
+  m_theme.brightForeground = parsedColor(values, QStringLiteral("bright_foreground"), m_theme.brightForeground);
+  m_theme.red = parsedColor(values, QStringLiteral("red"), m_theme.red);
+  m_theme.yellow = parsedColor(values, QStringLiteral("yellow"), m_theme.yellow);
+  m_theme.green = parsedColor(values, QStringLiteral("green"), m_theme.green);
+  m_theme.cyan = parsedColor(values, QStringLiteral("cyan"), m_theme.cyan);
+  m_theme.blue = parsedColor(values, QStringLiteral("blue"), m_theme.blue);
+  m_theme.magenta = parsedColor(values, QStringLiteral("magenta"), m_theme.magenta);
 
   // Supporting text appears on all three app surfaces. Pick the first theme color that remains
   // readable across them, then fall back to whichever black/white choice has the better floor.
   const auto floorContrast = [this](const QColor& color) {
-    return std::min({contrastRatio(color, m_background),
-                     contrastRatio(color, m_darkBackground),
-                     contrastRatio(color, m_darkerBackground)});
+    return std::min({contrastRatio(color, m_theme.background),
+                     contrastRatio(color, m_theme.darkBackground),
+                     contrastRatio(color, m_theme.darkerBackground)});
   };
-  m_mutedText = m_darkForeground;
-  for (const QColor& candidate : {m_darkForeground, m_lightForeground,
-                                  m_foreground, m_brightForeground,
+  m_theme.mutedText = m_theme.darkForeground;
+  for (const QColor& candidate : {m_theme.darkForeground, m_theme.lightForeground,
+                                  m_theme.foreground, m_theme.brightForeground,
                                   QColor(Qt::black), QColor(Qt::white)}) {
     if (floorContrast(candidate) >= 4.5) {
-      m_mutedText = candidate;
+      m_theme.mutedText = candidate;
       break;
     }
-    if (floorContrast(candidate) > floorContrast(m_mutedText))
-      m_mutedText = candidate;
+    if (floorContrast(candidate) > floorContrast(m_theme.mutedText))
+      m_theme.mutedText = candidate;
   }
 }
 
@@ -441,7 +446,7 @@ void OmarchyTheme::refreshHyprlandMetrics() {
               process->deleteLater();
               if (status == QProcess::NormalExit && exitCode == 0 && document.isObject() &&
                   apply(document.object())) {
-                emit themeChanged();
+                emit geometryChanged();
               }
             });
     connect(process, &QProcess::errorOccurred, process, &QObject::deleteLater);

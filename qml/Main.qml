@@ -71,6 +71,7 @@ ApplicationWindow {
     // The organize filters open a picker list instead of cycling through every value.
     property bool filterPickerOpen: false
     property bool couchTextEntryOpen: false
+    readonly property Item couchTextEntryKeyboard: couchTextEntryLoader.item
     property var couchTextEntryTarget: null
     property string couchTextEntryTitle: "ENTER TEXT"
     property bool couchTextEntryPassword: false
@@ -151,8 +152,42 @@ ApplicationWindow {
     // still shows every source. Demo and test libraries have no scanner objects, so there
     // the picker keeps every enabled source.
     readonly property var listedSources: Library.librarySources
-    function sourceListed(source, enabled, scanner) {
-        return enabled && (!scanner || root.listedSources.indexOf(source) >= 0)
+    readonly property var sourceRegistry: ({
+        "": { label: "ALL SOURCES", value: "" },
+        "Emulated": { label: "EMULATED", value: "Emulated", enabled: () => true, scanner: SteamLibrary },
+        "Steam": { label: "STEAM", value: "Steam", enabled: () => Preferences.steamEnabled, scanner: SteamLibrary },
+        "Battle.net": { label: "BATTLE.NET", value: "Battle.net", enabled: () => Preferences.battleNetEnabled, scanner: BattleNetLibrary },
+        "Xodus Nexus": { label: "XODUS NEXUS", value: "Xodus Nexus",
+          enabled: () => Preferences.xodusEnabled && XodusLibrary && XodusLibrary.xodusDetected,
+          scanEnabled: () => Preferences.xodusEnabled, scanner: XodusLibrary },
+        "Epic Games": { label: "EPIC GAMES", value: "Epic Games", enabled: () => Preferences.epicEnabled, scanner: EpicLibrary },
+        "Lutris": { label: "LUTRIS", value: "Lutris", enabled: () => Preferences.lutrisEnabled, scanner: LutrisLibrary },
+        "Heroic": { label: "HEROIC", value: "Heroic", enabled: () => Preferences.heroicEnabled,
+          scanEnabled: () => Preferences.heroicEnabled || Preferences.gogEnabled, scanner: HeroicLibrary },
+        "GOG": { label: "GOG", value: "GOG", enabled: () => Preferences.gogEnabled, scanner: HeroicLibrary },
+        "Faugus": { label: "FAUGUS", value: "Faugus", enabled: () => Preferences.faugusEnabled, scanner: FaugusLibrary },
+        "RomM": { label: "ROMM", value: "RomM", enabled: () => Preferences.rommEnabled, scanner: RommLibrary },
+        "RetroArch": { label: "RETROARCH", value: "RetroArch", enabled: () => Preferences.retroArchEnabled, scanner: RetroArchLibrary },
+        "PCSX2": { label: "PCSX2", value: "PCSX2", enabled: () => Preferences.pcsx2Enabled, scanner: Pcsx2Library },
+        "RPCS3": { label: "RPCS3", value: "RPCS3", enabled: () => Preferences.rpcs3Enabled, scanner: Rpcs3Library },
+        "PPSSPP": { label: "PPSSPP", value: "PPSSPP", enabled: () => Preferences.ppssppEnabled, scanner: PpssppLibrary },
+        "Ryujinx": { label: "RYUJINX", value: "Ryujinx", enabled: () => Preferences.ryujinxEnabled, scanner: RyujinxLibrary },
+        "shadPS4": { label: "SHADPS4", value: "shadPS4", enabled: () => Preferences.shadps4Enabled, scanner: Shadps4Library },
+        "Cemu": { label: "CEMU", value: "Cemu", enabled: () => Preferences.cemuEnabled, scanner: CemuLibrary },
+        "melonDS": { label: "MELONDS", value: "melonDS", enabled: () => Preferences.melondsEnabled, scanner: MelondsLibrary },
+        "Xenia": { label: "XENIA", value: "Xenia", enabled: () => Preferences.xeniaEnabled, scanner: XeniaLibrary },
+        "Lichii": { label: "LICHII", value: "Lichii", enabled: () => Preferences.lichiiEnabled, scanner: LichiiLibrary },
+        "Kyty": { label: "KYTY", value: "Kyty", enabled: () => Preferences.kytyEnabled, scanner: KytyLibrary },
+        "Ports": { label: "PORTS", value: "Ports", enabled: () => Preferences.nativePortsEnabled, scanner: NativePortLibrary },
+        "Game Vibes": { label: "GAME VIBES", value: "Game Vibes", enabled: () => Preferences.gameVibesEnabled, scanner: GameVibesLibrary },
+        "Dolphin": { label: "DOLPHIN", value: "Dolphin", enabled: () => Preferences.dolphinEnabled, scanner: DolphinLibrary },
+        // Manual games always have a model, so this matches the desktop button directly.
+        "Manual": { label: "MANUAL", value: "Manual", enabled: () => !!ManualLibrary && ManualLibrary.count > 0 }
+    })
+
+    function sourceListed(source) {
+        const entry = root.sourceRegistry[source]
+        return entry.enabled() && (!entry.scanner || root.listedSources.indexOf(source) >= 0)
     }
     function clearContextFilters() {
         if (Library.mode === 3) Library.mode = 0
@@ -672,27 +707,15 @@ ApplicationWindow {
     }
 
     function rescanLibraries() {
-        if (SteamLibrary && Preferences.steamEnabled) SteamLibrary.refresh()
-        if (LutrisLibrary && Preferences.lutrisEnabled) LutrisLibrary.refresh()
-        if (HeroicLibrary && (Preferences.heroicEnabled || Preferences.gogEnabled)) HeroicLibrary.refresh()
-        if (FaugusLibrary && Preferences.faugusEnabled) FaugusLibrary.refresh()
-        if (RommLibrary && Preferences.rommEnabled) RommLibrary.refresh()
-        if (RetroArchLibrary && Preferences.retroArchEnabled) RetroArchLibrary.refresh()
-        if (Pcsx2Library && Preferences.pcsx2Enabled) Pcsx2Library.refresh()
-        if (Rpcs3Library && Preferences.rpcs3Enabled) Rpcs3Library.refresh()
-        if (PpssppLibrary && Preferences.ppssppEnabled) PpssppLibrary.refresh()
-        if (RyujinxLibrary && Preferences.ryujinxEnabled) RyujinxLibrary.refresh()
-        if (Shadps4Library && Preferences.shadps4Enabled) Shadps4Library.refresh()
-        if (CemuLibrary && Preferences.cemuEnabled) CemuLibrary.refresh()
-        if (MelondsLibrary && Preferences.melondsEnabled) MelondsLibrary.refresh()
-        if (LichiiLibrary && Preferences.lichiiEnabled) LichiiLibrary.refresh()
-        if (KytyLibrary && Preferences.kytyEnabled) KytyLibrary.refresh()
-        if (NativePortLibrary && Preferences.nativePortsEnabled) NativePortLibrary.refresh()
-        if (GameVibesLibrary && Preferences.gameVibesEnabled) GameVibesLibrary.refresh()
-        if (DolphinLibrary && Preferences.dolphinEnabled) DolphinLibrary.refresh()
-        if (BattleNetLibrary && Preferences.battleNetEnabled) BattleNetLibrary.refresh()
-        if (XodusLibrary && Preferences.xodusEnabled) XodusLibrary.refresh()
-        if (EpicLibrary && Preferences.epicEnabled) EpicLibrary.refresh()
+        const sources = ["Steam", "Lutris", "Heroic", "Faugus", "RomM", "RetroArch", "PCSX2",
+                         "RPCS3", "PPSSPP", "Ryujinx", "shadPS4", "Cemu", "melonDS", "Lichii",
+                         "Kyty", "Ports", "Game Vibes", "Dolphin", "Battle.net", "Xodus Nexus",
+                         "Epic Games"]
+        for (const source of sources) {
+            const entry = root.sourceRegistry[source]
+            if (entry.scanner && (entry.scanEnabled || entry.enabled)())
+                entry.scanner.refresh()
+        }
     }
 
     function focusAboveGrid() {
@@ -832,6 +855,7 @@ ApplicationWindow {
         couchTextEntryTitle = title || "ENTER TEXT"
         couchTextEntryPassword = password || false
         couchTextEntryPlaceholder = placeholder || "Start typing"
+        couchTextEntryLoader.retained = true
         couchTextEntryKeyboard.maximumLength = target.maximumLength !== undefined ? target.maximumLength : 128
         couchTextEntryKeyboard.value = target.text || ""
         couchTextEntryKeyboard.keyboardMode = "upper"
@@ -3053,6 +3077,8 @@ ApplicationWindow {
         libraryModel: Library
         scanning: root.libraryScanning
         viewOverride: CouchLibraryViewOverride
+        modelActive: root.couchMode
+        sourceRegistry: root.sourceRegistry
 
         onGameActivated: index => root.openGame(index)
         onFavoriteToggled: function(index) {
@@ -3604,7 +3630,7 @@ ApplicationWindow {
                 objectName: "steamSourceButton"
                 text: "STEAM"
                 compact: true
-                visible: root.sourceListed("Steam", Preferences.steamEnabled, SteamLibrary)
+                visible: root.sourceListed("Steam")
                 property string sourceName: "Steam"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Steam") >= 0
@@ -3622,7 +3648,7 @@ ApplicationWindow {
                 objectName: "battleNetSourceButton"
                 text: "BATTLE.NET"
                 compact: true
-                visible: root.sourceListed("Battle.net", Preferences.battleNetEnabled, BattleNetLibrary)
+                visible: root.sourceListed("Battle.net")
                 property string sourceName: "Battle.net"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Battle.net") >= 0
@@ -3640,8 +3666,7 @@ ApplicationWindow {
                 objectName: "xodusSourceButton"
                 text: "XODUS NEXUS"
                 compact: true
-                visible: Preferences.xodusEnabled && XodusLibrary && XodusLibrary.xodusDetected
-                         && root.listedSources.indexOf("Xodus Nexus") >= 0
+                visible: root.sourceListed("Xodus Nexus")
                 property string sourceName: "Xodus Nexus"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Xodus Nexus") >= 0
@@ -3659,7 +3684,7 @@ ApplicationWindow {
                 objectName: "epicSourceButton"
                 text: "EPIC GAMES"
                 compact: true
-                visible: root.sourceListed("Epic Games", Preferences.epicEnabled, EpicLibrary)
+                visible: root.sourceListed("Epic Games")
                 property string sourceName: "Epic Games"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Epic Games") >= 0
@@ -3677,7 +3702,7 @@ ApplicationWindow {
                 objectName: "lutrisSourceButton"
                 text: "LUTRIS"
                 compact: true
-                visible: root.sourceListed("Lutris", Preferences.lutrisEnabled, LutrisLibrary)
+                visible: root.sourceListed("Lutris")
                 property string sourceName: "Lutris"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Lutris") >= 0
@@ -3695,7 +3720,7 @@ ApplicationWindow {
                 objectName: "heroicSourceButton"
                 text: "HEROIC"
                 compact: true
-                visible: root.sourceListed("Heroic", Preferences.heroicEnabled, HeroicLibrary)
+                visible: root.sourceListed("Heroic")
                 property string sourceName: "Heroic"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Heroic") >= 0
@@ -3713,7 +3738,7 @@ ApplicationWindow {
                 objectName: "gogSourceButton"
                 text: "GOG"
                 compact: true
-                visible: root.sourceListed("GOG", Preferences.gogEnabled, HeroicLibrary)
+                visible: root.sourceListed("GOG")
                 property string sourceName: "GOG"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("GOG") >= 0
@@ -3731,7 +3756,7 @@ ApplicationWindow {
                 objectName: "faugusSourceButton"
                 text: "FAUGUS"
                 compact: true
-                visible: root.sourceListed("Faugus", Preferences.faugusEnabled, FaugusLibrary)
+                visible: root.sourceListed("Faugus")
                 property string sourceName: "Faugus"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Faugus") >= 0
@@ -3746,7 +3771,7 @@ ApplicationWindow {
             }
             GlassButton {
                 objectName: "rommSourceButton"
-                text: "ROMM"; compact: true; visible: root.sourceListed("RomM", Preferences.rommEnabled, RommLibrary)
+                text: "ROMM"; compact: true; visible: root.sourceListed("RomM")
                 property string sourceName: "RomM"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("RomM") >= 0
@@ -3758,7 +3783,7 @@ ApplicationWindow {
                 objectName: "retroArchSourceButton"
                 text: "RETROARCH"
                 compact: true
-                visible: root.sourceListed("RetroArch", Preferences.retroArchEnabled, RetroArchLibrary)
+                visible: root.sourceListed("RetroArch")
                 property string sourceName: "RetroArch"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("RetroArch") >= 0
@@ -3776,7 +3801,7 @@ ApplicationWindow {
                 objectName: "pcsx2SourceButton"
                 text: "PCSX2"
                 compact: true
-                visible: root.sourceListed("PCSX2", Preferences.pcsx2Enabled, Pcsx2Library)
+                visible: root.sourceListed("PCSX2")
                 property string sourceName: "PCSX2"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("PCSX2") >= 0
@@ -3794,7 +3819,7 @@ ApplicationWindow {
                 objectName: "rpcs3SourceButton"
                 text: "RPCS3"
                 compact: true
-                visible: root.sourceListed("RPCS3", Preferences.rpcs3Enabled, Rpcs3Library)
+                visible: root.sourceListed("RPCS3")
                 property string sourceName: "RPCS3"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("RPCS3") >= 0
@@ -3814,7 +3839,7 @@ ApplicationWindow {
                 objectName: "ppssppSourceButton"
                 text: "PPSSPP"
                 compact: true
-                visible: root.sourceListed("PPSSPP", Preferences.ppssppEnabled, PpssppLibrary)
+                visible: root.sourceListed("PPSSPP")
                 property string sourceName: "PPSSPP"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("PPSSPP") >= 0
@@ -3834,7 +3859,7 @@ ApplicationWindow {
                 objectName: "ryujinxSourceButton"
                 text: "RYUJINX"
                 compact: true
-                visible: root.sourceListed("Ryujinx", Preferences.ryujinxEnabled, RyujinxLibrary)
+                visible: root.sourceListed("Ryujinx")
                 property string sourceName: "Ryujinx"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Ryujinx") >= 0
@@ -3852,7 +3877,7 @@ ApplicationWindow {
                 objectName: "shadps4SourceButton"
                 text: "SHADPS4"
                 compact: true
-                visible: root.sourceListed("shadPS4", Preferences.shadps4Enabled, Shadps4Library)
+                visible: root.sourceListed("shadPS4")
                 property string sourceName: "shadPS4"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("shadPS4") >= 0
@@ -3870,7 +3895,7 @@ ApplicationWindow {
                 objectName: "cemuSourceButton"
                 text: "CEMU"
                 compact: true
-                visible: root.sourceListed("Cemu", Preferences.cemuEnabled, CemuLibrary)
+                visible: root.sourceListed("Cemu")
                 property string sourceName: "Cemu"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Cemu") >= 0
@@ -3888,7 +3913,7 @@ ApplicationWindow {
                 objectName: "melondsSourceButton"
                 text: "MELONDS"
                 compact: true
-                visible: root.sourceListed("melonDS", Preferences.melondsEnabled, MelondsLibrary)
+                visible: root.sourceListed("melonDS")
                 property string sourceName: "melonDS"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("melonDS") >= 0
@@ -3908,7 +3933,7 @@ ApplicationWindow {
                 objectName: "xeniaSourceButton"
                 text: "XENIA"
                 compact: true
-                visible: root.sourceListed("Xenia", Preferences.xeniaEnabled, XeniaLibrary)
+                visible: root.sourceListed("Xenia")
                 property string sourceName: "Xenia"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Xenia") >= 0
@@ -3926,7 +3951,7 @@ ApplicationWindow {
                 objectName: "lichiiSourceButton"
                 text: "LICHII"
                 compact: true
-                visible: root.sourceListed("Lichii", Preferences.lichiiEnabled, LichiiLibrary)
+                visible: root.sourceListed("Lichii")
                 property string sourceName: "Lichii"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Lichii") >= 0
@@ -3944,7 +3969,7 @@ ApplicationWindow {
                 objectName: "kytySourceButton"
                 text: "KYTY"
                 compact: true
-                visible: root.sourceListed("Kyty", Preferences.kytyEnabled, KytyLibrary)
+                visible: root.sourceListed("Kyty")
                 property string sourceName: "Kyty"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Kyty") >= 0
@@ -3962,7 +3987,7 @@ ApplicationWindow {
                 objectName: "portsSourceButton"
                 text: "PORTS"
                 compact: true
-                visible: root.sourceListed("Ports", Preferences.nativePortsEnabled, NativePortLibrary)
+                visible: root.sourceListed("Ports")
                 property string sourceName: "Ports"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Ports") >= 0
@@ -3980,7 +4005,7 @@ ApplicationWindow {
                 objectName: "gameVibesSourceButton"
                 text: "GAME VIBES"
                 compact: true
-                visible: root.sourceListed("Game Vibes", Preferences.gameVibesEnabled, GameVibesLibrary)
+                visible: root.sourceListed("Game Vibes")
                 property string sourceName: "Game Vibes"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Game Vibes") >= 0
@@ -3998,7 +4023,7 @@ ApplicationWindow {
                 objectName: "dolphinSourceButton"
                 text: "DOLPHIN"
                 compact: true
-                visible: root.sourceListed("Dolphin", Preferences.dolphinEnabled, DolphinLibrary)
+                visible: root.sourceListed("Dolphin")
                 property string sourceName: "Dolphin"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Dolphin") >= 0
@@ -4016,7 +4041,7 @@ ApplicationWindow {
                 objectName: "manualSourceButton"
                 text: "MANUAL"
                 compact: true
-                visible: ManualLibrary.count > 0
+                visible: root.sourceRegistry["Manual"].enabled()
                 property string sourceName: "Manual"
                 selectable: true
                 selected: Library.sourceFilters.indexOf("Manual") >= 0
@@ -4536,19 +4561,26 @@ ApplicationWindow {
         }
     }
 
-    CouchKeyboard {
-        id: couchTextEntryKeyboard
-        objectName: "couchTextEntryKeyboard"
+    Loader {
+        id: couchTextEntryLoader
+        // Keep the keyboard and its focus targets through Game Mode park/resume.
+        property bool retained: false
+        active: root.couchMode || retained
+        onLoaded: retained = true
         anchors.fill: parent
         visible: root.couchTextEntryOpen
         enabled: visible
         z: 100
-        title: root.couchTextEntryTitle
-        placeholder: root.couchTextEntryPlaceholder
-        passwordMode: root.couchTextEntryPassword
-        gridObjectName: "couchTextEntryGrid"
-        onAccepted: root.closeCouchTextEntry(true)
-        onCanceled: root.closeCouchTextEntry(false)
+
+        sourceComponent: CouchKeyboard {
+            objectName: "couchTextEntryKeyboard"
+            title: root.couchTextEntryTitle
+            placeholder: root.couchTextEntryPlaceholder
+            passwordMode: root.couchTextEntryPassword
+            gridObjectName: "couchTextEntryGrid"
+            onAccepted: root.closeCouchTextEntry(true)
+            onCanceled: root.closeCouchTextEntry(false)
+        }
     }
 
     LaunchingScreen {

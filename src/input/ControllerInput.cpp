@@ -9,6 +9,8 @@
 
 #include <SDL3/SDL.h>
 
+#include <vector>
+
 namespace {
 constexpr int kInitialRepeatDelayMs = 260;
 constexpr int kRepeatIntervalMs = 80;
@@ -199,11 +201,14 @@ void ControllerInput::pollEvents() {
       break;
     }
   }
-  const auto ids = m_controllers.keys();
-  for (SDL_JoystickID id : ids) {
-    if (!SDL_GamepadConnected(m_controllers.value(id))) {
-      closeController(id);
+  std::vector<SDL_JoystickID> disconnected;
+  for (auto it = m_controllers.cbegin(); it != m_controllers.cend(); ++it) {
+    if (!SDL_GamepadConnected(it.value())) {
+      disconnected.push_back(it.key());
     }
+  }
+  for (SDL_JoystickID id : disconnected) {
+    closeController(id);
   }
   if (pointerActive()) drivePointer();
   // With no pad connected only hot-plug events matter, so stop waking up 125 times a second.
