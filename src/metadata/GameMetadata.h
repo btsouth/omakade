@@ -1,9 +1,8 @@
 #pragma once
 
-#include "metadata/GameInsightsService.h"
+#include "app/SecretService.h"
 #include <QFutureWatcher>
 #include <QHash>
-#include <QNetworkAccessManager>
 #include <QElapsedTimer>
 #include <QAbstractItemModel>
 #include <QSet>
@@ -11,8 +10,11 @@
 #include <QObject>
 #include <QQueue>
 #include <QSqlDatabase>
+#include <QUrl>
 #include <QVariantMap>
 
+class GameInsightsService;
+class QNetworkAccessManager;
 class UnifiedGameModel;
 
 // One persistent identity per local game. Provider IDs remain separate.
@@ -191,6 +193,8 @@ private:
   void gridCovers(qint64 id);
   void get(const QUrl& url, const QString& stage);
   void response(const QByteArray& data, const QString& stage);
+  void saveDownloadedCover(const QByteArray& data, bool fallback);
+  void applyPortrait(const QString& path);
   void secretOperation(int action, QByteArray value = {});
   QString key() const { return m_active.value("metadataKey").toString(); }
   UnifiedGameModel* m_library = nullptr;
@@ -198,6 +202,10 @@ private:
   QSqlDatabase m_database;
   QString m_connection;
   QString m_cacheRoot;
+  QTimer m_portraitPrune;
+  quint64 m_coverGeneration = 0;
+  int m_coverWritesPending = 0;
+  bool m_coverWriteCancelled = false;
   qint64 m_cacheLimitBytes = 1024LL * 1024 * 1024;
   QHash<QString, QVariantMap> m_entries;
   QNetworkAccessManager* m_network;

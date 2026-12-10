@@ -1,4 +1,5 @@
 #include "gamemode/GameModeSession.h"
+#include "gamemode/GameModeDesktop.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -322,27 +323,38 @@ void GameModeSession::setStatus(const QString& text) {
 
 void GameModeSession::refresh() {
   if (m_shuttingDown) return;
-  if (m_refreshWatcher.isRunning() || m_changeWatcher.isRunning()) {
+  if (m_refreshRunning || m_busy) {
     m_refreshPending = true;
     return;
   }
   m_refreshPending = false;
-  const bool recover = !m_recoveryChecked;
+  if (m_recoveryChecked) {
+    discoverDevices();
+    return;
+  }
   m_recoveryChecked = true;
-  m_refreshWatcher.setFuture(QtConcurrent::run([this, recover] {
+  m_refreshRunning = true;
+  m_refreshRecovering = true;
+  m_refreshWatcher.setFuture(QtConcurrent::run([this] {
     Devices devices;
-    if (recover) {
-      devices.recovered = m_controller.recover();
-      devices.ranRecovery = true;
-    }
+    devices.recovered = m_controller.recover();
+    return devices;
+  }));
+}
+
+void GameModeSession::discoverDevices() {
+  m_refreshRunning = true;
+  const quint64 generation = ++m_deviceGeneration;
+  m_refreshWatcher.setFuture(QtConcurrent::run([this, generation] {
+    Devices devices;
+    devices.generation = generation;
     devices.displayManaged = m_compositor != nullptr && m_compositor->available();
     if (devices.displayManaged) {
       devices.outputs = m_compositor->outputs();
     }
-    devices.soundManaged = m_audio != nullptr && m_audio->available();
+    devices.soundManaged = readGameModeDefaultSink(m_audio, &devices.defaultSink);
     if (devices.soundManaged) {
       devices.sinks = m_audio->sinks();
-      devices.defaultSink = m_audio->defaultSink();
     }
     devices.notificationsManaged = m_notifications != nullptr && m_notifications->available();
     return devices;
@@ -352,15 +364,18 @@ void GameModeSession::refresh() {
 void GameModeSession::finishRefresh() {
   if (m_shuttingDown) return;
   const Devices devices = m_refreshWatcher.result();
-  m_displayManaged = devices.displayManaged;
-  m_soundManaged = devices.soundManaged;
-  m_notificationsManaged = devices.notificationsManaged;
-  m_outputs = devices.outputs;
-  m_sinks = devices.sinks;
-  m_defaultSink = devices.defaultSink;
-  emit devicesChanged();
+  const bool recoveredDesktop = m_refreshRecovering;
+  if (!recoveredDesktop && devices.generation == m_deviceGeneration) {
+    m_displayManaged = devices.displayManaged;
+    m_soundManaged = devices.soundManaged;
+    m_notificationsManaged = devices.notificationsManaged;
+    m_outputs = devices.outputs;
+    m_sinks = devices.sinks;
+    m_defaultSink = devices.defaultSink;
+    emit devicesChanged();
+  }
   const GameModeController::Result& recovered = devices.recovered;
-  if (devices.ranRecovery && !recovered.ok) {
+  if (recoveredDesktop && !recovered.ok) {
     // Try again on the next refresh: audio or the compositor may only be starting up.
     m_recoveryChecked = false;
     QStringList message{recovered.error};
@@ -368,7 +383,7 @@ void GameModeSession::finishRefresh() {
     const QString text = message.join(QLatin1Char(' '));
     if (text != m_recoveryFailure) emit notice(text);
     m_recoveryFailure = text;
-  } else if (devices.ranRecovery) {
+  } else if (recoveredDesktop) {
     m_recoveryFailure.clear();
     if (!recovered.output.isEmpty() || !recovered.notes.isEmpty()) {
       QStringList message;
@@ -378,9 +393,17 @@ void GameModeSession::finishRefresh() {
       emit notice(message.join(QLatin1Char(' ')));
     }
   }
+  m_refreshRunning = false;
+  m_refreshRecovering = false;
+  if (m_shuttingDown) return;
+  if (recoveredDesktop && (!m_changePending || m_change == Change::Enter ||
+                           m_change == Change::Resume)) {
+    // Recovery is complete. The requested discovery can now run alongside entry.
+    discoverDevices();
+  }
   if (m_changePending) {
     startChange();
-  } else if (m_refreshPending) {
+  } else if (!m_refreshRunning && m_refreshPending) {
     refresh();
   }
 }
@@ -479,8 +502,14 @@ void GameModeSession::refreshParked() {
 }
 
 void GameModeSession::startChange() {
-  m_changePending = m_refreshWatcher.isRunning();
+  const bool starting = m_change == Change::Enter || m_change == Change::Resume;
+  m_changePending = m_refreshRunning && (!starting || m_refreshRecovering);
   if (m_changePending) return;
+  if (m_refreshRunning) {
+    // Discovery only reads devices. Desktop recovery and changes still run in order.
+    ++m_deviceGeneration;
+    m_refreshPending = true;
+  }
   const qint64 pid = QCoreApplication::applicationPid();
   const GameModeSettings settings = m_inPlace ? inPlaceSettings(m_settings) : m_settings;
   const Change change = m_change;

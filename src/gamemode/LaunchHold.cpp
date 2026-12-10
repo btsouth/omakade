@@ -1,4 +1,6 @@
 #include "gamemode/LaunchHold.h"
+#include "gamemode/GameModeDesktop.h"
+#include "tracking/HyprlandEval.h"
 
 #include "launch/GameLauncher.h"
 #include "launch/SteamLauncher.h"
@@ -8,10 +10,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QRegularExpression>
 #include <QThread>
 #include <QtConcurrent>
 #include <algorithm>
+#include <memory>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -125,12 +130,132 @@ QStringList steamRoots() {
           home + QStringLiteral("/.var/app/com.valvesoftware.Steam/data/Steam")};
 }
 
-// The end of a file, where Steam's latest launches are.
-QByteArray tail(const QString& path, qint64 size) {
-  QFile file(path);
-  if (!file.open(QIODevice::ReadOnly)) return {};
-  if (file.size() > size) file.seek(file.size() - size);
-  return file.read(size);
+struct SteamPromptParser {
+  QString action;
+  QDateTime began;
+  QString task;
+  qint64 lastMatch = -1;
+
+  void consume(const QByteArray& raw, const QString& appId, const QDateTime& since,
+               qint64 offset = 0) {
+    if (!raw.contains("GameAction")) return;
+    static const QRegularExpression line(
+        QStringLiteral(R"(^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] GameAction \[AppID (\d+), ActionID (\d+)\] : (.*)$)"));
+    static const QRegularExpression waiting(QStringLiteral(R"(waiting for user response to (\w+))"));
+    const auto match = line.match(QString::fromUtf8(raw).trimmed());
+    if (!match.hasMatch() || match.captured(2) != appId) return;
+    const auto at = QDateTime::fromString(match.captured(1), QStringLiteral("yyyy-MM-dd hh:mm:ss"));
+    // Steam can reuse the action number after restarting.
+    if (match.captured(3) != action || (began < since && at >= since)) {
+      action = match.captured(3);
+      began = at;
+    }
+    task = waiting.match(match.captured(4)).captured(1);
+    lastMatch = offset;
+  }
+
+  QString prompt(const QDateTime& since, qint64 start = 0) const {
+    if (lastMatch < start || task.isEmpty() || !began.isValid() || began < since) return {};
+    if (task == QStringLiteral("ShowEula")) return QStringLiteral("eula");
+    if (task == QStringLiteral("ProcessingShaderCache")) return QStringLiteral("shaders");
+    // Steam answers these itself as it goes.
+    if (task == QStringLiteral("CreatingProcess") || task == QStringLiteral("ShowInterstitials")) return {};
+    return QStringLiteral("answer");
+  }
+};
+
+class SteamConsoleLog {
+public:
+  QString read(const QString& path, const QString& appId, const QDateTime& since) {
+    constexpr qint64 maxBytes = 256 * 1024;
+    constexpr qint64 markerBytes = 128;
+    QFile file(path);
+    struct stat info {};
+    if (!file.open(QIODevice::ReadOnly) || ::fstat(file.handle(), &info) != 0) {
+      *this = {};
+      return {};
+    }
+    const qint64 end = info.st_size;
+    const qint64 start = qMax<qint64>(0, end - maxBytes);
+    // The marker catches copy-truncate when Steam regrows the same inode between polls.
+    const bool continuous = path == m_path && info.st_dev == m_device && info.st_ino == m_inode &&
+                            start <= m_offset && m_offset <= end && appId == m_appId &&
+                            since == m_since && file.seek(m_offset - m_marker.size()) &&
+                            file.read(m_marker.size()) == m_marker;
+    if (!continuous) {
+      *this = {};
+      m_path = path;
+      m_device = info.st_dev;
+      m_inode = info.st_ino;
+      m_appId = appId;
+      m_since = since;
+      m_offset = start;
+    }
+    if (!file.seek(m_offset)) return {};
+    if (m_offset < end) {
+      const QByteArray added = file.read(end - m_offset);
+      if (added.isEmpty()) return {};
+      m_marker = (m_marker + added).right(markerBytes);
+      const qint64 first = m_offset - m_partial.size();
+      m_offset += added.size();
+      m_partial += added;
+      qsizetype line = 0;
+      for (qsizetype next; (next = m_partial.indexOf('\n', line)) >= 0; line = next + 1)
+        if (first + line >= start)
+          m_parser.consume(m_partial.mid(line, next - line), appId, since, first + line);
+      m_partial.remove(0, line);
+      if (m_partial.size() > maxBytes) {
+        m_partial = m_partial.right(maxBytes);
+      }
+    }
+    // Keep an unfinished line for the next read without committing its provisional parse.
+    SteamPromptParser latest = m_parser;
+    const qint64 partialStart = m_offset - m_partial.size();
+    if (partialStart >= start && !m_partial.isEmpty())
+      latest.consume(m_partial, appId, since, partialStart);
+    return latest.prompt(since, start);
+  }
+
+private:
+  QString m_path;
+  QString m_appId;
+  QDateTime m_since;
+  dev_t m_device = 0;
+  ino_t m_inode = 0;
+  qint64 m_offset = 0;
+  QByteArray m_marker;
+  QByteArray m_partial;
+  SteamPromptParser m_parser;
+};
+
+SteamPromptState readSteamPrompt(SteamConsoleLog& reader, const QString& appId,
+                                  const QDateTime& since) {
+  SteamPromptState state;
+  QString root;
+  QDateTime newest;
+  const QString console = QStringLiteral("/logs/console_log.txt");
+  for (const QString& candidate : steamRoots()) {
+    const QFileInfo log(candidate + console);
+    if (log.exists() && (root.isEmpty() || log.lastModified() > newest)) {
+      root = candidate;
+      newest = log.lastModified();
+    }
+  }
+  if (root.isEmpty()) {
+    reader = {};
+    return state;
+  }
+  state.prompt = reader.read(root + console, appId, since);
+  if (state.prompt != QStringLiteral("eula")) return state;
+  QStringList records;
+  const QDir users(root + QStringLiteral("/userdata"));
+  for (const QString& user : users.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+    QFile config(users.filePath(user + QStringLiteral("/config/localconfig.vdf")));
+    if (config.open(QIODevice::ReadOnly))
+      records.append(LaunchHold::eulaRecordIn(config.readAll(), appId));
+  }
+  state.eulaRecord = records.join(QLatin1Char('\n'));
+  return state;
 }
 
 // Pointing at the library focuses it again. A busy compositor can miss one request, and
@@ -150,8 +275,13 @@ LaunchHold::LaunchHold(GameModeCompositor* compositor, QString workspace, Proces
     : QObject(parent), m_compositor(compositor), m_workspace(std::move(workspace)),
       m_lookup(lookup ? std::move(lookup) : ProcessLookup(&LaunchHold::readProcess)),
       m_steamLaunchCheck(&LaunchHold::steamLaunchRunning),
-      m_steamPromptCheck(&LaunchHold::readSteamPrompt),
-      m_steamRelaunch([](const QString& appId) { SteamLauncher::openUrl(SteamLauncher::launchUrl(appId)); }) {
+      m_steamPromptCheck([log = std::make_shared<SteamConsoleLog>()](const QString& appId,
+                                                                  const QDateTime& since) {
+        return ::readSteamPrompt(*log, appId, since);
+      }),
+      m_steamRelaunch([](const QString& appId) {
+        (void)SteamLauncher::openUrl(SteamLauncher::launchUrl(appId));
+      }) {
   m_poll.setInterval(400);
   connect(&m_poll, &QTimer::timeout, this, &LaunchHold::scan);
   // Gives up only when nothing is listed or shown, counted from the last window that
@@ -266,39 +396,9 @@ bool LaunchHold::steamLaunchRunning(const QString& appId) {
 QString LaunchHold::steamPromptIn(const QByteArray& log, const QString& appId,
                                   const QDateTime& since) {
   if (appId.isEmpty()) return {};
-  // [2026-11-14 20:38:03] GameAction [AppID 632360, ActionID 1] : LaunchApp waiting for user
-  // response to ShowEula ""
-  static const QRegularExpression line(
-      QStringLiteral(R"(^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] GameAction \[AppID (\d+), ActionID (\d+)\] : (.*)$)"));
-  static const QRegularExpression waiting(QStringLiteral(R"(waiting for user response to (\w+))"));
-  QString action;
-  QDateTime began;
-  QString task;
-  for (const QByteArray& raw : log.split('\n')) {
-    if (!raw.contains("GameAction")) continue;
-    const QRegularExpressionMatch match = line.match(QString::fromUtf8(raw).trimmed());
-    if (!match.hasMatch() || match.captured(2) != appId) continue;
-    const QDateTime at = QDateTime::fromString(match.captured(1), QStringLiteral("yyyy-MM-dd hh:mm:ss"));
-    // Each launch is a new action; a launch left waiting never says it was given up.
-    // Steam counts actions from 1 again when it restarts, so a line from this launch on
-    // starts a new one even under the number of a launch from before.
-    if (match.captured(3) != action || (began < since && at >= since)) {
-      action = match.captured(3);
-      began = at;
-      task.clear();
-    }
-    const QString event = match.captured(4);
-    if (const QRegularExpressionMatch wait = waiting.match(event); wait.hasMatch())
-      task = wait.captured(1);
-    else
-      task.clear();
-  }
-  if (task.isEmpty() || !began.isValid() || began < since) return {};
-  if (task == QStringLiteral("ShowEula")) return QStringLiteral("eula");
-  if (task == QStringLiteral("ProcessingShaderCache")) return QStringLiteral("shaders");
-  // Steam answers these itself as it goes.
-  if (task == QStringLiteral("CreatingProcess") || task == QStringLiteral("ShowInterstitials")) return {};
-  return QStringLiteral("answer");
+  SteamPromptParser parser;
+  for (const QByteArray& line : log.split('\n')) parser.consume(line, appId, since);
+  return parser.prompt(since);
 }
 
 QString LaunchHold::eulaRecordIn(const QByteArray& localConfig, const QString& appId) {
@@ -311,27 +411,8 @@ QString LaunchHold::eulaRecordIn(const QByteArray& localConfig, const QString& a
 }
 
 SteamPromptState LaunchHold::readSteamPrompt(const QString& appId, const QDateTime& since) {
-  SteamPromptState state;
-  QString root;
-  QDateTime newest;
-  for (const QString& candidate : steamRoots()) {
-    const QFileInfo log(candidate + QStringLiteral("/logs/console_log.txt"));
-    if (log.exists() && (root.isEmpty() || log.lastModified() > newest)) {
-      root = candidate;
-      newest = log.lastModified();
-    }
-  }
-  if (root.isEmpty()) return state;
-  state.prompt = steamPromptIn(tail(root + QStringLiteral("/logs/console_log.txt"), 256 * 1024), appId, since);
-  if (state.prompt != QStringLiteral("eula")) return state;
-  QStringList records;
-  const QDir users(root + QStringLiteral("/userdata"));
-  for (const QString& user : users.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-    QFile config(users.filePath(user + QStringLiteral("/config/localconfig.vdf")));
-    if (config.open(QIODevice::ReadOnly)) records.append(eulaRecordIn(config.readAll(), appId));
-  }
-  state.eulaRecord = records.join(QLatin1Char('\n'));
-  return state;
+  SteamConsoleLog reader;
+  return ::readSteamPrompt(reader, appId, since);
 }
 
 bool LaunchHold::isGameWindow(const GameModeHeldWindow& window, const LaunchHoldTarget& target,
@@ -474,21 +555,41 @@ void LaunchHold::scan() {
           scan.steamLaunchRunning = steamLaunch(target.steamAppId);
         if (!target.steamAppId.isEmpty() && steamPrompt)
           scan.steam = steamPrompt(target.steamAppId, begun);
-        scan.ok = compositor->heldWindows(&scan.windows, nullptr);
+        QHash<qint64, std::optional<LaunchHoldProcess>> processes;
+        const ProcessLookup processForPid = [&](qint64 pid) {
+          const auto known = processes.constFind(pid);
+          if (known != processes.cend()) return *known;
+          return *processes.insert(pid, lookup(pid));
+        };
+        QVector<GameModeHeldWindow> open;
+        bool openOk = false;
+        if (!target.windowSource.isEmpty() && dynamic_cast<HyprlandGameModeCompositor*>(compositor)) {
+          QByteArray clients;
+          scan.ok = HyprlandEval::command({"-j", "clients"}, &clients);
+          if (scan.ok) {
+            open = HyprlandGameModeCompositor::parseOpenWindows(clients);
+            for (const auto& window : std::as_const(open))
+              if (window.workspace == HyprlandGameModeCompositor::launchHoldWorkspace())
+                scan.windows.append(window);
+            openOk = true;
+          }
+        } else {
+          scan.ok = compositor->heldWindows(&scan.windows, nullptr);
+          if (scan.ok && !target.windowSource.isEmpty())
+            openOk = compositor->openWindows(&open, nullptr);
+        }
         scan.windows.removeIf([&](const auto& window) { return ignored.contains(window.address); });
         // Game Vibes switches its open window to the game instead of opening another, so
         // that window is the game, held or not.
-        if (!target.windowSource.isEmpty()) {
-          QVector<GameModeHeldWindow> open;
-          if (scan.ok && compositor->openWindows(&open, nullptr))
-            for (const auto& window : std::as_const(open))
-              if (isGameWindow(window, target, lookup)) {
-                scan.game = window.address;
-                return scan;
-              }
+        if (openOk) {
+          for (const auto& window : std::as_const(open))
+            if (isGameWindow(window, target, processForPid)) {
+              scan.game = window.address;
+              return scan;
+            }
         }
         for (const auto& window : std::as_const(scan.windows)) {
-          if (isGameWindow(window, target, lookup)) {
+          if (isGameWindow(window, target, processForPid)) {
             scan.game = window.address;
             break;
           }

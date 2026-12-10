@@ -4,7 +4,8 @@
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QUrl>
-#include <QSet>
+#include <QVector>
+#include <optional>
 
 class LibraryFilterModel final : public QSortFilterProxyModel {
   Q_OBJECT
@@ -198,7 +199,20 @@ private:
   void rebuildProxy();
   void recountSystems();
   // Filters the rows again after a change to what they show, without rebuilding the mapping.
-  void refreshFilteredRows(bool hiddenChanged);
+  void refreshFilteredRows();
+  [[nodiscard]] bool affectsActiveFilters(const QList<int>& roles) const;
+  [[nodiscard]] bool reviewFilterAffected(const QList<int>& roles) const;
+  struct SearchForms {
+    QString spaced;
+    QString joined;
+  };
+  struct SearchWord {
+    QString joined;
+    QStringList pieces;
+  };
+  void updateSearchWords(const QString& text);
+  static SearchForms searchForms(const QString& text);
+  mutable QVector<std::optional<SearchForms>> m_searchCache;
   bool matchesGameFilters(const QModelIndex& game) const;
   [[nodiscard]] bool systemExpanded(const QString& system) const;
   [[nodiscard]] int activeSortRole() const;
@@ -216,9 +230,8 @@ private:
   QString m_lastRandomIdentity;
   QString m_searchText;
   // The words of m_searchText as a search compares them. Every one has to match.
-  QStringList m_searchWords;
+  QVector<SearchWord> m_searchWords;
   Mode m_mode = Mode::All;
-  // A Recent refresh for played times is waiting for the event loop.
   bool m_lastPlayedRefreshQueued = false;
   SortMode m_sortMode = SortMode::Title;
   Availability m_availability = Availability::Installed;

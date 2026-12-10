@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QQueue>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QVariantList>
@@ -41,10 +42,17 @@ signals:
 private:
   bool open();
   void closeDatabase();
+  void startPendingThumbnails();
 
   QString m_databasePath;
   QString m_connection;
   QSqlDatabase m_database;
+  struct ThumbnailRequest {
+    QString path;
+    QString root;
+  };
+  QQueue<ThumbnailRequest> m_thumbnailQueue;
+  int m_runningThumbnails = 0;
   QSet<QString> m_thumbnailsPending;
   // Clips whose still could not be made. They show without one instead of retrying.
   QSet<QString> m_thumbnailsFailed;

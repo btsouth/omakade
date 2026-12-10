@@ -36,6 +36,8 @@ public:
   void recheckAvailability(const QStringList& keys = {});
   [[nodiscard]] qint64 lastReviewAvailabilityElapsedMs() const { return m_lastReviewAvailabilityElapsedMs; }
   [[nodiscard]] int lastReviewAvailabilityEntryCount() const { return m_lastReviewAvailabilityEntryCount; }
+  void beginBatchUpdate();
+  void endBatchUpdate();
   void addSourceModel(QAbstractItemModel* model);
   void setSourceEnabled(const QString& source, bool enabled);
   [[nodiscard]] int rowCount(const QModelIndex& parent = QModelIndex()) const override;
@@ -55,6 +57,7 @@ public:
   Q_INVOKABLE bool resetCustomArtwork(int row, const QString& kind);
   // Group members for catalog matching, without filesystem checks or launch inspection.
   [[nodiscard]] QVariantList installationIdentities(int row) const;
+  [[nodiscard]] bool hasLaunchableInstallation(int row) const;
   Q_INVOKABLE QVariantList installations(int row) const;
   Q_INVOKABLE QVariantMap preferredInstallation(int row) const;
   // The first library row that holds this source and app id, or -1. A hash lookup, so a
@@ -109,6 +112,10 @@ private:
   [[nodiscard]] bool sourceEnabled(const SourceRow& source) const;
   [[nodiscard]] QVector<SourceRow> groupRows(const SourceRow& source) const;
   [[nodiscard]] QVariantMap gameMap(const SourceRow& source) const;
+  void applyInstallationPathOverride(const QString& key, QVariantMap& installation) const;
+  [[nodiscard]] bool installationAvailable(const QVariantMap& installation) const;
+  int m_batchDepth = 0;
+  bool m_rebuildPending = false;
   void rebuildRows();
   void scheduleReviewAvailability(bool all, const QStringList& keys = {});
   [[nodiscard]] QVector<ReviewAvailability::Entry> reviewAvailabilitySnapshot(
@@ -121,6 +128,7 @@ private:
   void loadOrganization();
   void loadUserFlags();
   void loadCollections();
+  void updateCollectionMembership(const QString& key, const QString& collection, bool included);
 
   struct OrganizationState {
     QString status;

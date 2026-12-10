@@ -2,20 +2,52 @@
 #include "guide/GuideAnr.h"
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
+#include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
 namespace {
 volatile sig_atomic_t interrupted = 0;
-void interrupt(int) { interrupted = 1; }
+volatile sig_atomic_t signalWriteFd = -1;
+
+void interrupt(int) {
+  const int savedError = errno;
+  interrupted = 1;
+  const char wake = 1;
+  if (signalWriteFd >= 0) (void)::write(signalWriteFd, &wake, sizeof(wake));
+  errno = savedError;
+}
+
+bool ownerReady(int signalReadFd, int timeoutMs) {
+  const QDeadlineTimer deadline = timeoutMs < 0 ? QDeadlineTimer(QDeadlineTimer::Forever)
+                                                : QDeadlineTimer(timeoutMs);
+  pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {signalReadFd, POLLIN, 0}};
+  while (!interrupted) {
+    const int result = ::poll(fds, 2, static_cast<int>(deadline.remainingTime()));
+    if (result < 0 && errno == EINTR) continue;
+    return result > 0 && !interrupted && fds[1].revents == 0 &&
+           (fds[0].revents & (POLLIN | POLLHUP));
+  }
+  return false;
+}
 }
 
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
+  int signalPipe[2];
+  if (::pipe2(signalPipe, O_CLOEXEC | O_NONBLOCK) < 0) return 1;
+  const auto closeSignalPipe = qScopeGuard([&] {
+    signalWriteFd = -1;
+    ::close(signalPipe[0]);
+    ::close(signalPipe[1]);
+  });
+  signalWriteFd = signalPipe[1];
   struct sigaction action {};
   action.sa_handler = interrupt;
   ::sigemptyset(&action.sa_mask);
@@ -28,17 +60,13 @@ int main(int argc, char** argv) {
   const auto resume = [&] { paused.resume(); GuideAnr::release(anrToken, environment); anrToken.clear(); };
   const auto cleanup = qScopeGuard(resume);
   QByteArray pending;
-  while (!interrupted) {
-    pollfd input{STDIN_FILENO, POLLIN | POLLHUP, 0};
-    const int result = ::poll(&input, 1, 250);
-    if (result < 0) continue;
-    if (!result) continue;
+  while (ownerReady(signalPipe[0], -1)) {
     char buffer[4096];
     const auto count = ::read(STDIN_FILENO, buffer, sizeof(buffer));
     if (count <= 0) break;
     pending.append(buffer, count);
     if (pending.size() > 8192) break;
-    while (pending.contains('\n')) {
+    while (!interrupted && pending.contains('\n')) {
       const auto end = pending.indexOf('\n');
       const auto request = QJsonDocument::fromJson(pending.left(end)).object();
       pending.remove(0, end + 1);
@@ -48,11 +76,10 @@ int main(int argc, char** argv) {
         resume();
         anrToken = request.value("anrToken").toString();
         std::function<bool(const QJsonObject&)> pin;
-        if (request.value("recoverable").toBool()) pin = [](const QJsonObject& identity) {
+        if (request.value("recoverable").toBool()) pin = [signalReadFd = signalPipe[0]](const QJsonObject& identity) {
           const auto report = QJsonDocument(QJsonObject{{"pin", identity}}).toJson(QJsonDocument::Compact) + '\n';
           if (::write(STDOUT_FILENO, report.constData(), report.size()) != report.size()) return false;
-          pollfd owner{STDIN_FILENO, POLLIN | POLLHUP, 0};
-          if (::poll(&owner, 1, 1500) <= 0) return false;
+          if (!ownerReady(signalReadFd, 1500)) return false;
           char ack[64]; const auto size = ::read(STDIN_FILENO, ack, sizeof(ack));
           return size == 7 && QByteArray(ack, size) == "pin-ok\n";
         };
@@ -70,6 +97,5 @@ int main(int argc, char** argv) {
     }
   }
   // EOF is the ownership boundary, including a crash or SIGKILL of Omakade.
-  resume();
   return 0;
 }

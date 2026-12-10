@@ -29,6 +29,14 @@ class InGameGuide final : public QObject {
   Q_PROPERTY(bool opened READ opened NOTIFY changed)
   Q_PROPERTY(bool available READ available CONSTANT)
 public:
+  struct HostCallbacks {
+    std::function<QVariantList()> trackedGames;
+    std::function<QVariantMap(const QVariantMap& chosen)> lookupMetadata;
+    std::function<QString()> sessionOutputName;
+    std::function<bool()> gameModeParked;
+    std::function<bool(const QString& address)> focusWindow;
+  };
+  InGameGuide(PlaySessionStore* sessions, HostCallbacks host, bool enabled, QObject* parent = nullptr);
   InGameGuide(PlaySessionStore* sessions, UnifiedGameModel* library, GameModeSession* gameMode,
               HyprlandGameModeCompositor* compositor, GameLauncher* launcher, bool enabled, QObject* parent = nullptr);
   ~InGameGuide() override;
@@ -107,11 +115,8 @@ private:
   QString m_retroArchCombo;
   QJsonObject m_context, m_lastPayload;
   QVariantMap m_returnTo;
-  PlaySessionStore* m_sessions;
-  UnifiedGameModel* m_library;
-  GameModeSession* m_gameMode;
-  GameLauncher* m_launcher;
-  HyprlandGameModeCompositor* m_compositor;
+  PlaySessionStore* m_sessions = nullptr;
+  HostCallbacks m_host;
   bool m_enabled = false, m_opened = false, m_opening = false, m_paused = false;
   bool m_restoreFocus = true, m_returnParked = false;
   bool m_pauseWhileOpen = true, m_injectedInput = false, m_polling = false;

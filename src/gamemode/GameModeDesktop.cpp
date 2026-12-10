@@ -236,8 +236,7 @@ bool HyprlandGameModeCompositor::eval(const QString& script, QString* error) {
 
 QVector<GameModeOutput> HyprlandGameModeCompositor::outputs(QString* error) {
   QByteArray json;
-  if (!run(QStringLiteral("hyprctl"),
-           {QStringLiteral("-j"), QStringLiteral("monitors"), QStringLiteral("all")}, &json)) {
+  if (!HyprlandEval::command({"-j", "monitors", "all"}, &json)) {
     setError(error, QStringLiteral("hyprctl did not answer"));
     return {};
   }
@@ -251,11 +250,18 @@ bool HyprlandGameModeCompositor::setOutputEnabled(const QString& name, bool enab
 
 GameModeWindow HyprlandGameModeCompositor::windowForPid(qint64 pid) {
   QByteArray clients;
-  if (!run(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")},
-           &clients)) {
+  if (!HyprlandEval::command({"-j", "clients"}, &clients)) {
     return {};
   }
   return parseWindow(clients, outputs(), pid);
+}
+
+void HyprlandGameModeCompositor::sessionWindows(qint64 pid, GameModeWindow* window,
+                                                GameModeWindow* placeholder) {
+  QByteArray clients;
+  if (!HyprlandEval::command({"-j", "clients"}, &clients)) return;
+  *window = parseWindow(clients, outputs(), pid);
+  *placeholder = parseWindow(clients, {}, pid, true);
 }
 
 int HyprlandGameModeCompositor::otherWindowsOn(const QString& workspace, qint64 pid) {
@@ -265,8 +271,7 @@ int HyprlandGameModeCompositor::otherWindowsOn(const QString& workspace, qint64 
 QStringList HyprlandGameModeCompositor::otherWindowAddressesOn(const QString& workspace,
                                                                qint64 pid) {
   QByteArray clients;
-  if (!run(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")},
-           &clients)) {
+  if (!HyprlandEval::command({"-j", "clients"}, &clients)) {
     return {};
   }
   return otherWindowAddresses(clients, workspace, pid);
@@ -298,8 +303,7 @@ int HyprlandGameModeCompositor::countOtherWindows(const QByteArray& clientsJson,
 GameModeWorkspaceWindows HyprlandGameModeCompositor::workspaceWindows(const QString& workspace,
                                                                       qint64 pid) {
   QByteArray clients;
-  if (!run(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")},
-           &clients)) {
+  if (!HyprlandEval::command({"-j", "clients"}, &clients)) {
     return {};
   }
   return parseWorkspaceWindows(clients, workspace, pid);
@@ -321,8 +325,7 @@ GameModeWorkspaceWindows HyprlandGameModeCompositor::parseWorkspaceWindows(
 
 GameModeWindow HyprlandGameModeCompositor::placeholderForPid(qint64 pid) {
   QByteArray clients;
-  if (!run(QStringLiteral("hyprctl"), {QStringLiteral("-j"), QStringLiteral("clients")},
-           &clients)) {
+  if (!HyprlandEval::command({"-j", "clients"}, &clients)) {
     return {};
   }
   return parseWindow(clients, {}, pid, true);
@@ -528,7 +531,7 @@ bool HyprlandGameModeCompositor::setSteamHold(const QString& workspace, QString*
 bool HyprlandGameModeCompositor::heldWindows(QVector<GameModeHeldWindow>* windows,
                                              QString* error) {
   QByteArray json;
-  if (!windows || !run(QStringLiteral("hyprctl"), {"-j", "clients"}, &json)) {
+  if (!windows || !HyprlandEval::command({"-j", "clients"}, &json)) {
     setError(error, QStringLiteral("hyprctl did not answer"));
     return false;
   }
@@ -539,7 +542,7 @@ bool HyprlandGameModeCompositor::heldWindows(QVector<GameModeHeldWindow>* window
 bool HyprlandGameModeCompositor::openWindows(QVector<GameModeHeldWindow>* windows,
                                              QString* error) {
   QByteArray json;
-  if (!windows || !run(QStringLiteral("hyprctl"), {"-j", "clients"}, &json)) {
+  if (!windows || !HyprlandEval::command({"-j", "clients"}, &json)) {
     setError(error, QStringLiteral("hyprctl did not answer"));
     return false;
   }
@@ -613,11 +616,23 @@ QVector<GameModeSink> PactlGameModeAudio::sinks(QString* error) {
 }
 
 QString PactlGameModeAudio::defaultSink() {
+  QString sink;
+  (void)readDefaultSink(&sink);
+  return sink;
+}
+
+bool PactlGameModeAudio::readDefaultSink(QString* sink) {
   QByteArray output;
-  if (!run(QStringLiteral("pactl"), {QStringLiteral("get-default-sink")}, &output)) {
-    return {};
-  }
-  return QString::fromUtf8(output).trimmed();
+  if (!run(QStringLiteral("pactl"), {QStringLiteral("get-default-sink")}, &output)) return false;
+  *sink = QString::fromUtf8(output).trimmed();
+  return true;
+}
+
+bool readGameModeDefaultSink(GameModeAudio* audio, QString* sink) {
+  if (auto* pactl = dynamic_cast<PactlGameModeAudio*>(audio)) return pactl->readDefaultSink(sink);
+  if (!audio || !audio->available()) return false;
+  *sink = audio->defaultSink();
+  return true;
 }
 
 bool PactlGameModeAudio::setDefaultSink(const QString& name, QString* error) {
@@ -669,7 +684,7 @@ bool OmarchyGameModeNotifications::setSilenced(bool silenced) {
 bool HyprlandGameModeCompositor::gameWindows(const QString& workspace, qint64 owner,
                                              QVector<GameModeGameWindow>* windows, QString* error) {
   QByteArray json;
-  if (!windows || !run(QStringLiteral("hyprctl"), {"-j", "clients"}, &json)) {
+  if (!windows || !HyprlandEval::command({"-j", "clients"}, &json)) {
     setError(error, QStringLiteral("Hyprland could not inspect game windows."));
     return false;
   }
@@ -727,11 +742,14 @@ bool HyprlandGameModeCompositor::processAlive(const GameModeProcess& process) {
 }
 
 bool HyprlandGameModeCompositor::desktopFocus(GameModeDesktopFocus* focus, QString* error) {
+  const auto monitors = outputs(error);
+  return desktopFocus(monitors, focus, error);
+}
+
+bool HyprlandGameModeCompositor::desktopFocus(const QVector<GameModeOutput>& monitors,
+                                              GameModeDesktopFocus* focus, QString* error) {
   QByteArray active;
-  QString outputError;
-  const auto monitors = outputs(&outputError);
-  if (!focus || monitors.isEmpty() || !outputError.isEmpty() ||
-      !run(QStringLiteral("hyprctl"), {"-j", "activewindow"}, &active)) {
+  if (!focus || monitors.isEmpty() || !HyprlandEval::command({"-j", "activewindow"}, &active)) {
     setError(error, QStringLiteral("Hyprland could not capture desktop focus."));
     return false;
   }
@@ -784,7 +802,7 @@ bool HyprlandGameModeCompositor::moveWorkspace(const QString& workspace, const Q
   if (!eval(script, error))
     return false;
   QByteArray json;
-  if (!run(QStringLiteral("hyprctl"), {"-j", "workspaces"}, &json)) {
+  if (!HyprlandEval::command({"-j", "workspaces"}, &json)) {
     setError(error, QStringLiteral("Workspace relocation could not be verified."));
     return false;
   }

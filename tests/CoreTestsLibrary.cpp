@@ -2167,7 +2167,9 @@ void CoreTests::homeRefreshOnlyReadsChangedGames() {
   HomeModel home(&games, {});
   home.setActive(true);
   QCoreApplication::processEvents();
-  QCOMPARE(source.artworkRows.size(), 1500);
+  // Opening Home only materializes display/artwork roles for shelf entries, not all 1,500 games.
+  QVERIFY(!source.artworkRows.isEmpty());
+  QVERIFY(source.artworkRows.size() < 50);
   const bool favorite = home.suggestions().first().toMap().value("favorite").toBool();
   source.artworkRows.clear();
   QSignalSpy changed(&home, &HomeModel::changed);
@@ -2176,12 +2178,28 @@ void CoreTests::homeRefreshOnlyReadsChangedGames() {
   QCOMPARE(source.artworkRows, QSet<int>{10});
   QCOMPARE(home.suggestions().first().toMap().value("favorite").toBool(), !favorite);
 
+  // Updating an off-shelf game should not read its artwork at all.
+  int offShelfRow = -1;
+  for (int row = 50; row < 1500; ++row) {
+    if (!source.artworkRows.contains(row)) {
+      offShelfRow = row;
+      break;
+    }
+  }
+  QVERIFY(offShelfRow >= 0);
+  source.artworkRows.clear();
+  mock.toggleFavorite(offShelfRow);
+  QCoreApplication::processEvents();
+  QVERIFY(!source.artworkRows.contains(offShelfRow));
+
   // Queue actions must see changes received while the Home page is closed.
   home.setActive(false);
   source.artworkRows.clear();
   mock.toggleFavorite(10);
   QVERIFY(home.enqueue("Demo", "", "demo-10"));
-  QCOMPARE(source.artworkRows, QSet<int>{10});
+  // Toggling row 10 back may promote one newly eligible suggestion onto the shelf.
+  QVERIFY(source.artworkRows.contains(10));
+  QVERIFY(source.artworkRows.size() <= 2);
   QCOMPARE(home.queue().first().toMap().value("favorite").toBool(), favorite);
   games.setSourceEnabled("Demo", false);
   QVERIFY(!home.enqueue("Demo", "", "demo-11"));
@@ -2190,7 +2208,8 @@ void CoreTests::homeRefreshOnlyReadsChangedGames() {
   games.setSourceEnabled("Demo", true);
   source.artworkRows.clear();
   home.refresh();
-  QCOMPARE(source.artworkRows.size(), 1500);
+  QVERIFY(!source.artworkRows.isEmpty());
+  QVERIFY(source.artworkRows.size() < 50);
   for (const auto& value : home.queue()) QVERIFY(value.toMap().value("available").toBool());
 }
 

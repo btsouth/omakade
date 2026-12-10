@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QScopeGuard>
 
+#include <array>
 #include <zip.h>
 
 namespace {
@@ -88,56 +89,79 @@ ContentLocation locate(const QString& contentPath) {
   return {.archivePath = contentPath.left(marker), .innerPath = contentPath.mid(marker + 1)};
 }
 
-std::optional<QByteArray> readPlainFile(const QString& path) {
-  QFile file(path);
-  if (!file.open(QIODevice::ReadOnly) || file.size() > kMaximumHashableBytes) {
-    return std::nullopt;
+qint64 headerBytes(RetroAchievementsHashRule rule, qint64 size, QByteArrayView prefix) {
+  switch (rule) {
+  case RetroAchievementsHashRule::WholeFileMd5:
+    return 0;
+  case RetroAchievementsHashRule::NesHeaderStrip:
+    return prefix.startsWith(QByteArrayView("NES\x1A", 4)) ? 16 : 0;
+  case RetroAchievementsHashRule::SnesHeaderStrip:
+    // SNES dumps can have a 512-byte copier header before their 8 KiB banks.
+    return size % 0x2000 == 512 ? 512 : 0;
+  case RetroAchievementsHashRule::PcEngineHeaderStrip:
+    return size % 0x20000 == 512 ? 512 : 0;
+  case RetroAchievementsHashRule::Atari7800HeaderStrip:
+    return prefix.startsWith(QByteArrayView("\x01" "ATARI7800", 10)) ? 128 : 0;
+  case RetroAchievementsHashRule::AtariLynxHeaderStrip:
+    return prefix.startsWith(QByteArrayView("LYNX\0", 5)) ? 64 : 0;
+  case RetroAchievementsHashRule::Unsupported:
+    return 0;
   }
-  return file.readAll();
+  return 0;
 }
 
-std::optional<QByteArray> readZipEntry(const QString& archivePath, const QString& innerPath) {
-  int errorCode = 0;
-  zip_t* archive = zip_open(archivePath.toUtf8().constData(), ZIP_RDONLY, &errorCode);
-  if (archive == nullptr) {
+template <typename Read>
+std::optional<QByteArray> hashContent(qint64 size, RetroAchievementsHashRule rule, Read read) {
+  if (size < 0 || size > kMaximumHashableBytes)
     return std::nullopt;
+
+  QCryptographicHash hash(QCryptographicHash::Md5);
+  std::array<char, 64 * 1024> buffer;
+  qint64 offset = 0;
+  while (offset < size) {
+    const qint64 length = qMin<qint64>(size - offset, buffer.size());
+    for (qint64 filled = 0; filled < length;) {
+      const qint64 count = read(buffer.data() + filled, length - filled);
+      if (count <= 0)
+        return std::nullopt;
+      filled += count;
+    }
+    const QByteArrayView chunk(buffer.data(), length);
+    const qint64 skip = offset == 0 ? headerBytes(rule, size, chunk.first(qMin<qint64>(length, 10)))
+                                    : 0;
+    if (skip > size)
+      return std::nullopt;
+    hash.addData(chunk.sliced(skip));
+    offset += length;
   }
-  const auto closeArchive = qScopeGuard([archive] { zip_close(archive); });
+  // Require exactly the advertised length and let libzip report any final read/CRC error.
+  if (read(buffer.data(), 1) != 0)
+    return std::nullopt;
+  return hash.result().toHex();
+}
+
+std::optional<QByteArray> hashZipEntry(const ContentLocation& location,
+                                     RetroAchievementsHashRule rule) {
+  zip_t* archive = zip_open(location.archivePath.toUtf8().constData(), ZIP_RDONLY, nullptr);
+  if (archive == nullptr)
+    return std::nullopt;
+  const auto closeArchive = qScopeGuard([archive] { zip_discard(archive); });
 
   zip_stat_t stat;
   zip_stat_init(&stat);
-  const QByteArray innerPathUtf8 = innerPath.toUtf8();
+  const QByteArray innerPathUtf8 = location.innerPath.toUtf8();
   if (zip_stat(archive, innerPathUtf8.constData(), 0, &stat) != 0 ||
       (stat.valid & ZIP_STAT_SIZE) == 0 ||
-      stat.size > static_cast<zip_uint64_t>(kMaximumHashableBytes)) {
+      stat.size > static_cast<zip_uint64_t>(kMaximumHashableBytes))
     return std::nullopt;
-  }
 
   zip_file_t* entry = zip_fopen(archive, innerPathUtf8.constData(), 0);
-  if (entry == nullptr) {
+  if (entry == nullptr)
     return std::nullopt;
-  }
   const auto closeEntry = qScopeGuard([entry] { zip_fclose(entry); });
-
-  QByteArray bytes(static_cast<qsizetype>(stat.size), Qt::Uninitialized);
-  const zip_int64_t bytesRead = zip_fread(entry, bytes.data(), stat.size);
-  if (bytesRead < 0 || static_cast<zip_uint64_t>(bytesRead) != stat.size) {
-    return std::nullopt;
-  }
-  return bytes;
-}
-
-std::optional<QByteArray> readWholeContent(const QString& contentPath) {
-  const ContentLocation location = locate(contentPath);
-  return location.innerPath.isEmpty() ? readPlainFile(location.archivePath)
-                                      : readZipEntry(location.archivePath, location.innerPath);
-}
-
-std::optional<QByteArray> hashBytes(const QByteArray& bytes, qint64 skipBytes) {
-  if (skipBytes > bytes.size()) {
-    return std::nullopt;
-  }
-  return QCryptographicHash::hash(bytes.sliced(skipBytes), QCryptographicHash::Md5).toHex();
+  return hashContent(static_cast<qint64>(stat.size), rule, [entry](char* data, qint64 count) {
+    return zip_fread(entry, data, static_cast<zip_uint64_t>(count));
+  });
 }
 } // namespace
 
@@ -159,35 +183,13 @@ std::optional<QByteArray> RetroAchievementsHasher::hashFile(const QString& conte
   if (rule == RetroAchievementsHashRule::Unsupported) {
     return std::nullopt;
   }
-  const std::optional<QByteArray> content = readWholeContent(contentPath);
-  if (!content.has_value()) {
+  const ContentLocation location = locate(contentPath);
+  if (!location.innerPath.isEmpty())
+    return hashZipEntry(location, rule);
+  QFile file(location.archivePath);
+  if (!file.open(QIODevice::ReadOnly))
     return std::nullopt;
-  }
-  const QByteArray& bytes = *content;
-  switch (rule) {
-  case RetroAchievementsHashRule::WholeFileMd5:
-    return hashBytes(bytes, 0);
-  case RetroAchievementsHashRule::NesHeaderStrip:
-    return hashBytes(bytes, bytes.size() >= 4 && bytes.first(4) == QByteArray("NES\x1A", 4) ? 16 : 0);
-  case RetroAchievementsHashRule::SnesHeaderStrip:
-    // https://docs.retroachievements.org: header present if size is 512 bytes more than a
-    // multiple of 8KB.
-    return hashBytes(bytes, (bytes.size() % 0x2000) == 512 ? 512 : 0);
-  case RetroAchievementsHashRule::PcEngineHeaderStrip:
-    // Same rule as SNES, but PC Engine ROMs are bank-aligned to 128KB instead of 8KB.
-    return hashBytes(bytes, (bytes.size() % 0x20000) == 512 ? 512 : 0);
-  case RetroAchievementsHashRule::Atari7800HeaderStrip: {
-    const bool hasHeader = bytes.size() >= 10 && bytes.at(0) == 1 &&
-                           bytes.sliced(1, 9) == QByteArray("ATARI7800", 9);
-    return hashBytes(bytes, hasHeader ? 128 : 0);
-  }
-  case RetroAchievementsHashRule::AtariLynxHeaderStrip: {
-    const bool hasHeader =
-        bytes.size() >= 5 && bytes.first(4) == QByteArray("LYNX", 4) && bytes.at(4) == '\0';
-    return hashBytes(bytes, hasHeader ? 64 : 0);
-  }
-  case RetroAchievementsHashRule::Unsupported:
-    return std::nullopt;
-  }
-  return std::nullopt;
+  return hashContent(file.size(), rule, [&file](char* data, qint64 count) {
+    return file.read(data, count);
+  });
 }

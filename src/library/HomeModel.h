@@ -3,6 +3,8 @@
 #include <QHash>
 #include <QObject>
 #include <QSqlDatabase>
+#include <QStringList>
+#include <QVariantMap>
 #include <QVariantList>
 #include <QSet>
 #include <QVector>
@@ -24,19 +26,6 @@ class HomeModel final : public QObject {
   Q_PROPERTY(int gameCount READ gameCount NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
 public:
-  // One library row as Home reads it. rank holds just the fields that decide which shelf a
-  // game sits on and where, so a change elsewhere is known not to need a rebuild.
-  struct CachedGame {
-    QVariantMap game;
-    QStringList identities;
-    QVariantList rank;
-  };
-  struct Shelves {
-    quint64 generation = 0;
-    QVariantList recent, queue, suggestions, shortcuts;
-    int gameCount = 0;
-  };
-
   HomeModel(UnifiedGameModel* games, const QString& databasePath, QObject* parent = nullptr);
   ~HomeModel() override;
   bool active() const { return m_active; }
@@ -57,17 +46,36 @@ public:
   // True while a background build is queued or running.
   bool pending() const { return m_refreshPending || m_inFlight; }
 
-  // Builds every shelf from the library rows and the saved queue. Touches no shared state, so
-  // it runs on any thread.
-  static Shelves build(const QVector<CachedGame>& games, const QVariantList& saved);
-
 signals:
   void changed();
 
 private:
-  static QString keyFor(const QVariantMap& game);
-  static QHash<QString, QVariantMap> identityMap(const QVector<CachedGame>& games);
-  QHash<QString, QVariantMap> gamesByIdentity() const;
+  struct CachedGame {
+    QString identity, source, system, status;
+    QStringList linkedIdentities, genres, collections;
+    qint64 lastPlayed = 0;
+    double rating = 0;
+    bool hidden = false;
+    bool available = false;
+    bool favorite = false;
+
+    bool operator==(const CachedGame&) const = default;
+  };
+  struct ShelfEntry {
+    int row;
+    QVariantMap details;
+  };
+  struct Shelves {
+    quint64 generation = 0;
+    QVector<ShelfEntry> recent, queue, suggestions;
+    QVariantList shortcuts;
+    int gameCount = 0;
+  };
+
+  static Shelves build(const QVector<CachedGame>& games, const QVariantList& saved);
+  static QHash<QString, int> identityRows(const QVector<CachedGame>& games);
+  CachedGame readRank(int row) const;
+  QVariantMap displayGame(int row) const;
   // Rereads the rows marked dirty. Returns true when a row's rank changed or the whole cache
   // was rebuilt; rows that changed only in what they show are added to patched.
   bool updateCache(QSet<int>* patched = nullptr) const;
@@ -79,6 +87,7 @@ private:
   void apply(const Shelves& shelves);
   bool patchShelves(const QSet<int>& rows);
   mutable QVector<CachedGame> m_gameCache;
+  mutable QHash<int, QVariantMap> m_displayCache;
   mutable QSet<int> m_dirtyRows;
   mutable bool m_cacheInvalid = true;
   UnifiedGameModel* m_games;

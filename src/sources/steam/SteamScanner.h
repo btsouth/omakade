@@ -52,6 +52,9 @@ struct SteamScanResult {
 class SteamScanner final {
 public:
   [[nodiscard]] static QStringList discoverSteamRoots();
+  [[nodiscard]] static QStringList libraryPathsForRoot(const QString& steamRoot,
+                                                       QStringList* warnings = nullptr,
+                                                       bool* incomplete = nullptr);
   [[nodiscard]] static bool isToolTitle(const QString& name);
   [[nodiscard]] static SteamScanResult scan(const QStringList& steamRoots);
 

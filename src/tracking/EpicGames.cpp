@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
 
@@ -49,7 +50,7 @@ template <typename Visit> bool readRows(const QSqlDatabase& database, Visit visi
     const QJsonObject record = QJsonDocument::fromJson(query.value(1).toByteArray()).object();
     visit(query.value(0).toString(), record);
   }
-  return true;
+  return !query.lastError().isValid();
 }
 } // namespace
 

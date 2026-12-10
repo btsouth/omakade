@@ -4,6 +4,7 @@
 #include <QThread>
 #include "tracking/AttributionAdapter.h"
 #include "tracking/DiscordPresence.h"
+#include "tracking/HyprlandEval.h"
 #include "tracking/HyprlandWindows.h"
 #include "tracking/ProcFs.h"
 #include "tracking/PrivateStorage.h"
@@ -24,12 +25,15 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTimer>
+#include <algorithm>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <unistd.h>
 #include <vector>
 
@@ -212,26 +216,34 @@ int main(int argc, char* argv[]) {
   // rebuilt when the library database changes on disk (a scan or a source load),
   // and it is empty on any failure, which leaves attribution exactly as it was.
   SessionTitleIndex titleIndex;
-  qint64 libraryTitleToken = SessionTitleIndex::cacheChangeToken(database);
-  bool indexed = titleIndex.refresh(database);
-  if (indexed && titleIndex.isEmpty()) {
-    qInfo("omakade-sessiond: no game titles available for window-title attribution");
-  }
-  const auto refreshTitles = [&] {
-    // Rebuild only when something the index reads has changed. Watching the database
-    // file is not usable: the recorder shares that file, and its own session writes move
-    // the write-ahead log's timestamp, so a file-based guard would rebuild the whole
-    // index on every poll while a game runs. The token fingerprints the cache contents instead,
-    // which the recorder never touches.
+  qint64 libraryTitleToken = 0;
+  bool indexed = false;
+  std::optional<qint64> titleVersion;
+  // data_version compares commits from other connections. The recorder's own writes
+  // use this connection and never touch the library caches.
+  const auto dataVersion = [&]() -> std::optional<qint64> {
+    QSqlQuery query(database);
+    if (!query.exec(QStringLiteral("PRAGMA main.data_version")) || !query.next())
+      return std::nullopt;
+    return query.value(0).toLongLong();
+  };
+  const auto refreshTitles = [&](std::optional<qint64> version) {
+    if (version && version == titleVersion) return;
     const qint64 token = SessionTitleIndex::cacheChangeToken(database);
+    if (!token) return;
     if (indexed && token == libraryTitleToken) {
+      titleVersion = version;
       return;
     }
     if (titleIndex.refresh(database)) {
+      if (!indexed && titleIndex.isEmpty())
+        qInfo("omakade-sessiond: no game titles available for window-title attribution");
       libraryTitleToken = token;
+      titleVersion = version;
       indexed = true;
     }
   };
+  refreshTitles(dataVersion());
   // One poll's matches, plus the focus check that goes with the same window
   // snapshot so matches and focus can never disagree.
   struct Poll {
@@ -244,59 +256,88 @@ int main(int argc, char* argv[]) {
   std::vector<std::unique_ptr<AttributionAdapter::Adapter>> attribution;
   attribution.push_back(AttributionAdapter::dolphinTimePlayed());
   attribution.push_back(AttributionAdapter::pcsx2Emulog());
-  // Xodus Nexus games run in a prefix each, which the library records beside the install
-  // folder that their history is kept under. The table is small and read fresh each poll,
-  // so a game installed after the daemon started is recorded too.
-  const auto xodusGames = [&database] {
+  struct InstallCache {
     QHash<QString, QString> games;
-    QSqlQuery query(database);
+    std::optional<qint64> version;
+  };
+  using XodusPaths = QVector<QPair<QString, QString>>;
+  struct XodusCache {
+    XodusPaths games;
+    std::optional<qint64> version;
+  };
+  const auto refreshInstalls = [&](auto& cache, std::optional<qint64> version,
+                                    const QString& table, const auto& read) {
+    if (version && version == cache.version) return;
+    if (auto fresh = read(database)) {
+      cache.games = std::move(*fresh);
+      cache.version = version;
+      return;
+    }
+    // A missing cache is normal before a source is first used. Cache that empty result
+    // until the schema changes. A failed read of an existing cache keeps its last good map.
+    QSqlQuery schema(database);
+    schema.prepare(QStringLiteral("SELECT COUNT(*) FROM sqlite_schema WHERE name = ?"));
+    schema.addBindValue(table);
+    if (schema.exec() && schema.next() && schema.value(0).toInt() == 0) {
+      cache.games.clear();
+      cache.version = version;
+    }
+  };
+  const auto readXodus = [](const QSqlDatabase& db) -> std::optional<XodusPaths> {
+    XodusPaths games;
+    QSqlQuery query(db);
     if (!query.exec(QStringLiteral("SELECT wine_prefix, install_path FROM xodus_games "
                                    "WHERE wine_prefix <> '' AND install_path <> ''")))
-      return games;
-    while (query.next()) {
-      const QString prefix = query.value(0).toString();
-      const QString canonical = QFileInfo(prefix).canonicalFilePath();
-      games.insert(canonical.isEmpty() ? QDir::cleanPath(prefix) : canonical,
-                   query.value(1).toString());
-    }
+      return std::nullopt;
+    while (query.next())
+      games.append({query.value(0).toString(), query.value(1).toString()});
+    if (query.lastError().isValid()) return std::nullopt;
     return games;
   };
-  const auto xodusMatches = [&](const QVector<ProcessSnapshot>& processes) {
-    return ProcessMatcher::matchWinePrefixes(processes, xodusGames(),
-                                             QStringLiteral("Xodus Nexus"));
+  XodusCache xodus;
+  InstallCache steam, epic;
+  const auto xodusMatches = [&](const QVector<ProcessSnapshot>& processes,
+                                 std::optional<qint64> version) {
+    refreshInstalls(xodus, version, QStringLiteral("xodus_games"), readXodus);
+    // Prefix symlinks can change independently of SQLite. Resolve them only when
+    // there is a Wine process to match.
+    if (xodus.games.isEmpty()) return QVector<SessionMatch>{};
+    const bool hasWine = std::any_of(processes.cbegin(), processes.cend(), [](const auto& process) {
+      return !process.winePrefix.isEmpty();
+    });
+    if (!hasWine) return QVector<SessionMatch>{};
+    QHash<QString, QString> paths;
+    for (const auto& [prefix, path] : std::as_const(xodus.games)) {
+      const QString canonical = QFileInfo(prefix).canonicalFilePath();
+      paths.insert(canonical.isEmpty() ? QDir::cleanPath(prefix) : canonical, path);
+    }
+    return ProcessMatcher::matchWinePrefixes(processes, paths, QStringLiteral("Xodus Nexus"));
   };
-  // Steam games are recognized by the reaper Steam starts each one under, and recorded
-  // against the install folder the library knows them by. The table is read fresh each poll
-  // like Xodus Nexus's, so a game installed after the daemon started is recorded too. A read
-  // that fails, such as while the database is busy, keeps the last good table rather than
-  // ending the running Steam session and opening a new one on the next poll.
-  QHash<QString, QString> steamInstalls;
   ProcessMatcher::SteamLaunchState steamState;
-  const auto steamMatches = [&](const QVector<ProcessSnapshot>& processes) {
+  const auto steamMatches = [&](const QVector<ProcessSnapshot>& processes,
+                                 std::optional<qint64> version) {
     if (!toggle.steamEnabled()) return QVector<SessionMatch>{};
-    if (std::optional<QHash<QString, QString>> fresh = SteamInstalls::read(database))
-      steamInstalls = std::move(*fresh);
+    refreshInstalls(steam, version, QStringLiteral("installations"), SteamInstalls::read);
     // A reaper is matched once it has run long enough to show whether it starts an emulator.
     const qint64 uptime = ProcFs::uptimeTicks();
     const qint64 settledBefore =
         uptime < 0 ? std::numeric_limits<qint64>::max()
                    : uptime - ProcessMatcher::kSteamSettleSeconds * ::sysconf(_SC_CLK_TCK);
-    return ProcessMatcher::matchSteamLaunches(processes, steamInstalls, profiles, settledBefore,
+    return ProcessMatcher::matchSteamLaunches(processes, steam.games, profiles, settledBefore,
                                               &steamState);
   };
-  // Epic games run in a prefix each under the launcher's data folder and name their app on
-  // the command line. Read fresh each poll like Steam's, keeping the last good table.
-  QHash<QString, QString> epicGames;
-  const auto epicMatches = [&](const QVector<ProcessSnapshot>& processes) {
+  const auto epicMatches = [&](const QVector<ProcessSnapshot>& processes,
+                                std::optional<qint64> version) {
     if (!toggle.epicEnabled()) return QVector<SessionMatch>{};
-    if (std::optional<QHash<QString, QString>> fresh = EpicGames::read(database))
-      epicGames = std::move(*fresh);
-    return ProcessMatcher::matchEpicGames(processes, epicGames,
+    refreshInstalls(epic, version, QStringLiteral("epic_games"), EpicGames::read);
+    return ProcessMatcher::matchEpicGames(processes, epic.games,
                                           EpicGames::compatDataRoot(EpicGames::dataRoot()));
   };
   // Matches found from a launcher's own process markers rather than the emulator profiles.
-  const auto launcherMatches = [&](const QVector<ProcessSnapshot>& processes) {
-    return xodusMatches(processes) + steamMatches(processes) + epicMatches(processes);
+  const auto launcherMatches = [&](const QVector<ProcessSnapshot>& processes,
+                                    std::optional<qint64> version) {
+    return xodusMatches(processes, version) + steamMatches(processes, version) +
+           epicMatches(processes, version);
   };
   const auto pollOnce = [&] {
     Poll result;
@@ -304,14 +345,16 @@ int main(int argc, char* argv[]) {
     // compositor is available: a game the library gained after the daemon started is exactly
     // what a session with no title still needs to resolve. The rebuild is guarded by a cache
     // fingerprint, so this is a cheap check rather than a reload.
-    refreshTitles();
+    const auto version = dataVersion();
+    refreshTitles(version);
     const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
     // The file freshness window is measured against the poll's own wall clock, so one poll
     // cannot read evidence as fresher than the moment it was observed.
     const qint64 pollWall = QDateTime::currentSecsSinceEpoch();
-    const bool compositor = HyprlandWindows::available();
-    const QVector<HyprlandWindows::Window> windows =
-        compositor ? HyprlandWindows::list() : QVector<HyprlandWindows::Window>{};
+    QByteArray clients;
+    const bool compositor = !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE") &&
+                            HyprlandEval::command({"clients", "-j"}, &clients);
+    const auto windows = HyprlandWindows::parse(clients);
     const ProcessMatcher::AttributionResolver attribute =
         [&](qint64 pid, qint64 procStart, const QString& emulator) {
           for (const auto& adapter : attribution) {
@@ -340,7 +383,7 @@ int main(int argc, char* argv[]) {
     if (!indexed || !compositor) {
       result.matches =
           ProcessMatcher::matchWithAttribution(processes, profiles, {}, {}, attribute);
-      result.matches += launcherMatches(processes);
+      result.matches += launcherMatches(processes, version);
       return result;
     }
     result.matches = ProcessMatcher::matchWithAttribution(
@@ -350,7 +393,7 @@ int main(int argc, char* argv[]) {
           return titleIndex.pathForWindowTitle(title, emulator);
         },
         attribute);
-    result.matches += launcherMatches(processes);
+    result.matches += launcherMatches(processes, version);
     // The snapshot is copied into the predicate, so the answer describes the poll
     // that produced these matches rather than a later moment. A session's process can
     // start the one that owns the window, as Steam's reaper does, so the whole tree is
@@ -363,7 +406,7 @@ int main(int argc, char* argv[]) {
   const qint64 nowWall = QDateTime::currentSecsSinceEpoch();
   if (toggle.load()) {
     const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
-    recorder.recover(processes, profiles, nowWall, launcherMatches(processes));
+    recorder.recover(processes, profiles, nowWall, launcherMatches(processes, dataVersion()));
   } else {
     recorder.endAll(nowWall);
   }

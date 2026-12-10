@@ -29,6 +29,7 @@
 #include <QtConcurrent>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -413,7 +414,11 @@ void RetroArchGameModel::loadDatabase() {
                    .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
   beginResetModel();
-  m_games = loaded;
+  m_games = std::move(loaded);
+  m_rowByGameId.clear();
+  m_rowByGameId.reserve(m_games.size());
+  for (int row = 0; row < m_games.size(); ++row)
+    m_rowByGameId.insert(m_games.at(row).retroArch.gameId, row);
   endResetModel();
   adoptCachedCovers();
 }
@@ -455,8 +460,19 @@ void RetroArchGameModel::adoptCachedCovers() {
   }
 }
 
+int RetroArchGameModel::rowForGameId(const QString& gameId) const {
+  if (m_rowByGameId.size() != m_games.size()) {
+    m_rowByGameId.clear();
+    m_rowByGameId.reserve(m_games.size());
+    for (int row = 0; row < m_games.size(); ++row)
+      m_rowByGameId.insert(m_games.at(row).retroArch.gameId, row);
+  }
+  return m_rowByGameId.value(gameId, -1);
+}
+
 void RetroArchGameModel::reloadAchievementSummary(const QString& gameId) {
-  if (!m_database.isOpen()) {
+  const int row = rowForGameId(gameId);
+  if (row < 0 || !m_database.isOpen()) {
     return;
   }
   QSqlQuery query(m_database);
@@ -470,18 +486,12 @@ void RetroArchGameModel::reloadAchievementSummary(const QString& gameId) {
   const bool found = query.next();
   const int unlocked = found ? query.value(0).toInt() : 0;
   const int total = found ? query.value(1).toInt() : 0;
-  for (int row = 0; row < m_games.size(); ++row) {
-    Game& game = m_games[row];
-    if (game.retroArch.gameId != gameId) {
-      continue;
-    }
-    game.achievementsUnlocked = unlocked;
-    game.achievementsTotal = total;
-    emit dataChanged(
-        index(row), index(row),
-        {GameRoles::Progress, GameRoles::AchievementsUnlocked, GameRoles::AchievementsTotal});
-    return;
-  }
+  Game& game = m_games[row];
+  game.achievementsUnlocked = unlocked;
+  game.achievementsTotal = total;
+  emit dataChanged(index(row), index(row),
+                   {GameRoles::Progress, GameRoles::AchievementsUnlocked,
+                    GameRoles::AchievementsTotal});
 }
 
 void RetroArchGameModel::clearAchievementSummaries() {
@@ -531,28 +541,30 @@ void RetroArchGameModel::applyScan(const RetroArchScanResult& result) {
   const qint64 scanTimestamp = QDateTime::currentSecsSinceEpoch();
   QSqlQuery query(m_database);
   bool okay = query.exec(QStringLiteral("UPDATE retroarch_games SET observed_at = 0"));
+  okay = okay && query.prepare(QStringLiteral(
+      "INSERT INTO retroarch_games(game_id, name, content_path, core_path, core_name, "
+      "cover_path, "
+      "hero_path, system, playtime_seconds, last_played, flatpak, observed_at) VALUES(?, ?, ?, "
+      "?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_id) DO UPDATE SET name = "
+      "excluded.name, content_path = excluded.content_path, core_path = excluded.core_path, "
+      "core_name = excluded.core_name, "
+      // Artwork the scan did not find is not artwork the game does not have. RetroArch only
+      // reports thumbnails installed in its own directory, so a library without the thumbnail
+      // packs reports nothing, while covers downloaded from libretro are recorded here by
+      // flushCoverWrites. Overwriting with the empty string threw those away on every launch:
+      // the scan runs 600ms after start, so a whole cache of downloaded covers was discarded
+      // and re-fetched one visible card at a time, forever. Keep what is already stored
+      // whenever the scan itself found nothing.
+      "cover_path = CASE WHEN excluded.cover_path <> '' THEN excluded.cover_path ELSE "
+      "retroarch_games.cover_path END, "
+      "hero_path = CASE WHEN excluded.hero_path <> '' THEN excluded.hero_path ELSE "
+      "retroarch_games.hero_path END, "
+      "system = excluded.system, playtime_seconds = "
+      "excluded.playtime_seconds, last_played = excluded.last_played, flatpak = "
+      "excluded.flatpak, observed_at = excluded.observed_at"));
   for (const RetroArchGameRecord& game : result.games) {
-    query.prepare(QStringLiteral(
-        "INSERT INTO retroarch_games(game_id, name, content_path, core_path, core_name, "
-        "cover_path, "
-        "hero_path, system, playtime_seconds, last_played, flatpak, observed_at) VALUES(?, ?, ?, "
-        "?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_id) DO UPDATE SET name = "
-        "excluded.name, content_path = excluded.content_path, core_path = excluded.core_path, "
-        "core_name = excluded.core_name, "
-        // Artwork the scan did not find is not artwork the game does not have. RetroArch only
-        // reports thumbnails installed in its own directory, so a library without the thumbnail
-        // packs reports nothing, while covers downloaded from libretro are recorded here by
-        // flushCoverWrites. Overwriting with the empty string threw those away on every launch:
-        // the scan runs 600ms after start, so a whole cache of downloaded covers was discarded
-        // and re-fetched one visible card at a time, forever. Keep what is already stored
-        // whenever the scan itself found nothing.
-        "cover_path = CASE WHEN excluded.cover_path <> '' THEN excluded.cover_path ELSE "
-        "retroarch_games.cover_path END, "
-        "hero_path = CASE WHEN excluded.hero_path <> '' THEN excluded.hero_path ELSE "
-        "retroarch_games.hero_path END, "
-        "system = excluded.system, playtime_seconds = "
-        "excluded.playtime_seconds, last_played = excluded.last_played, flatpak = "
-        "excluded.flatpak, observed_at = excluded.observed_at"));
+    if (!okay)
+      break;
     query.addBindValue(game.gameId);
     query.addBindValue(game.title);
     query.addBindValue(game.contentPath);
@@ -564,7 +576,12 @@ void RetroArchGameModel::applyScan(const RetroArchScanResult& result) {
     query.addBindValue(game.playtimeSeconds);
     query.addBindValue(game.lastPlayed);
     query.addBindValue(game.flatpak);
-    okay = okay && query.exec();
+    okay = query.exec();
+  }
+  if (!okay) {
+    m_database.rollback();
+    setStatus(QStringLiteral("Could not update RetroArch games"), query.lastError().text());
+    return;
   }
   query.prepare(QStringLiteral(
       "INSERT INTO source_state(source, last_scan, last_error, paths) VALUES('retroarch', "
@@ -710,13 +727,11 @@ QStringList RetroArchGameModel::coverLabels(const Game& game) const {
 }
 
 void RetroArchGameModel::requestCover(const QString& appId) {
-  for (const Game& game : m_games) {
-    if (game.retroArch.gameId == appId) {
-      requestCoverForGame(game);
-      startNextCoverDownloads();
-      return;
-    }
-  }
+  const int row = rowForGameId(appId);
+  if (row < 0)
+    return;
+  requestCoverForGame(m_games.at(row));
+  startNextCoverDownloads();
 }
 
 void RetroArchGameModel::requestCoverForGame(const Game& game) {
@@ -758,19 +773,14 @@ void RetroArchGameModel::startNextCoverDownloads() {
 }
 
 void RetroArchGameModel::downloadCover(const QString& gameId, int attempt) {
-  const Game* game = nullptr;
-  for (const Game& candidate : m_games) {
-    if (candidate.retroArch.gameId == gameId) {
-      game = &candidate;
-      break;
-    }
-  }
-  if (game == nullptr) {
+  const int row = rowForGameId(gameId);
+  if (row < 0) {
     m_pendingCovers.remove(gameId);
     startNextCoverDownloads();
     return;
   }
-  const QStringList labels = coverLabels(*game);
+  const Game& game = m_games.at(row);
+  const QStringList labels = coverLabels(game);
   if (attempt < 0 || attempt >= labels.size()) {
     m_pendingCovers.remove(gameId);
     m_failedCovers.insert(gameId);
@@ -778,7 +788,7 @@ void RetroArchGameModel::downloadCover(const QString& gameId, int attempt) {
     startNextCoverDownloads();
     return;
   }
-  const QUrl url(libretroCoverUrl(ConsoleCatalog::libretroPlaylistFor(game->retroArch.system),
+  const QUrl url(libretroCoverUrl(ConsoleCatalog::libretroPlaylistFor(game.retroArch.system),
                                   labels.at(attempt)));
   if (!url.isValid()) {
     m_coverQueue.enqueue({gameId, attempt + 1});
@@ -845,18 +855,14 @@ void RetroArchGameModel::downloadCover(const QString& gameId, int attempt) {
 }
 
 void RetroArchGameModel::applyCover(const QString& gameId, const QString& path) {
-  for (int row = 0; row < m_games.size(); ++row) {
-    if (m_games.at(row).retroArch.gameId != gameId) {
-      continue;
-    }
-    m_games[row].retroArch.coverPath = path;
-    m_pendingCoverWrites.insert(gameId, path);
-    if (!m_coverWriteTimer.isActive()) {
-      m_coverWriteTimer.start();
-    }
-    emit dataChanged(index(row), index(row), {GameRoles::CoverPath});
+  const int row = rowForGameId(gameId);
+  if (row < 0)
     return;
-  }
+  m_games[row].retroArch.coverPath = path;
+  m_pendingCoverWrites.insert(gameId, path);
+  if (!m_coverWriteTimer.isActive())
+    m_coverWriteTimer.start();
+  emit dataChanged(index(row), index(row), {GameRoles::CoverPath});
 }
 
 void RetroArchGameModel::flushCoverWrites() {

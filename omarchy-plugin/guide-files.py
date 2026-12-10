@@ -96,56 +96,96 @@ def number(path, divisor=1):
 
 # ------------------------------------------------------------------ readings
 
+_cpu_temp_sensor = None
+_cpu_temp_retry_at = 0.0
+_drm_gpu_sensor = None
+_drm_gpu_retry_at = 0.0
+_boot_time = ...
+_last_cpu_ticks = None
+SENSOR_RETRY_INTERVAL = 10.0
+
+
 def cpu_ticks():
     ticks = list(map(int, Path('/proc/stat').read_text().splitlines()[0].split()[1:]))
     return ticks[3] + ticks[4], sum(ticks[:8])
 
 
-def cpu_load():
+def cpu_load(persist=True):
     # Load since the previous poll; a fresh open takes its own short sample.
+    global _last_cpu_ticks
     sample = state / 'cpu.json'
     idle, total = cpu_ticks()
-    previous = None
-    try:
-        if time.time() - sample.stat().st_mtime < 5:
-            previous = json.loads(sample.read_text())
-    except (OSError, ValueError):
-        pass
+    previous = _last_cpu_ticks
+    if previous is None:
+        try:
+            if time.time() - sample.stat().st_mtime < 5:
+                previous = tuple(json.loads(sample.read_text()))
+        except (OSError, ValueError, TypeError):
+            pass
     if not previous or total <= previous[1]:
         previous = (idle, total)
         time.sleep(0.15)
         idle, total = cpu_ticks()
-    try:
-        state.mkdir(parents=True, exist_ok=True)
-        sample.write_text(json.dumps([idle, total]))
-    except OSError:
-        pass
+    _last_cpu_ticks = (idle, total)
+    if persist:
+        try:
+            state.mkdir(parents=True, exist_ok=True)
+            sample.write_text(json.dumps([idle, total]))
+        except OSError:
+            pass
     if total <= previous[1]:
         return None
     return round(100 * max(0, min(1, 1 - (idle - previous[0]) / (total - previous[1]))))
 
 
 def cpu_temperature():
+    global _cpu_temp_sensor, _cpu_temp_retry_at
+    if _cpu_temp_sensor is not None:
+        value = number(_cpu_temp_sensor, 1000)
+        if value is not None:
+            return value
+        _cpu_temp_sensor = None
+    now = time.monotonic()
+    if now < _cpu_temp_retry_at:
+        return None
     for sensor in Path('/sys/class/hwmon').glob('hwmon*'):
         if (read(sensor / 'name') or '').strip() in ('coretemp', 'k10temp', 'zenpower'):
-            value = number(sensor / 'temp1_input', 1000)
+            candidate = sensor / 'temp1_input'
+            value = number(candidate, 1000)
             if value is not None:
+                _cpu_temp_sensor = candidate
                 return value
+    _cpu_temp_retry_at = now + SENSOR_RETRY_INTERVAL
     return None
 
 
 def gpu_readings():
     # Only driver-provided counters; a missing sensor stays absent.
-    for device in sorted(Path('/sys/class/drm').glob('card[0-9]*/device')):
-        busy = number(device / 'gpu_busy_percent')
-        if busy is None:
-            continue
-        temperature = None
-        for hwmon in (device / 'hwmon').glob('hwmon*'):
-            temperature = number(hwmon / 'temp1_input', 1000)
-            if temperature is not None:
-                break
-        return busy, temperature
+    global _drm_gpu_sensor, _drm_gpu_retry_at
+    if _drm_gpu_sensor is not None:
+        busy_path, temp_path = _drm_gpu_sensor
+        busy = number(busy_path)
+        if busy is not None:
+            return busy, (number(temp_path, 1000) if temp_path is not None else None)
+        _drm_gpu_sensor = None
+    now = time.monotonic()
+    if now >= _drm_gpu_retry_at:
+        for device in sorted(Path('/sys/class/drm').glob('card[0-9]*/device')):
+            busy_path = device / 'gpu_busy_percent'
+            busy = number(busy_path)
+            if busy is None:
+                continue
+            temp_path = None
+            temp = None
+            for hwmon in (device / 'hwmon').glob('hwmon*'):
+                candidate = hwmon / 'temp1_input'
+                temp = number(candidate, 1000)
+                if temp is not None:
+                    temp_path = candidate
+                    break
+            _drm_gpu_sensor = (busy_path, temp_path)
+            return busy, temp
+        _drm_gpu_retry_at = now + SENSOR_RETRY_INTERVAL
     return nvidia_readings()
 
 
@@ -170,10 +210,14 @@ def nvidia_readings():
 
 
 def recorders():
-    boot = None
-    for line in (read('/proc/stat') or '').splitlines():
-        if line.startswith('btime '):
-            boot = int(line.split()[1])
+    global _boot_time
+    if _boot_time is ...:
+        _boot_time = None
+        for line in (read('/proc/stat') or '').splitlines():
+            if line.startswith('btime '):
+                _boot_time = int(line.split()[1])
+                break
+    boot = _boot_time
     ticks = os.sysconf('SC_CLK_TCK')
     found = []
     for entry in Path('/proc').iterdir():
@@ -235,9 +279,9 @@ def locked_clip():
     return None
 
 
-def status():
+def status(persist_cpu=True):
     busy, gpu_temperature = gpu_readings()
-    result = dict(cpu=cpu_load(), cpuTemp=cpu_temperature(), gpu=busy, gpuTemp=gpu_temperature,
+    result = dict(cpu=cpu_load(persist=persist_cpu), cpuTemp=cpu_temperature(), gpu=busy, gpuTemp=gpu_temperature,
                   recording=None, replay=None)
     clip = own_clip()
     for process in recorders():
@@ -406,6 +450,24 @@ def replay_save(pid):
     return 1
 
 
+def watch_status(interval):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    step = max(0.2, interval)
+    try:
+        while True:
+            print(json.dumps(status(persist_cpu=False), separators=(',', ':')), flush=True)
+            time.sleep(step)
+    except (BrokenPipeError, KeyboardInterrupt, SystemExit):
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+            os.close(devnull)
+        except OSError:
+            pass
+        return 0
+
+
 command = sys.argv[1] if len(sys.argv) > 1 else 'status'
 if command == 'screenshot':
     sys.exit(screenshot(sys.argv[2] if len(sys.argv) > 2 else ''))
@@ -415,5 +477,8 @@ elif command == 'record-stop':
     sys.exit(record_stop(int(sys.argv[2])))
 elif command == 'replay-save':
     sys.exit(replay_save(int(sys.argv[2])))
+elif command == 'watch':
+    interval = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0
+    sys.exit(watch_status(interval))
 else:
     print(json.dumps(status()))

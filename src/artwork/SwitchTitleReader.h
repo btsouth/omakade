@@ -35,6 +35,9 @@ public:
                                           const QString& cacheRoot, SwitchTitleInfo* info = nullptr,
                                           const QStringList& keyFiles = defaultKeyFiles(),
                                           const QStringList& titleKeyFiles = defaultTitleKeyFiles());
+  // Use bytes already extracted by read(), or reuse the existing cached JPEG.
+  [[nodiscard]] static QString cacheExtractedIcon(const QByteArray& icon, const QString& cacheKey,
+                                                  const QString& cacheRoot);
   [[nodiscard]] static QString defaultCacheRoot();
 };
 

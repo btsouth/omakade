@@ -53,8 +53,6 @@ PlaySessionStore::PlaySessionStore(const QString& databasePath, QObject* parent)
   m_databasePath = databasePath;
   m_valid = SessionDatabase::open(m_database, databasePath, m_connectionName);
   refresh();
-  m_baselines = SessionDatabase::baselinesByPath(m_database);
-  m_watermarks = SessionDatabase::importWatermarksByPath(m_database);
   m_refreshTimer = new QTimer(this);
   m_refreshTimer->setInterval(kRefreshIntervalMs);
   connect(m_refreshTimer, &QTimer::timeout, this, &PlaySessionStore::refresh);
@@ -404,15 +402,11 @@ void PlaySessionStore::refresh() {
   }
   m_baselines = SessionDatabase::baselinesByPath(m_database);
   m_watermarks = SessionDatabase::importWatermarksByPath(m_database);
-  const QHash<QString, qint64> tracked =
-      SessionDatabase::trackedSecondsByPath(m_database);
-  const QHash<QString, qint64> lastPlayed =
-      SessionDatabase::lastPlayedByPath(m_database);
-  if (tracked == m_trackedSeconds && lastPlayed == m_lastPlayed) {
+  auto stats = SessionDatabase::playStatsByPath(m_database);
+  if (stats.trackedSeconds == m_trackedSeconds && stats.lastPlayed == m_lastPlayed)
     return;
-  }
-  m_trackedSeconds = tracked;
-  m_lastPlayed = lastPlayed;
+  m_trackedSeconds.swap(stats.trackedSeconds);
+  m_lastPlayed.swap(stats.lastPlayed);
   ++m_revision;
   emit totalsChanged();
 }

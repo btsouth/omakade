@@ -177,6 +177,7 @@ signals:
 
 private:
   struct Devices {
+    quint64 generation = 0;
     bool displayManaged = false;
     bool soundManaged = false;
     bool notificationsManaged = false;
@@ -184,12 +185,12 @@ private:
     QVector<GameModeSink> sinks;
     QString defaultSink;
     GameModeController::Result recovered;
-    bool ranRecovery = false;
   };
   void setBusy(bool busy);
   void setStatus(const QString& text);
   void persist();
   void startSteam();
+  void discoverDevices();
   void finishRefresh();
   void finishChange();
   void startChange();
@@ -241,5 +242,8 @@ private:
   // The last recovery failure shown, so a retry that fails the same way stays quiet.
   QString m_recoveryFailure;
   bool m_refreshPending = false;
+  bool m_refreshRunning = false;
+  bool m_refreshRecovering = false;
+  quint64 m_deviceGeneration = 0;
   bool m_changePending = false;
 };

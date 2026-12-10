@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSqlError>
 #include <QSqlQuery>
 
 namespace SteamInstalls {
@@ -31,6 +32,7 @@ std::optional<QHash<QString, QString>> read(const QSqlDatabase& database) {
   while (query.next())
     games.insert(query.value(0).toString(),
                  installPath(query.value(1).toString(), query.value(2).toString()));
+  if (query.lastError().isValid()) return std::nullopt;
   return games;
 }
 

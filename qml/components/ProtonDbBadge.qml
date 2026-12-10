@@ -29,7 +29,8 @@ Text {
     }
     text: (compact ? "" : "ProtonDB · ") + tierLabel + (entry.stale ? " *" : "")
     textFormat: Text.PlainText
-    visible: show && tier.length > 0
+    readonly property bool badgeAvailable: show && tier.length > 0
+    visible: badgeAvailable
     color: compact ? tierColor : Theme.mutedText
     font.family: Theme.fontFamily
     font.pixelSize: compact ? UiMetrics.caption : UiMetrics.label

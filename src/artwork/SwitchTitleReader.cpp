@@ -1,9 +1,15 @@
 #include "artwork/SwitchTitleReader.h"
 
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QImageReader>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -13,6 +19,7 @@
 
 #include <initializer_list>
 #include <limits>
+#include <utility>
 
 namespace {
 constexpr qint64 kNcaHeaderBytes = 0xC00;
@@ -92,16 +99,59 @@ void loadTitleKeyFile(const QString& path, Keys* keys) {
   }
 }
 
-Keys loadKeys(const QStringList& keyFiles, const QStringList& titleKeyFiles) {
-  Keys keys;
-  for (const QString& path : keyFiles) {
-    if (!keys.valid()) {
-      loadKeyFile(path, &keys);
+struct KeyFileVersion {
+  QString path;
+  qint64 size;
+  QDateTime modified;
+  bool readable;
+  QByteArray digest;
+  bool operator==(const KeyFileVersion&) const = default;
+};
+
+QList<KeyFileVersion> keyFileVersions(const QStringList& paths) {
+  QList<KeyFileVersion> files;
+  for (const QString& path : paths) {
+    const QFileInfo info(path);
+    if (info.isFile()) {
+      QByteArray digest;
+      QFile file(path);
+      if (file.open(QIODevice::ReadOnly))
+        digest = QCryptographicHash::hash(file.read(256 * 1024), QCryptographicHash::Sha256);
+      files.append({info.canonicalFilePath(), info.size(), info.lastModified(), info.isReadable(), digest});
     }
   }
-  for (const QString& path : titleKeyFiles) {
-    loadTitleKeyFile(path, &keys);
+  return files;
+}
+
+Keys loadKeys(const QStringList& keyFiles, const QStringList& titleKeyFiles) {
+  const auto production = keyFileVersions(keyFiles);
+  const auto titles = keyFileVersions(titleKeyFiles);
+  struct ParsedKeyFiles {
+    QList<KeyFileVersion> production;
+    QList<KeyFileVersion> titles;
+    Keys keys;
+  };
+  static QMutex mutex;
+  static QList<ParsedKeyFiles> cache;
+  const QMutexLocker lock(&mutex);
+  for (const auto& entry : std::as_const(cache)) {
+    if (entry.production == production && entry.titles == titles)
+      return entry.keys;
   }
+
+  Keys keys;
+  for (const auto& file : production) {
+    loadKeyFile(file.path, &keys);
+    if (keys.valid())
+      break;
+  }
+  for (const auto& file : titles) {
+    loadTitleKeyFile(file.path, &keys);
+  }
+  // Keep only a few configurations, including when the files have changed on disk.
+  if (cache.size() == 8)
+    cache.removeFirst();
+  cache.append({production, titles, keys});
   return keys;
 }
 
@@ -575,30 +625,81 @@ QString SwitchTitleReader::defaultCacheRoot() {
          QStringLiteral("/omakade/covers/switch");
 }
 
+namespace {
+QString iconCachePath(const QString& cacheKey, const QString& cacheRoot) {
+  static const QRegularExpression unsafe(QStringLiteral("[^A-Za-z0-9._-]"));
+  const QString safeKey = QString(cacheKey).replace(unsafe, QStringLiteral("_"));
+  return safeKey.isEmpty() ? QString{} : cacheRoot + QLatin1Char('/') + safeKey + QStringLiteral(".jpg");
+}
+
+bool validCachedIcon(const QString& path) {
+  const QFileInfo file(path);
+  if (!file.isFile() || file.size() <= 0 || file.size() > kMaximumIconBytes)
+    return false;
+  QImageReader reader(path, "jpeg");
+  const QSize size = reader.size();
+  return size.isValid() && size.width() <= 4096 && size.height() <= 4096 && !reader.read().isNull();
+}
+
+bool validJpegBytes(const QByteArray& bytes) {
+  if (bytes.isEmpty() || bytes.size() > kMaximumIconBytes)
+    return false;
+  QByteArray copy = bytes;
+  QBuffer buffer(&copy);
+  if (!buffer.open(QIODevice::ReadOnly))
+    return false;
+  QImageReader reader(&buffer, "jpeg");
+  const QSize size = reader.size();
+  return size.isValid() && size.width() <= 4096 && size.height() <= 4096 && !reader.read().isNull();
+}
+
+QString storeIcon(const QString& path, const QString& cacheRoot, const QByteArray& icon) {
+  if (icon.isEmpty() || !QDir().mkpath(cacheRoot))
+    return {};
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly) || file.write(icon) != icon.size() || !file.commit())
+    return {};
+  return path;
+}
+} // namespace
+
 QString SwitchTitleReader::cachedIcon(const QString& romPath, const QString& cacheKey,
                                       const QString& cacheRoot, SwitchTitleInfo* info,
                                       const QStringList& keyFiles,
                                       const QStringList& titleKeyFiles) {
-  static const QRegularExpression unsafe(QStringLiteral("[^A-Za-z0-9._-]"));
-  const QString safeKey = QString(cacheKey).replace(unsafe, QStringLiteral("_"));
-  if (safeKey.isEmpty()) {
+  const QString path = iconCachePath(cacheKey, cacheRoot);
+  if (path.isEmpty())
     return {};
-  }
-  const QString path = cacheRoot + QLatin1Char('/') + safeKey + QStringLiteral(".jpg");
-  if (info == nullptr && QFileInfo::exists(path)) {
+  const bool cached = validCachedIcon(path);
+  if (cached && info == nullptr)
     return path;
+  const SwitchTitleInfo embedded = read(romPath, keyFiles, titleKeyFiles);
+  if (info != nullptr)
+    *info = embedded;
+  if (!embedded.icon.isEmpty()) {
+    QFile existing(path);
+    if (cached && existing.size() == embedded.icon.size() && existing.open(QIODevice::ReadOnly) &&
+        existing.readAll() == embedded.icon)
+      return path;
+    if (!cached || validJpegBytes(embedded.icon))
+      return storeIcon(path, cacheRoot, embedded.icon);
   }
-  const SwitchTitleInfo read = SwitchTitleReader::read(romPath, keyFiles, titleKeyFiles);
-  if (info != nullptr) {
-    *info = read;
-  }
-  if (!read.hasIcon()) {
-    return QFileInfo::exists(path) ? path : QString{};
-  }
-  QDir().mkpath(cacheRoot);
-  QSaveFile file(path);
-  if (!file.open(QIODevice::WriteOnly) || file.write(read.icon) != read.icon.size() || !file.commit()) {
+  return cached ? path : QString{};
+}
+
+QString SwitchTitleReader::cacheExtractedIcon(const QByteArray& icon, const QString& cacheKey,
+                                              const QString& cacheRoot) {
+  const QString path = iconCachePath(cacheKey, cacheRoot);
+  if (path.isEmpty())
     return {};
+  const bool cached = validCachedIcon(path);
+  if (!icon.isEmpty()) {
+    QFile existing(path);
+    if (cached && existing.size() == icon.size() && existing.open(QIODevice::ReadOnly) &&
+        existing.readAll() == icon)
+      return path;
+    if (!cached || validJpegBytes(icon))
+      return storeIcon(path, cacheRoot, icon);
   }
-  return path;
+  return cached ? path : QString{};
 }

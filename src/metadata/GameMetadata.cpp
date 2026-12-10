@@ -1,22 +1,25 @@
 #include "metadata/GameMetadata.h"
-#include "app/SecretService.h"
 #include "library/ConsoleCatalog.h"
 #include "library/CoverCachePolicy.h"
 #include "library/GameRoles.h"
 #include "library/UnifiedGameModel.h"
 #include "library/UserDateFormat.h"
+#include "metadata/GameInsightsService.h"
 #include "metadata/RegionalMetadata.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutexLocker>
+#include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -30,6 +33,31 @@
 #include <cmath>
 
 namespace {
+enum class CoverWriteResult { Saved, Dimensions, DecodeFailed, WriteFailed };
+
+CoverWriteResult writeDownloadedJpeg(const QByteArray& data, const QString& path, bool fallback) {
+  QBuffer buffer;
+  buffer.setData(data);
+  buffer.open(QIODevice::ReadOnly);
+  QImageReader reader(&buffer);
+  const QSize size = reader.size();
+  if (fallback ? (size.width() < 32 || size.height() < 32 || size.width() > 4096 ||
+                  size.height() > 4096)
+               : size != QSize(600, 900))
+    return CoverWriteResult::Dimensions;
+  const QImage image = reader.read();
+  if (image.isNull())
+    return CoverWriteResult::DecodeFailed;
+  if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+    return CoverWriteResult::WriteFailed;
+  // JPEG keeps large portrait libraries within the cache budget.
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly) ||
+      !image.convertToFormat(QImage::Format_RGB32).save(&file, "JPG", 92) || !file.commit())
+    return CoverWriteResult::WriteFailed;
+  return CoverWriteResult::Saved;
+}
+
 constexpr auto fields =
     "fields "
     "name,platforms,game_type,cover.image_id,first_release_date,total_rating,total_rating_count,"
@@ -632,10 +660,15 @@ GameMetadata::GameMetadata(const QString& databasePath, GameInsightsService* ins
       }
     });
   }
+  m_portraitPrune.setInterval(2000);
+  m_portraitPrune.setSingleShot(true);
+  connect(&m_portraitPrune, &QTimer::timeout, this, &GameMetadata::trimPortraitCache);
   if (QFileInfo::exists(m_cacheRoot + "/configured"))
     secretOperation(0);
 }
 GameMetadata::~GameMetadata() {
+  if (m_portraitPrune.isActive() && !m_coverWritesPending)
+    trimPortraitCache();
   m_secrets.waitForFinished();
   m_gridKey.fill('\0');
   m_database.close();
@@ -1714,97 +1747,8 @@ void GameMetadata::response(const QByteArray& data, const QString& stage) {
     finish("Metadata update stopped");
     return;
   }
-  if (stage == "igdb-cover") {
-    QBuffer buffer;
-    buffer.setData(data);
-    buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer);
-    const QSize size = reader.size();
-    if (size.width() < 32 || size.height() < 32 || size.width() > 4096 || size.height() > 4096) {
-      gridSearch();
-      return;
-    }
-    const QImage image = reader.read();
-    if (!image.isNull()) {
-      QDir().mkpath(m_cacheRoot);
-      const QString path = m_cacheRoot + '/' + QString::fromLatin1(
-          QCryptographicHash::hash(key().toUtf8(), QCryptographicHash::Sha256).toHex()) +
-          "-igdb-" + QString::number(entry(key()).value("igdbId").toLongLong()) + ".jpg";
-      QSaveFile file(path);
-      if (file.open(QIODevice::WriteOnly) && image.convertToFormat(QImage::Format_RGB32).save(&file, "JPG", 92) && file.commit()) {
-        auto value = entry(key());
-        value["fallbackCover"] = path;
-        if (!persist(key(), value)) return;
-      }
-    }
-    gridSearch();
-    return;
-  }
-  if (stage == "image") {
-    QBuffer buffer;
-    buffer.setData(data);
-    buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer);
-    const QSize size = reader.size();
-    if (size != QSize(600, 900)) {
-      finish("Downloaded cover has unexpected dimensions");
-      return;
-    }
-    const QImage image = reader.read();
-    if (image.isNull()) {
-      finish("Could not read downloaded cover");
-      return;
-    }
-    QDir().mkpath(m_cacheRoot);
-    // Covers are photographs and illustrations, and lossless storage was costing about 750 KB
-    // each. A library of a thousand games would have filled the artwork cache on its own and
-    // then spent the rest of its life evicting and downloading the same covers. JPEG at this
-    // quality is indistinguishable on a card and roughly a fifth of the size.
-    const QString path =
-        m_cacheRoot + '/' +
-        QString::fromLatin1(
-            QCryptographicHash::hash(key().toUtf8(), QCryptographicHash::Sha256).toHex()) +
-        '-' + QString::number(m_downloadId) + ".jpg";
-    QSaveFile file(path);
-    const QImage opaque = image.convertToFormat(QImage::Format_RGB32);
-    if (!file.open(QIODevice::WriteOnly) || !opaque.save(&file, "JPG", 92) || !file.commit()) {
-      finish("Could not save downloaded cover");
-      return;
-    }
-    QString selectedCoverPath;
-    if (m_manual && m_library) {
-      for (int row = 0; row < m_library->rowCount(); ++row)
-        if (m_library->data(m_library->index(row), GameRoles::MetadataKey).toString() == key()) {
-          if (!m_library->setCustomCover(row, QUrl::fromLocalFile(path))) {
-            finish("Could not apply the selected cover");
-            return;
-          }
-          selectedCoverPath = m_library->data(m_library->index(row), GameRoles::CoverPath).toString();
-          break;
-        }
-    }
-    auto value = entry(key());
-    value["selectedCoverPath"] = selectedCoverPath;
-    value["portrait"] = path;
-    value["gridCoverId"] = m_downloadId;
-    value["portraitUpdated"] = QDateTime::currentSecsSinceEpoch();
-    // Taking a cover from a grid game chosen by hand is what confirms that choice, so it is
-    // written here rather than on the click that opened it.
-    if (m_pendingGridId > 0) {
-      value["gridId"] = m_pendingGridId;
-      value["coverRules"] = kCoverRulesVersion;
-      m_pendingGridId = 0;
-    }
-    if (!persist(key(), value))
-      return;
-    trimPortraitCache();
-    const bool selectedManually = m_manual;
-    const QString selectedKey = key();
-    if (selectedManually)
-      m_covers.clear();
-    finish("Cover saved from SteamGridDB");
-    if (selectedManually)
-      emit portraitSelected(selectedKey);
+  if (stage == "igdb-cover" || stage == "image") {
+    saveDownloadedCover(data, stage == "igdb-cover");
     return;
   }
   const auto object = QJsonDocument::fromJson(data).object();
@@ -1866,7 +1810,101 @@ void GameMetadata::response(const QByteArray& data, const QString& stage) {
       finish(m_covers.isEmpty() ? "No suitable covers found" : "Choose a cover");
   }
 }
+void GameMetadata::saveDownloadedCover(const QByteArray& data, bool fallback) {
+  const QString gameKey = key();
+  const auto generation = ++m_coverGeneration;
+  const QString suffix = fallback
+                             ? "-igdb-" + QString::number(entry(gameKey).value("igdbId").toLongLong())
+                             : '-' + QString::number(m_downloadId);
+  const QString path = m_cacheRoot + '/' + QString::fromLatin1(
+      QCryptographicHash::hash(gameKey.toUtf8(), QCryptographicHash::Sha256).toHex()) + suffix + ".jpg";
+  m_coverWriteCancelled = false;
+  ++m_coverWritesPending;
+  auto* watcher = new QFutureWatcher<CoverWriteResult>(this);
+  const QPointer<GameMetadata> self(this);
+  connect(watcher, &QFutureWatcher<CoverWriteResult>::finished, this,
+          [self, watcher, generation, gameKey, path, fallback] {
+    const CoverWriteResult result = watcher->result();
+    watcher->deleteLater();
+    if (!self)
+      return;
+    --self->m_coverWritesPending;
+    if (result == CoverWriteResult::Saved && !self->m_portraitPrune.isActive())
+      self->m_portraitPrune.start();
+    if (generation != self->m_coverGeneration || gameKey != self->key())
+      return;
+    if (self->m_coverWriteCancelled) {
+      self->finish("Metadata update stopped");
+      return;
+    }
+    if (fallback) {
+      if (result == CoverWriteResult::Saved) {
+        auto value = self->entry(gameKey);
+        value["fallbackCover"] = path;
+        if (!self->persist(gameKey, value))
+          return;
+      }
+      self->gridSearch();
+      return;
+    }
+    switch (result) {
+    case CoverWriteResult::Saved:
+      self->applyPortrait(path);
+      break;
+    case CoverWriteResult::Dimensions:
+      self->finish("Downloaded cover has unexpected dimensions");
+      break;
+    case CoverWriteResult::DecodeFailed:
+      self->finish("Could not read downloaded cover");
+      break;
+    case CoverWriteResult::WriteFailed:
+      self->finish("Could not save downloaded cover");
+      break;
+    }
+  });
+  watcher->setFuture(QtConcurrent::run([data, path, fallback] {
+    return writeDownloadedJpeg(data, path, fallback);
+  }));
+}
+
+void GameMetadata::applyPortrait(const QString& path) {
+  QString selectedCoverPath;
+  if (m_manual && m_library) {
+    for (int row = 0; row < m_library->rowCount(); ++row)
+      if (m_library->data(m_library->index(row), GameRoles::MetadataKey).toString() == key()) {
+        if (!m_library->setCustomCover(row, QUrl::fromLocalFile(path))) {
+          finish("Could not apply the selected cover");
+          return;
+        }
+        selectedCoverPath = m_library->data(m_library->index(row), GameRoles::CoverPath).toString();
+        break;
+      }
+  }
+  auto value = entry(key());
+  value["selectedCoverPath"] = selectedCoverPath;
+  value["portrait"] = path;
+  value["gridCoverId"] = m_downloadId;
+  value["portraitUpdated"] = QDateTime::currentSecsSinceEpoch();
+  // Taking a cover from a grid game chosen by hand is what confirms that choice, so it is
+  // written here rather than on the click that opened it.
+  if (m_pendingGridId > 0) {
+    value["gridId"] = m_pendingGridId;
+    value["coverRules"] = kCoverRulesVersion;
+    m_pendingGridId = 0;
+  }
+  if (!persist(key(), value))
+    return;
+  const bool selectedManually = m_manual;
+  const QString selectedKey = key();
+  if (selectedManually)
+    m_covers.clear();
+  finish("Cover saved from SteamGridDB");
+  if (selectedManually)
+    emit portraitSelected(selectedKey);
+}
+
 void GameMetadata::finish(const QString& message) {
+  ++m_coverGeneration;
   m_busy = false;
   m_status = message;
   if (m_queue.isEmpty() && stoppedAutomaticPass())
@@ -1956,6 +1994,7 @@ void GameMetadata::secretOperation(int action, QByteArray value) {
 }
 
 void GameMetadata::cancel() {
+  m_coverWriteCancelled = true;
   m_queue.clear();
   m_cancelled = true;
   m_stoppedByHand = true;
@@ -2033,6 +2072,12 @@ void GameMetadata::setCacheLimitMb(int megabytes) {
   trimPortraitCache();
 }
 void GameMetadata::trimPortraitCache() {
+  // A worker may have published its JPEG but its database reference is still pending.
+  if (m_coverWritesPending) {
+    m_portraitPrune.start();
+    return;
+  }
+  m_portraitPrune.stop();
   QSet<QString> referenced;
   for (const auto& value : std::as_const(m_entries)) {
     referenced.insert(value.value("portrait").toString());

@@ -4,14 +4,19 @@
 #include <QString>
 #include <QStringList>
 
-// Runs `hyprctl` and builds the Lua that `hyprctl eval` takes. Game Mode and the game
-// window tagger both drive Hyprland this way.
+// Hyprland IPC and Lua used by Game Mode and the game window tagger.
 namespace HyprlandEval {
 
 // Runs one command to completion. False when it is missing, stalls, or exits non-zero.
 bool run(const QString& program, const QStringList& arguments, QByteArray* output = nullptr);
 
-// Runs a Lua script through `hyprctl eval`. True only when Hyprland answers "ok"; otherwise
+// Sends a hyprctl command over the instance socket, with CLI fallback when it cannot connect.
+bool command(const QStringList& arguments, QByteArray* output = nullptr);
+
+// The instance's event socket, if it exists and hyprctl is not overridden.
+[[nodiscard]] QString eventSocketPath();
+
+// Runs a Lua script through Hyprland IPC. True only when Hyprland answers "ok"; otherwise
 // the answer goes to error.
 bool eval(const QString& script, QString* error = nullptr);
 

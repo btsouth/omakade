@@ -5,6 +5,7 @@
 #include "gamemode/LaunchHold.h"
 #include "gamemode/LaunchWatch.h"
 #include "gamemode/SteamSignIn.h"
+#include "tracking/HyprlandEval.h"
 #include "tracking/ProcFs.h"
 
 #include <QCoreApplication>
@@ -5182,6 +5183,128 @@ private slots:
     chosen.holdLaunchers = true;
     QVERIFY(GameModeSession::saveSettings(path, chosen));
     QVERIFY(GameModeSession::loadSettings(path).holdLaunchers);
+  }
+
+  void hyprlandEvalUsesDirectSocketWithoutReplayingShim() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString runtimeDir = temp.filePath(QStringLiteral("run"));
+    const QString instance = QStringLiteral("test-socket-instance");
+    const QString hyprDir = runtimeDir + QStringLiteral("/hypr/") + instance;
+    QVERIFY(QDir().mkpath(hyprDir));
+    const QString socketPath = hyprDir + QStringLiteral("/.socket.sock");
+
+    // A background thread serves the fake Hyprland command socket while the test
+    // thread executes synchronous HyprlandEval::command() calls.
+    struct SocketFixture {
+      QString path;
+      QMutex mutex;
+      QByteArrayList requests;
+      QByteArrayList replies;
+      std::atomic<bool> stop{false};
+    };
+    auto fixture = std::make_shared<SocketFixture>();
+    fixture->path = socketPath;
+    fixture->replies = {
+        QByteArrayLiteral("[{\"name\":\"DP-1\"}"), // split reply part 1 + part 2 below
+        QByteArrayLiteral("ok"),
+        QByteArray{}, // empty reply: connected failure must NOT replay hyprctl
+    };
+
+    QSemaphore ready;
+    auto* serverThread = QThread::create([fixture, &ready] {
+      QLocalServer server;
+      QLocalServer::removeServer(fixture->path);
+      if (!server.listen(fixture->path)) {
+        ready.release();
+        return;
+      }
+      ready.release();
+      int served = 0;
+      while (!fixture->stop.load()) {
+        if (!server.waitForNewConnection(25)) continue;
+        std::unique_ptr<QLocalSocket> client(server.nextPendingConnection());
+        if (!client) continue;
+        if (!client->waitForReadyRead(1000)) continue;
+        const QByteArray request = client->readAll();
+        QByteArray reply;
+        {
+          QMutexLocker lock(&fixture->mutex);
+          fixture->requests.append(request);
+          if (served < fixture->replies.size()) reply = fixture->replies.at(served);
+        }
+        if (served == 0) {
+          client->write(reply);
+          client->flush();
+          QThread::msleep(5);
+          client->write(QByteArrayLiteral("]"));
+          client->flush();
+        } else if (!reply.isEmpty()) {
+          client->write(reply);
+          client->flush();
+        }
+        client->disconnectFromServer();
+        if (client->state() != QLocalSocket::UnconnectedState) client->waitForDisconnected(500);
+        ++served;
+      }
+      server.close();
+    });
+    serverThread->start();
+    ready.acquire();
+    const auto stopServer = qScopeGuard([&] {
+      fixture->stop.store(true);
+      serverThread->wait();
+      delete serverThread;
+    });
+
+    const QByteArray savedRuntime = qgetenv("XDG_RUNTIME_DIR");
+    const QByteArray savedInstance = qgetenv("HYPRLAND_INSTANCE_SIGNATURE");
+    const QByteArray savedPath = qgetenv("PATH");
+    const auto restoreEnv = qScopeGuard([&] {
+      if (savedRuntime.isNull()) qunsetenv("XDG_RUNTIME_DIR");
+      else qputenv("XDG_RUNTIME_DIR", savedRuntime);
+      if (savedInstance.isNull()) qunsetenv("HYPRLAND_INSTANCE_SIGNATURE");
+      else qputenv("HYPRLAND_INSTANCE_SIGNATURE", savedInstance);
+      if (savedPath.isNull()) qunsetenv("PATH");
+      else qputenv("PATH", savedPath);
+    });
+
+    const QString emptyBin = temp.filePath(QStringLiteral("empty-bin"));
+    QVERIFY(QDir().mkpath(emptyBin));
+    qputenv("XDG_RUNTIME_DIR", runtimeDir.toUtf8());
+    qputenv("HYPRLAND_INSTANCE_SIGNATURE", instance.toUtf8());
+    // With no hyprctl on PATH, HyprlandEval must use the direct Unix socket.
+    qputenv("PATH", emptyBin.toUtf8());
+
+    QByteArray monitors;
+    QVERIFY(HyprlandEval::command({QStringLiteral("-j"), QStringLiteral("monitors"),
+                                   QStringLiteral("all")}, &monitors));
+    QCOMPARE(monitors, QByteArrayLiteral("[{\"name\":\"DP-1\"}]"));
+    QVERIFY(HyprlandEval::eval(QStringLiteral("return 1")));
+    // Connected failure (empty reply) must fail cleanly without replaying.
+    QByteArray failedOut;
+    QVERIFY(!HyprlandEval::command({QStringLiteral("dispatch"), QStringLiteral("noop")}, &failedOut));
+
+    // A non-system hyprctl shim on PATH takes precedence over the real socket.
+    const QString shimBin = temp.filePath(QStringLiteral("shim-bin"));
+    QVERIFY(QDir().mkpath(shimBin));
+    const QString shimPath = shimBin + QStringLiteral("/hyprctl");
+    QFile shim(shimPath);
+    QVERIFY(shim.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    shim.write("#!/bin/sh\nprintf 'from-shim'\n");
+    shim.close();
+    QVERIFY(shim.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    qputenv("PATH", shimBin.toUtf8() + ':' + savedPath);
+
+    QByteArray shimOut;
+    QVERIFY(HyprlandEval::command({QStringLiteral("-j"), QStringLiteral("monitors")}, &shimOut));
+    QCOMPARE(shimOut, QByteArrayLiteral("from-shim"));
+
+    QMutexLocker lock(&fixture->mutex);
+    QCOMPARE(fixture->requests.size(), 3);
+    QCOMPARE(fixture->requests.at(0), QByteArrayLiteral("j/monitors all"));
+    QCOMPARE(fixture->requests.at(1), QByteArrayLiteral("/eval return 1"));
+    QCOMPARE(fixture->requests.at(2), QByteArrayLiteral("/dispatch noop"));
   }
 };
 

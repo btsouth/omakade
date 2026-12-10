@@ -36,10 +36,8 @@ public:
   // the database is unusable; a database with no caches is a valid, empty index.
   bool refresh(QSqlDatabase& database);
 
-  // A cheap change detector over the cache tables this index reads, so a caller can
-  // skip a rebuild when nothing it cares about has changed. Watching the database file's
-  // timestamp does not work: the recorder shares that file and its own writes move the
-  // write-ahead log's timestamp, which would rebuild the index on every poll.
+  // A fingerprint of cache titles, paths and identities, or zero on read failure.
+  // Sees writes from the caller's connection as well as writes from other connections.
   [[nodiscard]] static qint64 cacheChangeToken(QSqlDatabase& database);
 
   [[nodiscard]] bool isEmpty() const { return m_entries.isEmpty(); }

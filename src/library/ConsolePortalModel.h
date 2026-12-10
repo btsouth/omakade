@@ -10,6 +10,8 @@ class ConsolePortalModel final : public QAbstractListModel {
 public:
   explicit ConsolePortalModel(QObject* parent = nullptr);
 
+  void beginBatchUpdate();
+  void endBatchUpdate();
   void addRomModel(QAbstractItemModel* model);
   // Systems shown as cards; games of other systems stay library tiles.
   void setCardSystems(const QStringList& systems);
@@ -34,6 +36,8 @@ private:
     QColor accentEnd;
   };
 
+  int m_batchDepth = 0;
+  bool m_rebuildPending = false;
   void rebuild();
   [[nodiscard]] QVariant valueForRole(const Portal& portal, int role) const;
 

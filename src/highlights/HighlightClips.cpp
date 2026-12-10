@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QLocale>
+#include <QMetaObject>
 #include <QUrl>
 #include <QUuid>
 
@@ -56,17 +57,7 @@ QVariantList HighlightClips::clipsFor(const QVariantList& installations) {
     if (!ready && !m_thumbnailsPending.contains(clip.path) &&
         !m_thumbnailsFailed.contains(clip.path)) {
       m_thumbnailsPending.insert(clip.path);
-      ClipLibrary::makeThumbnail(clip.path, this, [this, path = clip.path](const QString& made) {
-        m_thumbnailsPending.remove(path);
-        // Without ffmpeg the answer comes at once, inside this call. A failure changes no
-        // list, and asking again would only fail again.
-        if (made.isEmpty()) {
-          m_thumbnailsFailed.insert(path);
-          return;
-        }
-        ++m_revision;
-        emit changed();
-      }, m_thumbnailRoot);
+      m_thumbnailQueue.enqueue({clip.path, m_thumbnailRoot});
     }
     const QDateTime when = QDateTime::fromSecsSinceEpoch(clip.createdAt);
     result.append(QVariantMap{
@@ -81,7 +72,31 @@ QVariantList HighlightClips::clipsFor(const QVariantList& installations) {
                                      locale.toString(when.time(), QLocale::ShortFormat)},
     });
   }
+  startPendingThumbnails();
   return result;
+}
+
+void HighlightClips::startPendingThumbnails() {
+  constexpr int maxRunningThumbnails = 2;
+  while (m_runningThumbnails < maxRunningThumbnails && !m_thumbnailQueue.isEmpty()) {
+    const auto request = m_thumbnailQueue.dequeue();
+    ++m_runningThumbnails;
+    ClipLibrary::makeThumbnail(request.path, this, [this, path = request.path](const QString& made) {
+      // Completion may be synchronous when FFmpeg is missing. Post it so draining
+      // a queue of those failures never recurses on the calling stack.
+      QMetaObject::invokeMethod(this, [this, path, made] {
+        --m_runningThumbnails;
+        m_thumbnailsPending.remove(path);
+        if (made.isEmpty())
+          m_thumbnailsFailed.insert(path);
+        startPendingThumbnails();
+        if (!made.isEmpty()) {
+          ++m_revision;
+          emit changed();
+        }
+      }, Qt::QueuedConnection);
+    }, request.root);
+  }
 }
 
 void HighlightClips::play(const QString& path) {
