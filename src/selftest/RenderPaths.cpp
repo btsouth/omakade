@@ -1650,9 +1650,46 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         }
         QMetaObject::invokeMethod(keep, "clicked");
         if (!waitUntil([&] { auto* stop = stopControl(); return !confirm->property("opened").toBool()
-                                                                  && stop && stop->hasActiveFocus(); }, 2000)) {
+                                                                  && stop && stop->hasActiveFocus()
+                                                                  && !home->property("focusedNowPlayingKey").toString().isEmpty(); }, 2000)) {
           fail(QStringLiteral("KEEP PLAYING did not return focus to the running game"));
           return;
+        }
+        // On desktop, if the player moves focus to another live Home control while a game
+        // is running, a Now Playing refresh must leave focus there and clear its remembered key.
+        if (!quickWindow->property("couchMode").toBool()) {
+          auto* homeButton = findVisualItem(quickWindow->contentItem(), QStringLiteral("homeOpenHomeButton"));
+          if (homeButton == nullptr) {
+            fail(QStringLiteral("Now Playing end check could not find desktop Home button"));
+            return;
+          }
+          homeButton->forceActiveFocus();
+          const QVariant before = home->property("nowPlaying");
+          if (!waitUntil([&] { return home->property("nowPlaying") != before; }, 5000)) {
+            fail(QStringLiteral("Now Playing did not refresh while desktop Home button held focus"));
+            return;
+          }
+          waitUntil([&] { return home->property("focusedNowPlayingKey").toString().isEmpty(); }, 500);
+          if (quickWindow->activeFocusItem() != homeButton ||
+              !home->property("focusedNowPlayingKey").toString().isEmpty()) {
+            auto* cur = quickWindow->activeFocusItem();
+            fail(QStringLiteral("Now Playing refresh stole focus from a live desktop control (focused=%1, key=%2)")
+                     .arg(cur ? cur->objectName() : QStringLiteral("none"),
+                          home->property("focusedNowPlayingKey").toString()));
+            return;
+          }
+          stopControl()->forceActiveFocus();
+          QMetaObject::invokeMethod(stopControl(), "clicked");
+          if (!waitUntil([&] { return confirm->property("opened").toBool() && keep->hasActiveFocus(); }, 2000)) {
+            fail(QStringLiteral("Now Playing STOP did not reopen after desktop focus check"));
+            return;
+          }
+          QMetaObject::invokeMethod(keep, "clicked");
+          if (!waitUntil([&] { auto* stop = stopControl(); return !confirm->property("opened").toBool()
+                                                                    && stop && stop->hasActiveFocus(); }, 2000)) {
+            fail(QStringLiteral("KEEP PLAYING did not restore focus before ending the fixture game"));
+            return;
+          }
         }
         // The game really ends. Its row goes, and focus goes back to the toolbar.
         if (!ProcFs::sendSignal(nowPlayingFixturePid, SIGKILL)) {
@@ -1664,10 +1701,13 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           fail(QStringLiteral("Now Playing kept a game that had ended"));
           return;
         }
+        const QString expectedHome = quickWindow->property("couchMode").toBool()
+                                         ? QStringLiteral("homeCouchHomeButton")
+                                         : QStringLiteral("homeOpenHomeButton");
         const QQuickItem* focused = quickWindow->activeFocusItem();
-        if (focused == nullptr || focused->objectName() != QStringLiteral("homeCouchHomeButton")) {
-          fail(QStringLiteral("Focus did not return to the toolbar when the game ended (focused: %1)")
-                   .arg(focused != nullptr ? focused->objectName() : QStringLiteral("none")));
+        if (focused == nullptr || focused->objectName() != expectedHome) {
+          fail(QStringLiteral("Focus did not return to the toolbar when the game ended (focused: %1, wanted: %2)")
+                   .arg(focused != nullptr ? focused->objectName() : QStringLiteral("none"), expectedHome));
           return;
         }
         quickWindow->setProperty("nowPlayingEndChecked", true);
@@ -3177,10 +3217,11 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           return;
         }
         if (renderOverlay == "stats-library") {
+          const QString yearScope = QStringLiteral("RECORDED PLAY IN %1").arg(QDate::currentDate().year());
           for (const auto* scopeName : {"statsSystemScope", "statsSourceScope", "statsGenreScope"}) {
             auto* scope = quickWindow->findChild<QQuickItem*>(scopeName);
             if (!scope || !scope->isVisible() ||
-                !scope->property("text").toString().contains("RECORDED PLAY IN 2026")) {
+                !scope->property("text").toString().contains(yearScope)) {
               qCritical() << "Library breakdown lost its recorded period scope" << scopeName;
               application.exit(EXIT_FAILURE); return;
             }
@@ -3192,6 +3233,78 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             qCritical() << "Couch Stats lost its Back action";
             application.exit(EXIT_FAILURE);
             return;
+          }
+          if (renderOverlay == "stats-patterns" || renderOverlay == "stats-library") {
+            auto* statsScroller = quickWindow->findChild<QQuickItem*>(QStringLiteral("statsScroller"));
+            auto* tab = quickWindow->findChild<QQuickItem*>(
+                renderOverlay == "stats-patterns" ? QStringLiteral("statsPatternsButton")
+                                                  : QStringLiteral("statsLibrarySnapshotButton"));
+            if (!statsScroller || !tab) {
+              qCritical() << "Couch Stats scrolling fixture missing scroller or tab" << renderOverlay;
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            const qreal maxY = statsScroller->property("contentHeight").toReal() - statsScroller->height();
+            const qreal minOverflow = renderOverlay == "stats-library"
+                                          ? statsScroller->height() * 2.0 : 200.0;
+            if (maxY <= minOverflow) {
+              qCritical() << "Couch Stats scrolling fixture has insufficient overflow"
+                          << renderOverlay << maxY << minOverflow;
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            statsScroller->setProperty("contentY", 0);
+            tab->forceActiveFocus();
+            qreal prevY = 0;
+            int scrollSteps = 0;
+            bool visitedMidpoint = false;
+            bool focusedGenres = false;
+            for (int step = 0; step < 40 && prevY < maxY - 2; ++step) {
+              controller.focusDirectionRequested(Qt::Key_Down);
+              const qreal curY = statsScroller->property("contentY").toReal();
+              if (curY > prevY + 1) {
+                ++scrollSteps;
+                if (curY > maxY * 0.2 && curY < maxY * 0.8) visitedMidpoint = true;
+              }
+              if (auto* focused = quickWindow->activeFocusItem();
+                  focused && focused->property("text").toString() == QStringLiteral("SEE ALL GENRES")) {
+                focusedGenres = true;
+              }
+              prevY = curY;
+            }
+            if (prevY < maxY - 2 || scrollSteps < 2) {
+              qCritical() << "Controller Down did not scroll Couch Stats to the bottom"
+                          << renderOverlay << prevY << maxY << scrollSteps;
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            if (renderOverlay == "stats-library" && (!visitedMidpoint || !focusedGenres)) {
+              qCritical() << "Controller Down did not step through Library snapshot and reach SEE ALL GENRES"
+                          << prevY << maxY << visitedMidpoint << focusedGenres;
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            for (int step = 0; step < 40 && statsScroller->property("contentY").toReal() > 1; ++step)
+              controller.focusDirectionRequested(Qt::Key_Up);
+            if (statsScroller->property("contentY").toReal() > 1) {
+              qCritical() << "Controller Up did not scroll Couch Stats back to the top"
+                          << renderOverlay << statsScroller->property("contentY").toReal();
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            // Climbing back up from the scrolled content reaches the top period row again.
+            auto* period = quickWindow->findChild<QQuickItem*>(QStringLiteral("couchThisYearButton"));
+            for (int step = 0; step < 4 && quickWindow->activeFocusItem() != period; ++step)
+              controller.focusDirectionRequested(Qt::Key_Up);
+            if (!period || quickWindow->activeFocusItem() != period) {
+              auto* focused = quickWindow->activeFocusItem();
+              qCritical() << "Controller Up from Couch Stats did not return to the period row"
+                          << renderOverlay
+                          << (focused ? focused->objectName() : QStringLiteral("nothing"));
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            statsScroller->setProperty("contentY", 0);
           }
         } else {
           const char* headerNames[] = {"statsOpenHomeButton", "statsLibraryDestinationButton",
@@ -3243,6 +3356,42 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
             return;
           }
           firstPeriod->forceActiveFocus();
+          if (renderOverlay == "stats-patterns") {
+            auto* statsScroller = quickWindow->findChild<QQuickItem*>(QStringLiteral("statsScroller"));
+            auto* tab = quickWindow->findChild<QQuickItem*>(QStringLiteral("statsPatternsButton"));
+            if (!statsScroller || !tab) {
+              qCritical() << "Desktop Play patterns scroll check missing scroller or tab";
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            const qreal maxY = statsScroller->property("contentHeight").toReal() - statsScroller->height();
+            statsScroller->setProperty("contentY", 0);
+            tab->forceActiveFocus();
+            for (int step = 0; step < 30 && statsScroller->property("contentY").toReal() < maxY - 2; ++step)
+              deliverKeyboardTestKey(quickWindow, Qt::Key_Down);
+            if (statsScroller->property("contentY").toReal() < maxY - 2) {
+              qCritical() << "Desktop Down arrow did not scroll Play patterns to the bottom"
+                          << statsScroller->property("contentY").toReal() << maxY;
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            for (int step = 0; step < 30 && statsScroller->property("contentY").toReal() > 1; ++step)
+              deliverKeyboardTestKey(quickWindow, Qt::Key_Up);
+            if (statsScroller->property("contentY").toReal() > 1) {
+              qCritical() << "Desktop Up arrow did not scroll Play patterns back to the top"
+                          << statsScroller->property("contentY").toReal();
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            for (int step = 0; step < 4 && quickWindow->activeFocusItem() != firstPeriod; ++step)
+              deliverKeyboardTestKey(quickWindow, Qt::Key_Up);
+            if (quickWindow->activeFocusItem() != firstPeriod) {
+              qCritical() << "Desktop Up arrow did not return from Play patterns to the period row";
+              application.exit(EXIT_FAILURE);
+              return;
+            }
+            statsScroller->setProperty("contentY", 0);
+          }
           auto* statsContent = quickWindow->findChild<QQuickItem*>(
               QStringLiteral("statsPageContent"));
           if (!statsContent || statsContent->width() > 1201) {

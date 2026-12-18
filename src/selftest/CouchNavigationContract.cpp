@@ -670,6 +670,7 @@ struct Sweep {
         flushEvents();
         if (!within(window->activeFocusItem(), source)) break;  // Not focusable after all.
         auto* scroll = scrollAncestor(source);
+        const qreal scrollYBefore = scroll ? scroll->property("contentY").toReal() : 0;
         press(key);
         ++presses;
         auto* focus = window->activeFocusItem();
@@ -704,7 +705,9 @@ struct Sweep {
         const bool textCursor = (key == Qt::Key_Left || key == Qt::Key_Right) &&
                                 (source->property("cursorPosition").isValid() ||
                                  source->property("controllerVerticalNavigation").toBool());
-        if (landed == source && !textCursor) {
+        const bool scrolled = scroll && (key == Qt::Key_Up || key == Qt::Key_Down) &&
+                              qAbs(scroll->property("contentY").toReal() - scrollYBefore) > 1;
+        if (landed == source && !textCursor && !scrolled) {
           if (auto* missed = lineNeighbour(source, key, items))
             failures << QStringLiteral("%1 stayed put, %2 is right there").arg(where, describe(missed));
         }

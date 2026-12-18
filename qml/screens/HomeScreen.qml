@@ -101,16 +101,25 @@ FocusScope {
     // once the delegates exist again, and a no-op unless focus was in the panel and
     // something has taken it away.
     function restoreNowPlayingFocus() {
-        if (!root.focusedNowPlayingKey || !root.couchMode) return
+        if (!root.visible || !root.focusedNowPlayingKey) return
         // Focus moved on purpose (the player went back to the toolbar or into the
         // content), so this is not a refresh having stolen it.
         if (root.nowPlayingLeftPanel) return
         // The question about stopping holds focus until it is answered, and any other
         // menu that is open holds it until it closes.
         if (stopConfirm.visible) return
-        const menu = root.Window.window ? root.Window.window.activeActionMenu : null
+        const win = root.Window.window
+        const menu = win ? win.activeActionMenu : null
         if (menu && menu.opened) return
-        if (root.nowPlayingPosition(root.Window.window.activeFocusItem) >= 0) return
+        const focused = win ? win.activeFocusItem : null
+        if (root.nowPlayingPosition(focused) >= 0) return
+        // On desktop, the player can click or Tab to another control without going
+        // through couch navigation; leave focus there when a live control holds it.
+        if (!root.couchMode && focused && focused !== root && focused !== win.contentItem
+                && focused.visible && focused.enabled) {
+            root.focusedNowPlayingKey = ""
+            return
+        }
         // The panel's list drops a game only once a fresh look at the store agrees, so
         // an empty panel means the game ended, as a list without it does.
         for (let position = 0; position < nowPlayingStops.length; ++position) {

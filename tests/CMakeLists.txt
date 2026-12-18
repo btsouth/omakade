@@ -1184,7 +1184,10 @@ set_tests_properties(omakade_now_playing_desktop omakade_now_playing_couch
 add_test(NAME omakade_now_playing_end_couch COMMAND omakade-uitest --couch
   --render-overlay=now-playing-end --render-size=1280x720
   --render-screenshot=${CMAKE_CURRENT_BINARY_DIR}/now-playing-end-couch.png)
-set_tests_properties(omakade_now_playing_end_couch PROPERTIES
+add_test(NAME omakade_now_playing_end_desktop COMMAND omakade-uitest
+  --render-overlay=now-playing-end --render-size=1280x720
+  --render-screenshot=${CMAKE_CURRENT_BINARY_DIR}/now-playing-end-desktop.png)
+set_tests_properties(omakade_now_playing_end_couch omakade_now_playing_end_desktop PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1"
   FAIL_REGULAR_EXPRESSION "Binding loop;TypeError;ReferenceError"
   TIMEOUT 40)
@@ -1235,7 +1238,14 @@ set_tests_properties(omakade_card_export_dimensions PROPERTIES FIXTURES_REQUIRED
 add_test(NAME omakade_stats_couch COMMAND omakade-uitest --couch
   --render-overlay=stats --render-size=1920x1080
   --render-screenshot=${CMAKE_CURRENT_BINARY_DIR}/stats-couch.png)
-set_tests_properties(omakade_stats_card omakade_card_export omakade_stats_couch PROPERTIES
+add_test(NAME omakade_stats_patterns_couch COMMAND omakade-uitest --couch
+  --render-overlay=stats-patterns --render-size=1920x1080
+  --render-screenshot=${CMAKE_CURRENT_BINARY_DIR}/stats-patterns-couch.png)
+add_test(NAME omakade_stats_library_couch COMMAND omakade-uitest --couch
+  --render-overlay=stats-library --render-size=1920x1080
+  --render-screenshot=${CMAKE_CURRENT_BINARY_DIR}/stats-library-couch.png)
+set_tests_properties(omakade_stats_card omakade_card_export omakade_stats_couch
+  omakade_stats_patterns_couch omakade_stats_library_couch PROPERTIES
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1"
   FAIL_REGULAR_EXPRESSION "Binding loop;TypeError;ReferenceError"
   TIMEOUT 30)

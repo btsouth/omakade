@@ -4,6 +4,7 @@
 Arguments: <ctest> <build dir> <pattern>..., where the patterns are OMAKADE_TEST_QML_ERRORS.
 """
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -72,6 +73,34 @@ class QmlErrorPolicy(unittest.TestCase):
         self.assertIn("omakade_render_smoke", checked)
         self.assertIn("omakade_status_pill_ui_tests", checked)
         self.assertIn("omakade_card_export_error", checked)
+
+    def test_placeholder_colors_use_muted_text(self):
+        # OmarchyTheme guarantees >= 4.5:1 contrast for Theme.mutedText across both dark and
+        # light themes; hardcoded or omitted placeholder colors fail contrast on light themes.
+        qml_root = Path(__file__).resolve().parent.parent / "qml"
+        offenders = []
+        for path in sorted(qml_root.rglob("*.qml")):
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(qml_root.parent)
+            for line_no, line in enumerate(text.splitlines(), 1):
+                match = re.search(r"placeholderTextColor\s*:\s*([^;\n]+)", line)
+                if match and match.group(1).strip() != "Theme.mutedText":
+                    offenders.append(f"{rel}:{line_no}: {line.strip()}")
+            for match in re.finditer(r"\b(?:TextField|TextArea)\s*\{", text):
+                start = match.end() - 1
+                depth = 0
+                for idx in range(start, len(text)):
+                    if text[idx] == "{":
+                        depth += 1
+                    elif text[idx] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            block = text[start:idx + 1]
+                            if "placeholderText:" in block and "placeholderTextColor:" not in block:
+                                line_no = text[:match.start()].count("\n") + 1
+                                offenders.append(f"{rel}:{line_no}: missing placeholderTextColor")
+                            break
+        self.assertEqual(offenders, [])
 
 
 if __name__ == "__main__":

@@ -222,7 +222,7 @@ std::optional<int> prepareSourcesBuilt(Harness& harness, AppContext& app) {
   const bool& artworkEditorTest = harness.options.artworkEditorTest;
   QTemporaryDir& artworkFixture = harness.fixtures.artworkFixture;
   const QString& heroicOwnedDispatchLog = harness.fixtures.heroicOwnedDispatchLog;
-  if (app.modes.navigationTest) {
+  if (app.modes.navigationTest || harness.options.detailsDirectionTest) {
     libraryDatabasePath = QStringLiteral(":memory:");
   }
   // These record launches, so they need a library database.
@@ -329,11 +329,16 @@ std::optional<int> prepareSourcesBuilt(Harness& harness, AppContext& app) {
     const auto metadataKey = [](const QString& source, const QString& appId) {
       return source + QChar::Null + QChar::Null + appId;
     };
+    const bool longCouchLibrary =
+        renderOverlay == QStringLiteral("stats-library") &&
+        app.application->arguments().contains(QStringLiteral("--couch"));
     for (const auto& entry :
          {std::make_tuple("Steam", "demo-0",
                           R"({"genres":["Platformer"],"rating":90,"ratingCount":210})"),
           std::make_tuple("Demo", "demo-1",
-                          R"({"genres":["Action","Adventure"],"rating":86,"ratingCount":120})"),
+                          longCouchLibrary
+                              ? R"({"genres":["Action","Adventure","Platformer","Role Playing","Shooter","Puzzle","Strategy","Racing"],"rating":86,"ratingCount":120})"
+                              : R"({"genres":["Action","Adventure"],"rating":86,"ratingCount":120})"),
           std::make_tuple("Demo", "demo-2",
                           R"({"genres":["Role Playing"],"rating":92,"ratingCount":340})"),
           std::make_tuple("Demo", "demo-3",
@@ -610,6 +615,26 @@ std::optional<int> prepareSessions(Harness& harness, AppContext& app) {
           !SessionDatabase::endSession(database, id, start + fixture.seconds +
                                     (renderOverlay.endsWith("paused") ? 7200 : 0), fixture.seconds))
         return EXIT_FAILURE;
+    }
+    if (renderOverlay == QStringLiteral("stats-library") &&
+        app.application->arguments().contains(QStringLiteral("--couch"))) {
+      // Populate enough systems/sources that the gap between the view tabs and SEE ALL GENRES
+      // exceeds two viewports at couch scale, exercising controller scroll stepping through the middle.
+      const char* extraSystems[] = {"GBA",     "N64",     "GameCube", "Wii",     "Dreamcast",
+                                    "PSP",     "DS",      "3DS",      "Saturn",  "Genesis",
+                                    "PS1",     "PS3",     "Switch",   "Xbox",    "PC Engine",
+                                    "Neo Geo", "Arcade"};
+      const qint64 base = QDateTime(QDate::currentDate(), QTime(0, 5)).toSecsSinceEpoch();
+      int i = 0;
+      for (const char* system : extraSystems) {
+        const qint64 start = base + i * 600;
+        const qint64 id = SessionDatabase::beginSession(
+            database, QStringLiteral("/games/extra-%1.rom").arg(i),
+            QString::fromLatin1(system), start, 10, 10);
+        if (id <= 0 || !SessionDatabase::endSession(database, id, start + 300, 300))
+          return EXIT_FAILURE;
+        ++i;
+      }
     }
     if (renderOverlay.endsWith(QStringLiteral("error"))) {
       QSqlQuery broken(database);

@@ -65,7 +65,22 @@ def expect(actual, wanted, message):
 
 
 def layout(name, s):
+    # Sample at ~16 ms intervals across ~240 ms so a per-frame zoom bounce cannot alias or pass by luck.
+    zooms = [s['zoom']]
+    for _ in range(15):
+        time.sleep(0.016)
+        sample = state()
+        zooms.append(sample['zoom'])
+        s = sample
+    check(len(set(zooms)) == 1, f'{name}: zoom oscillated across frames: {zooms}')
     g = s['geometry']
+    # If fitZoom lowered zoom below the requested scale, verify it did not under-zoom far
+    # below what fits (a card stuck at 0.5 would otherwise still pass fits and stability).
+    if s['zoom'] < s['scale'] - 0.001:
+        _, _, cw, ch = g['card']
+        sw, sh = s['surface']
+        check(s['zoom'] > 0.5 and (ch >= sh * 0.85 or cw >= sw * 0.85),
+              f'{name}: under-zoomed to {s["zoom"]} (scale {s["scale"]}) with card {cw}x{ch} on {sw}x{sh}')
     check(g['fits'], f'{name}: card does not fit {s["surface"]}')
     check(not g['truncated'], f'{name}: truncated {g["truncated"]}')
     x, y, w, h = g['card']

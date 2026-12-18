@@ -858,7 +858,7 @@ import "Counts.js" as Counts
                         Accessible.name: "GOG library folder path"
                         color: Theme.foreground
                         font.family: Theme.fontFamily
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         font.pixelSize: UiMetrics.body * settingsPanel.uiScale
 
                         function acceptInput(event) {
@@ -1273,7 +1273,7 @@ import "Counts.js" as Counts
                         onSavedTextChanged: if (!activeFocus) text = savedText
                         Component.onCompleted: text = savedText
                         color: Theme.foreground
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         font.family: Theme.fontFamily
                         inputMethodHints: Qt.ImhDigitsOnly
 
@@ -1317,7 +1317,7 @@ import "Counts.js" as Counts
                         placeholderText: SteamAccount && SteamAccount.hasApiKey
                                          ? "API key stored securely" : "Steam Web API key"
                         color: Theme.foreground
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         echoMode: TextInput.Password
                         font.family: Theme.fontFamily
 
@@ -1419,7 +1419,7 @@ import "Counts.js" as Counts
                         placeholderText: "RetroAchievements username"
                         text: RetroAchievements ? RetroAchievements.username : ""
                         color: Theme.foreground
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         font.family: Theme.fontFamily
 
                         function acceptInput(event) {
@@ -1463,7 +1463,7 @@ import "Counts.js" as Counts
                         placeholderText: RetroAchievements && RetroAchievements.hasApiKey
                                          ? "API key stored securely" : "RetroAchievements Web API key"
                         color: Theme.foreground
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         echoMode: TextInput.Password
 
                         function acceptInput(event) {
@@ -1560,7 +1560,7 @@ import "Counts.js" as Counts
                         onSavedTextChanged: if (!activeFocus) text = savedText
                         Component.onCompleted: text = savedText
                         color: Theme.foreground
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         font.family: Theme.fontFamily
 
                         function acceptInput(event) {
@@ -1600,7 +1600,7 @@ import "Counts.js" as Counts
                         placeholderText: Insights && Insights.hasClientSecret
                                          ? "Client secret stored securely" : "Twitch developer client secret"
                         color: Theme.foreground
-                        placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                        placeholderTextColor: Theme.mutedText
                         echoMode: TextInput.Password
 
                         function acceptInput(event) {

@@ -49,10 +49,14 @@ Item {
   property date now: new Date()
   // Couch scale from the payload (`scale`, set by Omakade in couch mode): one
   // multiplier on every size and gap of the card. 1 is exactly the Omarchy
-  // menu. `zoom` is what is drawn: the requested scale, lowered only as far as
-  // the card needs to fit the screen without scrolling.
+  // menu. `zoom` is what is drawn: the requested scale, lowered in integer
+  // twentieths only as far as the card needs to fit the screen without scrolling.
   property real couchScale: 1
-  property real zoom: 1
+  property int zoomSteps: 20
+  readonly property real zoom: root.zoomSteps / 20
+  // Lowest step count that overflowed during the current fit pass; capping below
+  // it keeps rounding or line-wrap jumps from bouncing zoom back up in a loop.
+  property int fitMaxSteps: 20
   function sized(v) { return v > 0 ? Math.max(1, Math.round(v * root.zoom)) : 0 }
 
   readonly property var game: root.model.game || null
@@ -244,8 +248,7 @@ Item {
     })
     if (content.titleTruncated) truncated.push("title")
     return {card: box(card), rows: rowBoxes, icons: iconBoxes,
-      fits: card.height >= card.contentTopInset + content.implicitHeight + card.contentBottomInset
-        && card.y >= 0 && card.y + card.height <= root.overlayHeight && card.width <= root.overlayWidth,
+      fits: root.cardFits(),
       truncated: truncated, readouts: content.readoutCount, lastAct: root.lastAct}
   }
 
@@ -289,6 +292,7 @@ Item {
     root.lastAct = ""
     root.backAt = 0
     pointerGate.reset()
+    root.resetFitZoom()
     root.placeSurface()
     root.opened = true
     root.sizeAttempts = 0
@@ -310,21 +314,55 @@ Item {
     if (was) root.notify("closed", null)
   }
 
-  function setCouchScale(value) {
-    var n = Number(value)
-    root.couchScale = isFinite(n) && n > 0 ? Math.max(1, Math.min(3, n)) : 1
-    root.fitZoom()
+  function cardMetrics() {
+    var availH = root.overlayHeight - Style.gapsOut * 2
+    var availW = root.overlayWidth - Style.gapsOut * 2
+    var neededH = card.contentTopInset + content.implicitHeight + card.contentBottomInset
+    var neededW = root.sized(Style.space(root.cardWidth))
+    return {availH: availH, availW: availW, neededH: neededH, neededW: neededW}
   }
 
-  // Lower the zoom until the card fits: its size is proportional to the zoom,
-  // so one measurement says how far.
+  function cardFits() {
+    if (root.overlayHeight <= 1 || root.overlayWidth <= 1) return false
+    var m = root.cardMetrics()
+    return m.neededH <= m.availH && m.neededW <= m.availW
+      && card.y >= 0 && card.y + card.height <= root.overlayHeight
+  }
+
+  function resetFitZoom() {
+    var target = Math.max(10, Math.round(root.couchScale * 20))
+    root.fitMaxSteps = target
+    root.zoomSteps = target
+    Qt.callLater(root.fitZoom)
+  }
+
+  function setCouchScale(value) {
+    var n = Number(value)
+    var clamped = isFinite(n) && n > 0 ? Math.max(1, Math.min(3, n)) : 1
+    if (Math.abs(clamped - root.couchScale) < 0.001) return
+    root.couchScale = clamped
+    root.resetFitZoom()
+  }
+
+  // Lower the zoom in integer twentieths until the card fits. Within a single
+  // open, live updates stay at the settled zoom instead of jumping up and down;
+  // fresh opens, leaving confirm, scale changes and surface resizes reset it.
   function fitZoom() {
-    var natural = (card.contentTopInset + content.implicitHeight + card.contentBottomInset) / root.zoom
-    var room = Math.min((root.overlayHeight - Style.gapsOut * 2) / natural,
-                        (root.overlayWidth - Style.gapsOut * 2) / Style.space(root.cardWidth))
-    var next = root.overlayHeight > 1 ? Math.min(root.couchScale, Math.floor(room * 20) / 20) : root.couchScale
-    next = Math.max(0.5, next)
-    if (Math.abs(next - root.zoom) > 0.001) root.zoom = next
+    if (root.overlayHeight <= 1 || root.overlayWidth <= 1) return
+    var m = root.cardMetrics()
+    if (m.neededH <= m.availH && m.neededW <= m.availW) return
+    if (root.zoomSteps <= 10) return
+    var cap = root.zoomSteps - 1
+    if (cap < root.fitMaxSteps) root.fitMaxSteps = cap
+    var roomH = m.neededH > 0 ? m.availH / (m.neededH / root.zoom) : root.couchScale
+    var roomW = m.neededW > 0 ? m.availW / (m.neededW / root.zoom) : root.couchScale
+    var est = Math.floor(Math.min(roomH, roomW) * 20)
+    var next = Math.max(10, Math.min(root.fitMaxSteps, est))
+    if (next < root.zoomSteps) {
+      root.zoomSteps = next
+      // Re-check even if a one-step drop leaves the rounded height unchanged.
+      Qt.callLater(root.fitZoom)
+    }
   }
 
   // The output the guide is on: the game's, as the payload names it, else the
@@ -389,6 +427,7 @@ Item {
       root.cursor = root.rows.indexOf(root.model.cursor) >= 0 ? root.model.cursor : Focus.home(root.grid)
       root.focusAnchor = Focus.homeAnchor
       root.view = root.model.confirm ? "confirm" : "main"
+      root.resetFitZoom()
     }
   }
 
@@ -425,8 +464,8 @@ Item {
     // Omarchy 4.6 remaps a surface whose output went away.
     function onClosed() { root.unpinLostScreen() }
     function onContentReadyChanged() { root.surfaceSized() }
-    function onWidthChanged() { root.surfaceSized(); Qt.callLater(root.fitZoom) }
-    function onHeightChanged() { root.surfaceSized(); Qt.callLater(root.fitZoom) }
+    function onWidthChanged() { root.surfaceSized() }
+    function onHeightChanged() { root.surfaceSized() }
   }
 
   function surfaceSized() {
@@ -558,6 +597,7 @@ Item {
   function back() {
     root.view = "main"
     root.backAt = Date.now()
+    root.resetFitZoom()
   }
 
   function keyAction(event) {
@@ -824,8 +864,12 @@ Item {
   property real overlayWidth: 0
   property real overlayHeight: 0
   function syncSize() {
-    root.overlayWidth = root.overlay ? root.overlay.width : 0
-    root.overlayHeight = root.overlay ? root.overlay.height : 0
+    var w = root.overlay ? root.overlay.width : 0
+    var h = root.overlay ? root.overlay.height : 0
+    var changed = w !== root.overlayWidth || h !== root.overlayHeight
+    root.overlayWidth = w
+    root.overlayHeight = h
+    if (changed && w > 1 && h > 1) root.resetFitZoom()
   }
 
   Component.onCompleted: {
