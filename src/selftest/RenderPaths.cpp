@@ -1655,6 +1655,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           fail(QStringLiteral("KEEP PLAYING did not return focus to the running game"));
           return;
         }
+        // Flush stopConfirm.onClosed's queued Qt.callLater(focusNowPlayingKey) before
+        // moving desktop focus elsewhere, since focusedNowPlayingKey was already set by focus.
+        waitForTestFrame(quickWindow);
         // On desktop, if the player moves focus to another live Home control while a game
         // is running, a Now Playing refresh must leave focus there and clear its remembered key.
         if (!quickWindow->property("couchMode").toBool()) {
