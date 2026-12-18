@@ -722,6 +722,7 @@ Item {
   function quitGame() {
     root.view = "main"
     if (root.fixtureMode || !root.backend) { root.lastAct = "quit-confirmed"; root.close(); return }
+    root.resetFitZoom()
     if (root.forceReady) { root.notify("force-quit", null); return }
     root.quitting = true
     root.notify("quit-confirmed", null)
