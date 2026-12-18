@@ -55,6 +55,63 @@ FocusScope {
         }
     }
 
+    // Play patterns and Library snapshot can span multiple screens with few or no focusable
+    // controls below the view tabs. Step the scroller with Up/Down when no focusable control
+    // in that direction is inside the viewport, handing back to spatial focus once one is.
+    // Trade-off: while scrolled past the last control, focus stays on that off-screen control.
+    function hasVisibleFocusTarget(from, down) {
+        if (!from || !scroller) return false
+        const fromPos = from.mapToItem(scroller.contentItem, 0, 0)
+        const fromTop = fromPos.y
+        const fromBottom = fromPos.y + from.height
+        const viewTop = scroller.contentY - 1
+        const viewBottom = scroller.contentY + scroller.height + 1
+        const stack = [scroller.contentItem]
+        while (stack.length > 0) {
+            const node = stack.pop()
+            if (!node || !node.visible) continue
+            if (node !== from && node.enabled && node.activeFocusOnTab && node.height > 0) {
+                const pos = node.mapToItem(scroller.contentItem, 0, 0)
+                const top = pos.y
+                const bottom = pos.y + node.height
+                const inDirection = down ? top >= fromBottom - 1 : bottom <= fromTop + 1
+                if (inDirection && top >= viewTop && bottom <= viewBottom) return true
+            }
+            const children = node.children
+            for (let i = 0; i < children.length; ++i) stack.push(children[i])
+        }
+        return false
+    }
+
+    function navigate(current, key) {
+        if (key !== Qt.Key_Up && key !== Qt.Key_Down) return false
+        if (!current || !scroller || !root.Window.window) return false
+        if (!root.Window.window.isWithin(current, scroller.contentItem)) return false
+        const maxY = Math.max(0, scroller.contentHeight - scroller.height)
+        if (maxY <= 1) return false
+        const step = Math.max(120, Math.round(scroller.height * 0.35))
+        if (key === Qt.Key_Down) {
+            if (root.hasVisibleFocusTarget(current, true)) return false
+            if (scroller.contentY >= maxY - 1) return false
+            scroller.contentY = Math.min(maxY, scroller.contentY + step)
+            return true
+        }
+        const fromPos = current.mapToItem(scroller.contentItem, 0, 0)
+        // If current is on screen and names a live explicit Up target inside the scroller
+        // (e.g. a couch view tab pointing directly to the period row), hand off instead of
+        // burning a press on a small top margin scroll.
+        const upTarget = current.controllerUpTarget
+        if (fromPos.y >= scroller.contentY - 1 && upTarget && upTarget.visible && upTarget.enabled
+                && root.Window.window.isWithin(upTarget, scroller.contentItem)) {
+            return false
+        }
+        if (scroller.contentY > 1 && (fromPos.y < scroller.contentY - 1 || !root.hasVisibleFocusTarget(current, false))) {
+            scroller.contentY = Math.max(0, scroller.contentY - step)
+            return true
+        }
+        return false
+    }
+
     readonly property var headline: Stats.headline
     readonly property var bySource: Stats.bySource
     readonly property var bySystem: Stats.bySystem
@@ -348,6 +405,7 @@ FocusScope {
             selectable: true
             selected: Stats.period !== "all"
             onClicked: Stats.period = "year"
+            onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.right: allTimeButton
             KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
         }
@@ -362,6 +420,7 @@ FocusScope {
             selectable: true
             selected: Stats.period === "all"
             onClicked: Stats.period = "all"
+            onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.left: thisYearButton
             KeyNavigation.right: makeCardButton
             KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
@@ -375,6 +434,7 @@ FocusScope {
             text: "MAKE A CARD"
             compact: true
             onClicked: root.openCardPreview()
+            onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.left: allTimeButton
             KeyNavigation.right: root.couchMode ? statsBackButton : statsAppHeader.settingsButton
             KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton

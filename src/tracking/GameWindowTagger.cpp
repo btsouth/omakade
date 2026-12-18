@@ -171,8 +171,7 @@ void GameWindowTagger::scan() {
   if (m_events.state() == QLocalSocket::UnconnectedState)
     connectEvents();
   QByteArray clients;
-  if (!HyprlandEval::run(QStringLiteral("hyprctl"),
-                         {QStringLiteral("-j"), QStringLiteral("clients")}, &clients)) {
+  if (!HyprlandEval::command({QStringLiteral("-j"), QStringLiteral("clients")}, &clients)) {
     // A stalled compositor keeps what was given up and tries again shortly, then waits for
     // the next window.
     if (++m_readFailures <= kMaxRetries)
@@ -221,8 +220,7 @@ void GameWindowTagger::tag(const Target& target) {
   // already had. Focusing it again runs them; it is still the focused window, so nothing
   // else loses focus. A window that lost focus meanwhile gets them when focused again.
   QByteArray active;
-  if (HyprlandEval::run(QStringLiteral("hyprctl"),
-                        {QStringLiteral("-j"), QStringLiteral("activewindow")}, &active) &&
+  if (HyprlandEval::command({QStringLiteral("-j"), QStringLiteral("activewindow")}, &active) &&
       QJsonDocument::fromJson(active).object().value(QLatin1String("address")).toString() ==
           target.address)
     HyprlandEval::eval(focusScript(target.address));

@@ -1233,7 +1233,7 @@ Item {
                             onSavedTextChanged: if (!activeFocus) text = savedText
                             Component.onCompleted: text = savedText
                             color: Theme.foreground
-                            placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                            placeholderTextColor: Theme.mutedText
                             font.family: Theme.fontFamily
                             selectByMouse: true
                             background: Rectangle {
@@ -1281,56 +1281,53 @@ Item {
                             font.family: Theme.fontFamily
                             font.pixelSize: root.sectionLabelSize
                             Layout.preferredWidth: statusLayout.columns === 1 ? -1 : root.sectionLabelWidth
+                            Layout.alignment: Qt.AlignTop
+                            topPadding: Math.max(0, Math.round((newCollectionButton.height - font.pixelSize) / 2))
                         }
-                        ScrollView {
+                        Flow {
+                            id: collectionButtons
+                            objectName: "collectionsFlow"
                             Layout.fillWidth: true
-                            objectName: "collectionsScroll"
-                            Layout.preferredHeight: collectionButtons.implicitHeight + 12 * root.uiScale
-                            contentHeight: collectionButtons.implicitHeight
-                            ScrollBar.vertical.policy: ScrollBar.AlwaysOff
-                            ScrollBar.horizontal.policy: ScrollBar.AsNeeded
-                            Row {
-                                id: collectionButtons
-                                spacing: 6
-                                Repeater {
-                                    model: Library.collectionNames
-                                    GlassButton {
-                                        required property string modelData
-                                        compact: true
-                                        text: modelData.toUpperCase()
-                                        selectable: true
-                                        selected: root.game.collections
-                                                  ? root.game.collections.indexOf(modelData) >= 0
-                                                  : false
-                                        onClicked: root.collectionToggled(modelData, !selected)
-                                    }
-                                }
+                            spacing: 6
+                            Repeater {
+                                model: Library.collectionNames
                                 GlassButton {
-                                    id: newCollectionButton
-                                    objectName: "newCollectionButton"
-                                    property Item controllerDownTarget:
-                                        metadataEditor.visible && metadataEditor.firstControl.enabled
-                                        ? metadataEditor.firstControl
-                                        : insightRefreshButton.visible && insightRefreshButton.enabled
-                                          ? insightRefreshButton
-                                          : achievementSortButton.visible && achievementSortButton.enabled
-                                            ? achievementSortButton
-                                            : achievementRefreshButton.visible && achievementRefreshButton.enabled
-                                              ? achievementRefreshButton : null
+                                    required property string modelData
                                     compact: true
-                                    text: "+ NEW COLLECTION"
-                                    onClicked: {
-                                        root.collectionEditorOpen = true
-                                        Qt.callLater(function() {
-                                            if (TextEntry.keyboardNeeded) {
-                                                root.textEntryRequested(
-                                                    collectionField, "NEW COLLECTION", false,
-                                                    collectionField.placeholderText)
-                                            } else {
-                                                collectionField.forceActiveFocus()
-                                            }
-                                        })
-                                    }
+                                    maximumLabelWidth: Math.max(80, collectionButtons.width - 22 * displayScale)
+                                    text: modelData.toUpperCase()
+                                    selectable: true
+                                    selected: root.game.collections
+                                              ? root.game.collections.indexOf(modelData) >= 0
+                                              : false
+                                    onClicked: root.collectionToggled(modelData, !selected)
+                                }
+                            }
+                            GlassButton {
+                                id: newCollectionButton
+                                objectName: "newCollectionButton"
+                                property Item controllerDownTarget:
+                                    metadataEditor.visible && metadataEditor.firstControl.enabled
+                                    ? metadataEditor.firstControl
+                                    : insightRefreshButton.visible && insightRefreshButton.enabled
+                                      ? insightRefreshButton
+                                      : achievementSortButton.visible && achievementSortButton.enabled
+                                        ? achievementSortButton
+                                        : achievementRefreshButton.visible && achievementRefreshButton.enabled
+                                          ? achievementRefreshButton : null
+                                compact: true
+                                text: "+ NEW COLLECTION"
+                                onClicked: {
+                                    root.collectionEditorOpen = true
+                                    Qt.callLater(function() {
+                                        if (TextEntry.keyboardNeeded) {
+                                            root.textEntryRequested(
+                                                collectionField, "NEW COLLECTION", false,
+                                                collectionField.placeholderText)
+                                        } else {
+                                            collectionField.forceActiveFocus()
+                                        }
+                                    })
                                 }
                             }
                         }
@@ -1364,7 +1361,7 @@ Item {
                             Binding { target: collectionField; property: "font.pixelSize"; when: root.couchMode; value: 16 * root.uiScale }
                             Accessible.name: placeholderText
                             color: Theme.foreground
-                            placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                            placeholderTextColor: Theme.mutedText
                             font.family: Theme.fontFamily
                             selectByMouse: true
                             background: Rectangle {

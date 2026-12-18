@@ -258,14 +258,71 @@ void startDetailsDirection(Harness&, AppContext& app) {
             return;
           }
         }
-        auto* collectionsScroll = item("collectionsScroll");
-        auto* newCollection = item("newCollectionButton");
-        if (!collectionsScroll || !newCollection ||
-            newCollection->height() > collectionsScroll->height()) {
-          qCritical("Collection controls are clipped vertically");
+        // Create several long-named collections so the row wraps at half-screen width and
+        // confirm + NEW COLLECTION stays completely inside the flow both horizontally and vertically.
+        QObject* library =
+            qmlContext(rootWindow)->contextProperty(QStringLiteral("Library")).value<QObject*>();
+        if (!library) {
+          qCritical("Details direction test could not access Library for collections check");
           application.exit(EXIT_FAILURE);
           return;
         }
+        const QSize originalSize = rootWindow->size();
+        const QStringList testCollections = {
+            QStringLiteral("Couch Classics Marathon"),
+            QStringLiteral("Weekend Co-op Favorites"),
+            QStringLiteral("Retro Roleplaying Epics"),
+            QStringLiteral("Forty Eight Character Long Collection Title Here"),
+        };
+        for (const QString& name : testCollections) {
+          bool created = false;
+          if (!QMetaObject::invokeMethod(library, "createCollection", Q_RETURN_ARG(bool, created),
+                                         Q_ARG(QString, name)) ||
+              !created) {
+            qCritical() << "Details direction test could not create collection" << name;
+            application.exit(EXIT_FAILURE);
+            return;
+          }
+        }
+        if (library->property("collectionNames").toStringList().size() < testCollections.size()) {
+          qCritical() << "Details direction test collections were not published"
+                      << library->property("collectionNames").toStringList();
+          application.exit(EXIT_FAILURE);
+          return;
+        }
+        const bool desktopNarrow = !rootWindow->property("couchMode").toBool();
+        if (desktopNarrow)
+          rootWindow->resize(680, originalSize.height());
+        waitForTestFrame(qobject_cast<QQuickWindow*>(rootWindow));
+        auto* collectionsFlow = item("collectionsFlow");
+        auto* newCollection = item("newCollectionButton");
+        const QRectF buttonRect =
+            collectionsFlow && newCollection
+                ? newCollection->mapRectToItem(
+                      collectionsFlow, QRectF(0, 0, newCollection->width(), newCollection->height()))
+                : QRectF();
+        if (desktopNarrow && rootWindow->width() > 700) {
+          qCritical() << "Details direction narrow resize did not apply" << rootWindow->width();
+          application.exit(EXIT_FAILURE);
+          return;
+        }
+        if (!collectionsFlow || !newCollection ||
+            buttonRect.height() > collectionsFlow->height() + 1 ||
+            buttonRect.bottom() > collectionsFlow->height() + 1 ||
+            buttonRect.left() < -1 ||
+            buttonRect.right() > collectionsFlow->width() + 1 ||
+            (desktopNarrow && collectionsFlow->height() <= newCollection->height() * 1.5)) {
+          qCritical() << "Collection controls are clipped or did not wrap"
+                      << (collectionsFlow ? QSizeF(collectionsFlow->width(), collectionsFlow->height()) : QSizeF())
+                      << buttonRect;
+          application.exit(EXIT_FAILURE);
+          return;
+        }
+        for (const QString& name : testCollections)
+          QMetaObject::invokeMethod(library, "deleteCollection", Q_ARG(QString, name));
+        if (rootWindow->size() != originalSize)
+          rootWindow->resize(originalSize);
+        QCoreApplication::processEvents();
         auto* scroll = item("detailsScroll");
         auto* wiki = item("detailsBackButton");
         auto* details = item("gameDetails");

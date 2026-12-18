@@ -562,6 +562,7 @@ ApplicationWindow {
         if (container === backupEditor && backupEditor.navigate(current, key)) return true
         if (container === bulkOrganizationEditor && bulkOrganizationEditor.navigate(current, key)) return true
         if (container === homeScreen && homeScreen.navigate(current, key)) return true
+        if (statsLoader.item && container === statsLoader.item && statsLoader.item.navigate(current, key)) return true
         if (container === savedFiltersEditor && savedFiltersEditor.navigate(current, key)) return true
         if (settingsOverlay && container === settingsOverlay && settingsOverlay.navigate(current, key)) return true
         if (!root.isWithin(current, container)) {
@@ -2641,7 +2642,7 @@ ApplicationWindow {
                     Layout.preferredHeight: UiMetrics.controlHeight
                     placeholderText: "Search games"
                     color: Theme.foreground
-                    placeholderTextColor: Qt.alpha(Theme.foreground, 0.42)
+                    placeholderTextColor: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.body
                     leftPadding: 36
@@ -3300,6 +3301,7 @@ ApplicationWindow {
                 placeholderText: "Search installed games"
                 Accessible.name: placeholderText
                 color: Theme.foreground
+                placeholderTextColor: Theme.mutedText
                 font.family: Theme.fontFamily
                 onTextChanged: root.linkResults = Library.linkCandidates(root.selectedIndex, text)
 
