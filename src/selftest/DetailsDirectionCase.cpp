@@ -293,8 +293,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
         const bool desktopNarrow = !rootWindow->property("couchMode").toBool();
         if (desktopNarrow)
           rootWindow->resize(680, originalSize.height());
-        QCoreApplication::processEvents();
-        QCoreApplication::processEvents();
+        waitForTestFrame(qobject_cast<QQuickWindow*>(rootWindow));
         auto* collectionsFlow = item("collectionsFlow");
         auto* newCollection = item("newCollectionButton");
         const QRectF buttonRect =

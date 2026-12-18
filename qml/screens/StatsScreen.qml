@@ -405,6 +405,7 @@ FocusScope {
             selectable: true
             selected: Stats.period !== "all"
             onClicked: Stats.period = "year"
+            onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.right: allTimeButton
             KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
         }
@@ -419,6 +420,7 @@ FocusScope {
             selectable: true
             selected: Stats.period === "all"
             onClicked: Stats.period = "all"
+            onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.left: thisYearButton
             KeyNavigation.right: makeCardButton
             KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
@@ -432,6 +434,7 @@ FocusScope {
             text: "MAKE A CARD"
             compact: true
             onClicked: root.openCardPreview()
+            onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.left: allTimeButton
             KeyNavigation.right: root.couchMode ? statsBackButton : statsAppHeader.settingsButton
             KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton

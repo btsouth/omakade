@@ -943,6 +943,12 @@ FocusScope {
                                     Accessible.description: modelData.stopping && !modelData.forceReady
                                                             ? "Waiting for the game to close"
                                                             : ""
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) {
+                                            root.nowPlayingLeftPanel = false
+                                            root.focusedNowPlayingKey = root.nowPlayingKeyAt(index)
+                                        }
+                                    }
                                     onClicked: root.requestStop(modelData)
                                 }
                             }

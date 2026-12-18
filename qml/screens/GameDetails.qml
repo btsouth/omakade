@@ -1294,7 +1294,7 @@ Item {
                                 GlassButton {
                                     required property string modelData
                                     compact: true
-                                    maximumLabelWidth: Math.max(80, collectionButtons.width - 36 * root.uiScale)
+                                    maximumLabelWidth: Math.max(80, collectionButtons.width - 22 * displayScale)
                                     text: modelData.toUpperCase()
                                     selectable: true
                                     selected: root.game.collections

@@ -74,9 +74,10 @@ def layout(name, s):
         s = sample
     check(len(set(zooms)) == 1, f'{name}: zoom oscillated across frames: {zooms}')
     g = s['geometry']
-    # If fitZoom lowered zoom below the requested scale, verify it did not under-zoom far
+    # If fitZoom lowered zoom below the rounded initial target, verify it did not under-zoom far
     # below what fits (a card stuck at 0.5 would otherwise still pass fits and stability).
-    if s['zoom'] < s['scale'] - 0.001:
+    target_zoom = max(10, round(s['scale'] * 20)) / 20
+    if s['zoom'] < target_zoom - 0.001:
         _, _, cw, ch = g['card']
         sw, sh = s['surface']
         check(s['zoom'] > 0.5 and (ch >= sh * 0.85 or cw >= sw * 0.85),
