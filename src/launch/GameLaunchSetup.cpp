@@ -725,7 +725,7 @@ bool GameLauncher::saveGamingToolsAdvanced(const QVariantMap& i, const QVariantM
   choices.gamescopeScaler = options.value("gamescopeScaler").toString();
   choices.gamescopeFilter = options.value("gamescopeFilter").toString();
   choices.gamescopeSharpness = options.contains("gamescopeSharpness")
-                                   ? options.value("gamescopeSharpness").toInt(-1)
+                                   ? options.value("gamescopeSharpness").toInt()
                                    : -1;
   choices.gamescopeFpsLimit = qBound(0, options.value("gamescopeFpsLimit").toInt(), 1000);
   choices.gamescopeVrr = options.value("gamescopeVrr").toBool();

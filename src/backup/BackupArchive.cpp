@@ -355,11 +355,17 @@ bool BackupArchive::validate(const BackupPayload& payload, QString* error) {
             return fail(error, "A Gamescope option flag is invalid.");
         } else if (column == "custom_args_json") {
           bool ok = false;
-          if (!text(field, 65536) || (GamingTools::parseCustomArgsJson(field.toString(), &ok), !ok))
+          if (!text(field, 65536))
+            return fail(error, "A game's custom launch arguments are invalid.");
+          (void)GamingTools::parseCustomArgsJson(field.toString(), &ok);
+          if (!ok)
             return fail(error, "A game's custom launch arguments are invalid.");
         } else if (column == "custom_env_json") {
           bool ok = false;
-          if (!text(field, 65536) || (GamingTools::parseCustomEnvJson(field.toString(), &ok), !ok))
+          if (!text(field, 65536))
+            return fail(error, "A game's custom environment variables are invalid.");
+          (void)GamingTools::parseCustomEnvJson(field.toString(), &ok);
+          if (!ok)
             return fail(error, "A game's custom environment variables are invalid.");
         } else if (column == "proton_runner") {
           if (!text(field, 128) || !GamingTools::validProtonRunnerName(field.toString()))

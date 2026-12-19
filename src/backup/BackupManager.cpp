@@ -118,12 +118,12 @@ bool runsInlineCode(const QString& executable, const QStringList& arguments, int
   }
   return false;
 }
-struct LaunchCommand {
+struct ManualLaunchCommand {
   QString executable;
   QStringList arguments;
   QString directory;
 };
-LaunchCommand launchCommand(const QJsonObject& row, QString* title = nullptr) {
+ManualLaunchCommand launchCommand(const QJsonObject& row, QString* title = nullptr) {
   const auto entry = QJsonDocument::fromJson(row.value("entry").toString().toUtf8()).object();
   if (title)
     *title = entry.value("title").toString();
@@ -346,7 +346,7 @@ QVariantMap BackupManager::describe(const BackupPayload& incoming, const BackupP
   }
   // Every manual entry that is new or runs differently becomes runnable from Play
   // after the restore, so the preview lists each command in full.
-  QHash<QString, LaunchCommand> currentCommands;
+  QHash<QString, ManualLaunchCommand> currentCommands;
   for (const auto& value : current.library.value("manual_games").toArray())
     currentCommands.insert(value.toObject().value("id").toString(),
                            launchCommand(value.toObject()));
