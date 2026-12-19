@@ -3304,9 +3304,10 @@ void CoreTests::launcherPrefixExtractionAndMigration() {
   QVERIFY(QDir().mkpath(heroicPrefix));
   writeFile(heroicRoot + "/legendaryConfig/legendary/installed.json",
             QStringLiteral(R"({"hk-app":{"app_name":"hk-app","title":"Hollow Knight","install_path":"%1"}})")
-                .arg(gameDir));
+                .arg(gameDir)
+                .toUtf8());
   writeFile(heroicRoot + "/GamesConfig/hk-app.json",
-            QStringLiteral(R"({"hk-app":{"winePrefix":"%1"}})").arg(heroicPrefix));
+            QStringLiteral(R"({"hk-app":{"winePrefix":"%1"}})").arg(heroicPrefix).toUtf8());
   const HeroicScanResult heroicScan = HeroicScanner::scan({heroicRoot});
   QCOMPARE(heroicScan.games.size(), 1);
   QCOMPARE(heroicScan.games.first().winePrefix, QDir::cleanPath(heroicPrefix));
@@ -3339,7 +3340,9 @@ void CoreTests::launcherPrefixExtractionAndMigration() {
     QSqlDatabase::removeDatabase(conn);
   }
   writeFile(lutrisGamesDir + "/my-game-123.yml",
-            QStringLiteral("game:\n  exe: drive_c/game.exe\n  prefix: '%1'\n").arg(lutrisPrefix));
+            QStringLiteral("game:\n  exe: drive_c/game.exe\n  prefix: '%1'\n")
+                .arg(lutrisPrefix)
+                .toUtf8());
   const LutrisScanResult lutrisScan = LutrisScanner::scan({pgaDb});
   QCOMPARE(lutrisScan.games.size(), 1);
   QCOMPARE(lutrisScan.games.first().winePrefix, QDir::cleanPath(lutrisPrefix));
@@ -3351,7 +3354,8 @@ void CoreTests::launcherPrefixExtractionAndMigration() {
   QVERIFY(QDir().mkpath(faugusPrefix));
   writeFile(faugusRoot + "/games.json",
             QStringLiteral(R"([{"gameid":"fg1","title":"Faugus Title","path":"/opt/fg/game.exe","prefix":"%1"}])")
-                .arg(faugusPrefix));
+                .arg(faugusPrefix)
+                .toUtf8());
   const FaugusScanResult faugusScan = FaugusScanner::scan({faugusRoot});
   QCOMPARE(faugusScan.games.size(), 1);
   QCOMPARE(faugusScan.games.first().winePrefix, QDir::cleanPath(faugusPrefix));
