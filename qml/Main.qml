@@ -815,6 +815,8 @@ ApplicationWindow {
             savedFiltersEditor.reveal(item)
         } else if (settingsOverlay && container === settingsOverlay) {
             settingsOverlay.reveal(item)
+        } else if (container === gamingSetupPanel) {
+            gamingSetupPanel.reveal(item)
         } else if (container === linkDialogOverlay && root.isWithin(item, candidateList)) {
             candidateList.positionViewAtIndex(candidateList.currentIndex, ListView.Contain)
         } else if (container === detailsLoader.item) {

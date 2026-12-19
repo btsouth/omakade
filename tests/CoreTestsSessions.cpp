@@ -3184,6 +3184,35 @@ void CoreTests::liveSessionsDecoupledFromRecording() {
   QVERIFY(!QFileInfo::exists(snapshotPath));
   uiStore.refreshNowPlaying();
   QCOMPARE(uiStore.nowPlaying().size(), 0);
+
+  // Title-matched entry promoted in place when a verified process start time arrives
+  // (e.g. Dolphin matching by window title then by heartbeat) keeps startedAt and elapsed
+  // time and never produces a duplicate entry.
+  nowMs = 10000;
+  const SessionMatch titleMatch{.pid = selfPid,
+                                .procStart = -1,
+                                .emulator = QStringLiteral("Dolphin"),
+                                .gamePath = QStringLiteral("/roms/gc/MetroidPrime.rvz")};
+  const auto t1 = tracker.sync(
+      {titleMatch}, 2000,
+      [](const QString&, const QString&) { return QStringLiteral("Metroid Prime"); });
+  QCOMPARE(t1.size(), 1);
+  QCOMPARE(t1.first().startedAt, 2000);
+  QCOMPARE(t1.first().fromWindowTitle, true);
+
+  nowMs = 25000;
+  const SessionMatch verifiedMatch{.pid = selfPid,
+                                   .procStart = selfStart,
+                                   .emulator = QStringLiteral("Dolphin"),
+                                   .gamePath = QStringLiteral("/roms/gc/MetroidPrime.rvz")};
+  const auto t2 = tracker.sync(
+      {verifiedMatch}, 2015,
+      [](const QString&, const QString&) { return QStringLiteral("Metroid Prime"); });
+  QCOMPARE(t2.size(), 1);
+  QCOMPARE(t2.first().startedAt, 2000);
+  QCOMPARE(t2.first().elapsedSeconds, 15);
+  QCOMPARE(t2.first().procStart, selfStart);
+  QCOMPARE(t2.first().fromWindowTitle, false);
 }
 
 void CoreTests::gamingSetupInstallerValidationAndState() {

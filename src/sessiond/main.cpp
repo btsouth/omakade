@@ -188,37 +188,6 @@ int main(int argc, char* argv[]) {
     owner.unlock();
     return QStringLiteral("could not open the play session database");
   };
-  // Storage can be briefly unavailable at login, such as a data disk that is still
-  // mounting or a recorder copy that is still exiting. The guide keeps running while
-  // recording retries on a growing delay, and gives up after about an hour.
-  QString storageError = openStorage();
-  if (!storageError.isEmpty()) {
-    qWarning("omakade-sessiond: %s; retrying", qPrintable(storageError));
-    int delayMs = kStorageRetryFirstMs;
-    int waitedMs = 0;
-    bool warned = false;
-    while (!storageError.isEmpty()) {
-      // Another recorder owning the database is still recording, so only real storage
-      // trouble is shown in the app, once, whichever try first runs into it.
-      if (!lockHeld && !warned) {
-        AppNotify::send("tracking-storage-error");
-        warned = true;
-      }
-      if (waitedMs >= kStorageRetryLimitMs) {
-        qWarning("omakade-sessiond: recording is unavailable for this session: %s",
-                 qPrintable(storageError));
-        return app.exec(); // The guide remains usable.
-      }
-      QEventLoop wait;
-      QTimer::singleShot(delayMs, &wait, &QEventLoop::quit);
-      wait.exec();
-      waitedMs += delayMs;
-      delayMs = qMin(delayMs * 2, kStorageRetryMaxMs);
-      storageError = openStorage();
-    }
-    qInfo("omakade-sessiond: recording storage is available");
-  }
-
   QString profileError;
   const ProcessProfileSet profiles = ProcessMatcher::load(ProcessMatcher::profilesPath(), &profileError);
   if (!profileError.isEmpty()) {
@@ -226,8 +195,17 @@ int main(int argc, char* argv[]) {
   }
 
   ConfigToggle toggle;
-  SessionRecorder recorder(database);
   LiveSessions::Tracker liveTracker;
+  std::unique_ptr<SessionRecorder> recorder;
+  bool storageReady = false;
+  bool storageWarned = false;
+  bool storageGaveUp = false;
+  bool journalWasAvailable = false;
+  int storageDelayMs = kStorageRetryFirstMs;
+  int storageWaitedMs = 0;
+  qint64 storageNextRetryMs = 0;
+  QElapsedTimer storageClock;
+  storageClock.start();
   // Titles for games an emulator loaded from its own file picker. The index is
   // rebuilt when the library database changes on disk (a scan or a source load),
   // and it is empty on any failure, which leaves attribution exactly as it was.
@@ -238,12 +216,14 @@ int main(int argc, char* argv[]) {
   // data_version compares commits from other connections. The recorder's own writes
   // use this connection and never touch the library caches.
   const auto dataVersion = [&]() -> std::optional<qint64> {
+    if (!storageReady) return std::nullopt;
     QSqlQuery query(database);
     if (!query.exec(QStringLiteral("PRAGMA main.data_version")) || !query.next())
       return std::nullopt;
     return query.value(0).toLongLong();
   };
   const auto refreshTitles = [&](std::optional<qint64> version) {
+    if (!storageReady) return;
     if (version && version == titleVersion) return;
     const qint64 token = SessionTitleIndex::cacheChangeToken(database);
     if (!token) return;
@@ -259,7 +239,6 @@ int main(int argc, char* argv[]) {
       indexed = true;
     }
   };
-  refreshTitles(dataVersion());
   // One poll's matches, plus the focus check that goes with the same window
   // snapshot so matches and focus can never disagree.
   struct Poll {
@@ -283,6 +262,7 @@ int main(int argc, char* argv[]) {
   };
   const auto refreshInstalls = [&](auto& cache, std::optional<qint64> version,
                                     const QString& table, const auto& read) {
+    if (!storageReady) return;
     if (version && version == cache.version) return;
     if (auto fresh = read(database)) {
       cache.games = std::move(*fresh);
@@ -314,6 +294,7 @@ int main(int argc, char* argv[]) {
   InstallCache steam, epic;
   const auto xodusMatches = [&](const QVector<ProcessSnapshot>& processes,
                                  std::optional<qint64> version) {
+    if (!storageReady) return QVector<SessionMatch>{};
     refreshInstalls(xodus, version, QStringLiteral("xodus_games"), readXodus);
     // Prefix symlinks can change independently of SQLite. Resolve them only when
     // there is a Wine process to match.
@@ -332,7 +313,7 @@ int main(int argc, char* argv[]) {
   ProcessMatcher::SteamLaunchState steamState;
   const auto steamMatches = [&](const QVector<ProcessSnapshot>& processes,
                                  std::optional<qint64> version) {
-    if (!toggle.steamEnabled()) return QVector<SessionMatch>{};
+    if (!storageReady || !toggle.steamEnabled()) return QVector<SessionMatch>{};
     refreshInstalls(steam, version, QStringLiteral("installations"), SteamInstalls::read);
     // A reaper is matched once it has run long enough to show whether it starts an emulator.
     const qint64 uptime = ProcFs::uptimeTicks();
@@ -344,7 +325,7 @@ int main(int argc, char* argv[]) {
   };
   const auto epicMatches = [&](const QVector<ProcessSnapshot>& processes,
                                 std::optional<qint64> version) {
-    if (!toggle.epicEnabled()) return QVector<SessionMatch>{};
+    if (!storageReady || !toggle.epicEnabled()) return QVector<SessionMatch>{};
     refreshInstalls(epic, version, QStringLiteral("epic_games"), EpicGames::read);
     return ProcessMatcher::matchEpicGames(processes, epic.games,
                                           EpicGames::compatDataRoot(EpicGames::dataRoot()));
@@ -352,8 +333,49 @@ int main(int argc, char* argv[]) {
   // Matches found from a launcher's own process markers rather than the emulator profiles.
   const auto launcherMatches = [&](const QVector<ProcessSnapshot>& processes,
                                     std::optional<qint64> version) {
+    if (!storageReady) return QVector<SessionMatch>{};
     return xodusMatches(processes, version) + steamMatches(processes, version) +
            epicMatches(processes, version);
+  };
+  const auto tryOpenStorage = [&](qint64 nowWall, bool initial) {
+    if (storageReady || storageGaveUp) return;
+    if (!initial && storageClock.elapsed() < storageNextRetryMs) return;
+    const QString storageError = openStorage();
+    if (storageError.isEmpty()) {
+      storageReady = true;
+      recorder = std::make_unique<SessionRecorder>(database);
+      journalWasAvailable = recorder->journalAvailable();
+      refreshTitles(dataVersion());
+      if (!initial) {
+        qInfo("omakade-sessiond: recording storage is available");
+      }
+      if (toggle.load()) {
+        const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
+        recorder->recover(processes, profiles, nowWall, launcherMatches(processes, dataVersion()));
+      } else {
+        recorder->endAll(nowWall);
+      }
+      return;
+    }
+    if (initial) {
+      qWarning("omakade-sessiond: %s; retrying while live detection continues",
+               qPrintable(storageError));
+    }
+    // Another recorder owning the database is still recording, so only real storage
+    // trouble is shown in the app, once, whichever try first runs into it.
+    if (!lockHeld && !storageWarned) {
+      AppNotify::send("tracking-storage-error");
+      storageWarned = true;
+    }
+    if (storageWaitedMs >= kStorageRetryLimitMs) {
+      qWarning("omakade-sessiond: recording is unavailable for this session: %s",
+               qPrintable(storageError));
+      storageGaveUp = true;
+      return;
+    }
+    storageNextRetryMs = storageClock.elapsed() + storageDelayMs;
+    storageWaitedMs += storageDelayMs;
+    storageDelayMs = qMin(storageDelayMs * 2, kStorageRetryMaxMs);
   };
   const auto pollOnce = [&] {
     Poll result;
@@ -421,8 +443,8 @@ int main(int argc, char* argv[]) {
   };
   const auto syncLive = [&](const Poll& result, qint64 nowWall) {
     liveTracker.setPauseUnfocused(toggle.pauseUnfocused());
-    const auto titleFor = [&](const QString& source, const QString& gamePath) {
-      return SteamInstalls::sessionTitle(database, source, gamePath);
+    const auto titleFor = [&](const QString& source, const QString& gamePath) -> QString {
+      return storageReady ? SteamInstalls::sessionTitle(database, source, gamePath) : QString{};
     };
     const auto prefixFor = [&](const QString& source, const QString& gamePath) -> QString {
       if (source == EpicGames::kSource) {
@@ -438,16 +460,12 @@ int main(int argc, char* argv[]) {
     return liveEntries;
   };
 
+  // Start live detection immediately even if recording storage is temporarily unavailable;
+  // storage retries happen inside the poll loop without blocking the guide or Now Playing.
   const qint64 nowWall = QDateTime::currentSecsSinceEpoch();
-  const bool initialRecording = toggle.load();
+  tryOpenStorage(nowWall, true);
   const Poll initialPoll = pollOnce();
   syncLive(initialPoll, nowWall);
-  if (initialRecording) {
-    const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
-    recorder.recover(processes, profiles, nowWall, launcherMatches(processes, dataVersion()));
-  } else {
-    recorder.endAll(nowWall);
-  }
 
   // Discord Rich Presence, when it is switched on and an application id is
   // configured. The client is rebuilt when the application id changes, because the
@@ -472,10 +490,12 @@ int main(int argc, char* argv[]) {
         toggle.discordPresence() ? liveEntries : QVector<LiveSessions::Entry>{};
     QJsonObject activity;
     if (!active.isEmpty()) {
-      const QString title = active.first().name.isEmpty()
-                                ? SteamInstalls::sessionTitle(database, active.first().source,
-                                                              active.first().gamePath)
-                                : active.first().name;
+      const QString title =
+          !active.first().name.isEmpty()
+              ? active.first().name
+              : (storageReady ? SteamInstalls::sessionTitle(database, active.first().source,
+                                                            active.first().gamePath)
+                              : QFileInfo(active.first().gamePath).completeBaseName());
       activity = DiscordPresence::sessionActivity(
           title, active.first().source, active.first().startedAt, static_cast<int>(active.size()));
     }
@@ -483,49 +503,52 @@ int main(int argc, char* argv[]) {
   };
 
   QTimer poll;
-  // Notify once when the journal first becomes unavailable, rather than every poll.
-  bool journalWasAvailable = recorder.journalAvailable();
   QObject::connect(&poll, &QTimer::timeout, [&] {
-    const bool recordHistory = toggle.load();
     const qint64 pollWall = QDateTime::currentSecsSinceEpoch();
+    tryOpenStorage(pollWall, false);
+    const bool recordHistory = toggle.load();
     const Poll result = pollOnce();
     const QVector<LiveSessions::Entry> liveEntries = syncLive(result, pollWall);
-    if (!recordHistory) {
-      if (recorder.activeCount() > 0) {
-        recorder.endAll(pollWall);
+    if (recorder != nullptr) {
+      if (!recordHistory) {
+        if (recorder->activeCount() > 0 || recorder->pendingCloseCount() > 0) {
+          recorder->endAll(pollWall);
+        }
+      } else {
+        recorder->setPauseUnfocused(toggle.pauseUnfocused());
+        recorder->sync(result.matches, pollWall,
+                       toggle.pauseUnfocused() ? result.unfocused
+                                               : std::function<bool(qint64)>{});
       }
-    } else {
-      recorder.setPauseUnfocused(toggle.pauseUnfocused());
-      recorder.sync(result.matches, pollWall,
-                    toggle.pauseUnfocused() ? result.unfocused
-                                            : std::function<bool(qint64)>{});
     }
     publishPresence(liveEntries);
-    if (recorder.takeStorageFailure()) {
-      qWarning("omakade-sessiond: session storage failed; pending progress may be lost if the "
-               "recorder exits");
-      AppNotify::send("tracking-storage-error");
-    }
-    // The durable journal reports its own trouble rather than dropping accepted work in
-    // silence: a corrupt file was set aside once, and a full journal refuses new records.
-    if (recorder.takeJournalCorruptRecovered()) {
-      qWarning("omakade-sessiond: a corrupt session journal was preserved and replaced");
-      AppNotify::send("tracking-journal-corrupt");
-    }
-    if (recorder.takeJournalCapacityWarning()) {
-      qWarning("omakade-sessiond: the session journal is at capacity; further refused writes are "
-               "not durable until it drains");
-      AppNotify::send("tracking-journal-full");
-    }
-    const bool journalAvailable = recorder.journalAvailable();
-    if (journalWasAvailable && !journalAvailable) {
-      qWarning("omakade-sessiond: the session journal storage is unavailable");
-      AppNotify::send("tracking-journal-corrupt");
-    }
-    journalWasAvailable = journalAvailable;
-    const QStringList rescans = recorder.takeRescanRequests();
-    for (const QString& source : rescans) {
-      AppNotify::send(QStringLiteral("rescan %1").arg(source).toUtf8());
+    if (recorder != nullptr) {
+      if (recorder->takeStorageFailure()) {
+        qWarning("omakade-sessiond: session storage failed; pending progress may be lost if the "
+                 "recorder exits");
+        AppNotify::send("tracking-storage-error");
+      }
+      // The durable journal reports its own trouble rather than dropping accepted work in
+      // silence: a corrupt file was set aside once, and a full journal refuses new records.
+      if (recorder->takeJournalCorruptRecovered()) {
+        qWarning("omakade-sessiond: a corrupt session journal was preserved and replaced");
+        AppNotify::send("tracking-journal-corrupt");
+      }
+      if (recorder->takeJournalCapacityWarning()) {
+        qWarning("omakade-sessiond: the session journal is at capacity; further refused writes are "
+                 "not durable until it drains");
+        AppNotify::send("tracking-journal-full");
+      }
+      const bool journalAvailable = recorder->journalAvailable();
+      if (journalWasAvailable && !journalAvailable) {
+        qWarning("omakade-sessiond: the session journal storage is unavailable");
+        AppNotify::send("tracking-journal-corrupt");
+      }
+      journalWasAvailable = journalAvailable;
+      const QStringList rescans = recorder->takeRescanRequests();
+      for (const QString& source : rescans) {
+        AppNotify::send(QStringLiteral("rescan %1").arg(source).toUtf8());
+      }
     }
   });
   poll.start(kPollIntervalMs);
