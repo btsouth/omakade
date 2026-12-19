@@ -3426,9 +3426,9 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
           }
         }
       }
-      // Recording is off on a new installation, so an empty Stats says so and turns it on
-      // from there, reachable by controller. Once it is on, the nothing-recorded-yet text
-      // returns.
+      // Recording defaults on for new installations, showing NO RECORDED PLAY YET until
+      // a game is played. Switching recording off reveals RECORDING IS OFF with a
+      // controller-reachable Turn On Recording button that restores the default state.
       if (renderOverlay == "stats-empty") {
         QObject* preferences =
             qmlContext(quickWindow)->contextProperty(QStringLiteral("Preferences")).value<QObject*>();
@@ -3437,7 +3437,14 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
         auto* turnOn = quickWindow->findChild<QQuickItem*>("statsTurnOnRecordingButton");
         auto* overview = quickWindow->findChild<QQuickItem*>("statsOverviewButton");
         if (!preferences || !recordingOff || !noRecordedPlay || !turnOn || !overview ||
-            preferences->property("trackPlaySessions").toBool() || !recordingOff->isVisible() ||
+            !preferences->property("trackPlaySessions").toBool() || recordingOff->isVisible() ||
+            !noRecordedPlay->isVisible()) {
+          qCritical() << "Empty Stats did not default to recording on";
+          application.exit(EXIT_FAILURE); return;
+        }
+        preferences->setProperty("trackPlaySessions", false);
+        QCoreApplication::processEvents();
+        if (preferences->property("trackPlaySessions").toBool() || !recordingOff->isVisible() ||
             noRecordedPlay->isVisible() || !turnOn->isVisible()) {
           qCritical() << "Empty Stats did not say that recording is off";
           application.exit(EXIT_FAILURE); return;

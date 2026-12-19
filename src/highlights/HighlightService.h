@@ -31,6 +31,8 @@ public:
     QString configPath;
     QString root;
     QString recorder;
+    // Optional re-probe callback so installing gpu-screen-recorder takes effect without restarting sessiond.
+    std::function<QString()> findRecorder;
     std::function<bool(qint64 pid, qint64 procStart)> alive;
     std::function<void(const QString& title, const QString& body, const QString& image)> notify;
     // Opens the library database connection clips are recorded through.
@@ -90,6 +92,8 @@ public:
   // Re-reads the settings and reconciles. Called on every snapshot and by its own timer, so
   // turning highlights off stops the buffer even with no game events.
   void reconcile();
+  // Re-probes gpu-screen-recorder availability and reconciles immediately.
+  void refreshRecorder();
 
 signals:
   void statusChanged();

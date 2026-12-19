@@ -6,6 +6,7 @@
 #include "tracking/DiscordPresence.h"
 #include "tracking/HyprlandEval.h"
 #include "tracking/HyprlandWindows.h"
+#include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include "tracking/PrivateStorage.h"
 #include "tracking/ProcessMatcher.h"
@@ -60,7 +61,14 @@ public:
     const QString path = SessionDatabase::defaultConfigPath();
     QFileInfo info(path);
     if (!info.exists()) {
-      return false;
+      m_checked = {};
+      m_enabled = true;
+      m_pauseUnfocused = false;
+      m_discordPresence = false;
+      m_steamEnabled = true;
+      m_epicEnabled = true;
+      if (fromEnvironment.isEmpty()) m_discordClientId.clear();
+      return true;
     }
     if (m_checked == info.lastModified()) {
       return m_enabled;
@@ -135,13 +143,20 @@ int main(int argc, char* argv[]) {
   // ask; end any such leftover before a new one starts on the same display.
   ReplayBuffer::reapOrphans();
 
+  // Authoritative live-session state shared in-process with ResidentGuide and published
+  // atomically to $XDG_RUNTIME_DIR/omakade/live-sessions.json for the Omakade UI.
+  auto liveStore = std::make_shared<LiveSessions::Store>(LiveSessions::defaultSnapshotPath());
+
   // The recorder uses synchronous procfs/database polls. Keep guide input and IPC on
   // an independent event loop, with no GUI application or library models.
   QThread guideThread;
   QObject guideOwner; guideOwner.moveToThread(&guideThread);
-  QObject::connect(&guideThread, &QThread::started, &guideOwner, [&guideOwner] { new ResidentGuide(&guideOwner); });
+  QObject::connect(&guideThread, &QThread::started, &guideOwner, [&guideOwner, liveStore] {
+    new ResidentGuide(liveStore, &guideOwner);
+  });
   guideThread.start();
   const auto stopGuide = [&] {
+    liveStore->clear();
     QMetaObject::invokeMethod(&guideOwner, [&guideOwner] { qDeleteAll(guideOwner.children()); }, Qt::BlockingQueuedConnection);
     guideThread.quit(); guideThread.wait();
   };
@@ -212,6 +227,7 @@ int main(int argc, char* argv[]) {
 
   ConfigToggle toggle;
   SessionRecorder recorder(database);
+  LiveSessions::Tracker liveTracker;
   // Titles for games an emulator loaded from its own file picker. The index is
   // rebuilt when the library database changes on disk (a scan or a source load),
   // and it is empty on any failure, which leaves attribution exactly as it was.
@@ -403,8 +419,30 @@ int main(int argc, char* argv[]) {
     };
     return result;
   };
+  const auto syncLive = [&](const Poll& result, qint64 nowWall) {
+    liveTracker.setPauseUnfocused(toggle.pauseUnfocused());
+    const auto titleFor = [&](const QString& source, const QString& gamePath) {
+      return SteamInstalls::sessionTitle(database, source, gamePath);
+    };
+    const auto prefixFor = [&](const QString& source, const QString& gamePath) -> QString {
+      if (source == EpicGames::kSource) {
+        if (const QString app = epic.games.key(gamePath); !app.isEmpty())
+          return EpicGames::winePrefix(EpicGames::dataRoot(), app);
+      }
+      return {};
+    };
+    const QVector<LiveSessions::Entry> liveEntries = liveTracker.sync(
+        result.matches, nowWall, titleFor,
+        toggle.pauseUnfocused() ? result.unfocused : std::function<bool(qint64)>{}, prefixFor);
+    liveStore->setEntries(liveEntries, nowWall);
+    return liveEntries;
+  };
+
   const qint64 nowWall = QDateTime::currentSecsSinceEpoch();
-  if (toggle.load()) {
+  const bool initialRecording = toggle.load();
+  const Poll initialPoll = pollOnce();
+  syncLive(initialPoll, nowWall);
+  if (initialRecording) {
     const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
     recorder.recover(processes, profiles, nowWall, launcherMatches(processes, dataVersion()));
   } else {
@@ -417,7 +455,7 @@ int main(int argc, char* argv[]) {
   // with no id, so nothing is attempted until one is set.
   std::unique_ptr<DiscordPresence::Client> presence;
   QString presenceClientId;
-  const auto publishPresence = [&] {
+  const auto publishPresence = [&](const QVector<LiveSessions::Entry>& liveEntries) {
     const QString clientId = toggle.discordClientId();
     if (presence == nullptr || clientId != presenceClientId) {
       // A different application, or the first one seen, plus anything already
@@ -427,17 +465,19 @@ int main(int argc, char* argv[]) {
           clientId, DiscordPresence::socketCandidates(
                         QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)));
     }
-    // Switching the toggle off, switching recording off or losing sight of every
-    // game clears the presence rather than leaving a stale game showing.
-    const QVector<SessionRecorder::ActiveInfo> active =
-        toggle.discordPresence() ? recorder.activeSessions()
-                                 : QVector<SessionRecorder::ActiveInfo>{};
+    // Switching the toggle off or losing sight of every game clears the presence
+    // rather than leaving a stale game showing. Live detection feeds presence even when
+    // local playtime history recording is turned off.
+    const QVector<LiveSessions::Entry> active =
+        toggle.discordPresence() ? liveEntries : QVector<LiveSessions::Entry>{};
     QJsonObject activity;
     if (!active.isEmpty()) {
+      const QString title = active.first().name.isEmpty()
+                                ? SteamInstalls::sessionTitle(database, active.first().source,
+                                                              active.first().gamePath)
+                                : active.first().name;
       activity = DiscordPresence::sessionActivity(
-          SteamInstalls::sessionTitle(database, active.first().emulator, active.first().gamePath),
-          active.first().emulator,
-          active.first().startedAt, static_cast<int>(active.size()));
+          title, active.first().source, active.first().startedAt, static_cast<int>(active.size()));
     }
     presence->publishActivity(activity);
   };
@@ -446,16 +486,21 @@ int main(int argc, char* argv[]) {
   // Notify once when the journal first becomes unavailable, rather than every poll.
   bool journalWasAvailable = recorder.journalAvailable();
   QObject::connect(&poll, &QTimer::timeout, [&] {
-    if (!toggle.load()) {
-      recorder.endAll(QDateTime::currentSecsSinceEpoch());
+    const bool recordHistory = toggle.load();
+    const qint64 pollWall = QDateTime::currentSecsSinceEpoch();
+    const Poll result = pollOnce();
+    const QVector<LiveSessions::Entry> liveEntries = syncLive(result, pollWall);
+    if (!recordHistory) {
+      if (recorder.activeCount() > 0) {
+        recorder.endAll(pollWall);
+      }
     } else {
       recorder.setPauseUnfocused(toggle.pauseUnfocused());
-      const Poll result = pollOnce();
-      recorder.sync(result.matches, QDateTime::currentSecsSinceEpoch(),
+      recorder.sync(result.matches, pollWall,
                     toggle.pauseUnfocused() ? result.unfocused
                                             : std::function<bool(qint64)>{});
     }
-    publishPresence();
+    publishPresence(liveEntries);
     if (recorder.takeStorageFailure()) {
       qWarning("omakade-sessiond: session storage failed; pending progress may be lost if the "
                "recorder exits");

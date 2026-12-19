@@ -269,6 +269,7 @@ ApplicationWindow {
         if (artworkEditorOpen) return artworkEditor
         if (repairOpen) return repairPanel.relocationOpen ? repairPanel.relocationNavigationItem : repairPanel
         if (manualEditorOpen) return manualEditor
+        if (GamingSetup && GamingSetup.panelOpen) return gamingSetupPanel
         if (filterPickerOpen) {
             return filterPickerOverlay
         }
@@ -467,6 +468,9 @@ ApplicationWindow {
             root.dismissEditor("artwork")
         } else if (root.manualEditorOpen) {
             root.dismissEditor("manual")
+        } else if (GamingSetup && GamingSetup.panelOpen) {
+            GamingSetup.closePanel()
+            Qt.callLater(root.focusCurrentSurface)
         } else if (root.filterPickerOpen) {
             root.filterPickerOpen = false
         } else if (root.couchMode && couchLibraryView.searchOpen) {
@@ -2804,6 +2808,61 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
             }
 
+            Rectangle {
+                id: libraryGamingSetupBanner
+                objectName: "libraryGamingSetupBanner"
+                Layout.fillWidth: true
+                visible: GamingSetup !== null && GamingSetup.showBanner
+                implicitHeight: setupBannerRow.implicitHeight + 18
+                radius: 10
+                color: Qt.alpha(Theme.accent, 0.10)
+                border.color: Qt.alpha(Theme.accent, 0.35)
+                border.width: 1
+
+                RowLayout {
+                    id: setupBannerRow
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.margins: 10
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            textFormat: Text.PlainText
+                            text: "FINISH GAMING SETUP"
+                            color: Theme.accent
+                            font.family: Theme.fontFamily
+                            font.pixelSize: UiMetrics.label
+                            font.weight: Font.Bold
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: "Bind Super + Ctrl + G, enable the controller Home button, turn on Highlights, or install Omarchy gaming tools."
+                            color: Theme.foreground
+                            font.family: Theme.fontFamily
+                            font.pixelSize: UiMetrics.supporting
+                        }
+                    }
+                    GlassButton {
+                        objectName: "libraryOpenGamingSetupButton"
+                        compact: true
+                        primary: true
+                        text: "SET UP GAMING"
+                        onClicked: if (GamingSetup) GamingSetup.openPanel()
+                    }
+                    GlassButton {
+                        objectName: "libraryDismissGamingSetupButton"
+                        compact: true
+                        text: "DISMISS"
+                        onClicked: if (GamingSetup) GamingSetup.dismissBanner()
+                    }
+                }
+            }
+
             LibraryView {
                 id: libraryView
                 objectName: "libraryView"
@@ -4378,6 +4437,11 @@ ApplicationWindow {
         namePrefix: "all"
         host: root
         anchorItem: libraryMoreButton
+    }
+
+    GamingSetupPanel {
+        id: gamingSetupPanel
+        host: root
     }
 
     // A game Omakade started itself closed within seconds. Its log usually says why.

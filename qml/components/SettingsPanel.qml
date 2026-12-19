@@ -1661,7 +1661,21 @@ import "Counts.js" as Counts
                     spacing: 14
                     visible: settingsOverlay.section === 3
                 Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: Controller.connected ? "CONTROLLER · " + Controller.name : "CONTROLLER · NOT CONNECTED"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: UiMetrics.label * settingsPanel.uiScale }
-                GlassButton { compact: true; enabled: !GameMode.hasSession; text: host.couchMode ? "SWITCH TO DESKTOP" : "GAME MODE ON THIS DISPLAY"; onClicked: host.setCouchMode(!host.couchMode) }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    GlassButton { compact: true; enabled: !GameMode.hasSession; text: host.couchMode ? "SWITCH TO DESKTOP" : "GAME MODE ON THIS DISPLAY"; onClicked: host.setCouchMode(!host.couchMode) }
+                    GlassButton {
+                        objectName: "openGamingSetupButton"
+                        compact: true
+                        visible: typeof GamingSetup !== "undefined" && GamingSetup !== null
+                        text: "GAMING SETUP"
+                        onClicked: {
+                            host.diagnosticsOpen = false
+                            if (GamingSetup) GamingSetup.openPanel()
+                        }
+                    }
+                }
                 Text {
                     Layout.topMargin: 10
                     text: "GAME MODE"

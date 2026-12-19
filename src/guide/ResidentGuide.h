@@ -1,6 +1,7 @@
 #pragma once
 #include "guide/InGameGuide.h"
 #include "highlights/HighlightService.h"
+#include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include <QLocalServer>
 #include <QHash>
@@ -17,7 +18,7 @@
 class ResidentGuide final : public QObject {
   Q_OBJECT
 public:
-  explicit ResidentGuide(QObject* parent = nullptr);
+  explicit ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions = {}, QObject* parent = nullptr);
   void refresh();
 
   // What the guide reads of a window's process: its start time, the program Wine shows
@@ -61,6 +62,8 @@ private:
   InGameGuide m_guide;
   // Omakade's replay buffer, following the same game as the guide. Absent without the guide.
   std::unique_ptr<HighlightService> m_highlights;
+  // In-process live sessions updated by sessiond's poller even when history recording is off.
+  std::shared_ptr<LiveSessions::Store> m_liveSessions;
   QLocalServer m_control;
   QTimer m_refresh, m_debounce, m_reconnect;
   QLocalSocket m_events;

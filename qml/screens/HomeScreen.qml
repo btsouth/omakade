@@ -858,6 +858,56 @@ FocusScope {
                     font.family: Theme.fontFamily
                 }
                 Rectangle {
+                    objectName: "homeGamingSetupBanner"
+                    Layout.fillWidth: true
+                    visible: typeof GamingSetup !== "undefined" && GamingSetup !== null && GamingSetup.showBanner
+                    Layout.preferredHeight: homeSetupRow.implicitHeight + (root.couchMode ? 32 : 22)
+                    radius: root.couchMode ? 14 : 10
+                    color: Qt.alpha(Theme.accent, 0.10)
+                    border.color: Qt.alpha(Theme.accent, root.couchMode ? 0.5 : 0.35)
+                    border.width: root.couchMode ? 2 : 1
+                    RowLayout {
+                        id: homeSetupRow
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        anchors.margins: root.couchMode ? 16 : 12
+                        spacing: root.couchMode ? 16 : 10
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                textFormat: Text.PlainText
+                                text: "FINISH GAMING SETUP"
+                                color: Theme.accent
+                                font.family: Theme.fontFamily
+                                font.pixelSize: (root.couchMode ? 16 : UiMetrics.label) * root.panelScale
+                                font.bold: true
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: "Set up Game Mode shortcuts, the controller Home button, Highlights, and gaming tools."
+                                color: Theme.foreground
+                                font.family: Theme.fontFamily
+                                font.pixelSize: UiMetrics.supporting * root.panelScale
+                            }
+                        }
+                        GlassButton {
+                            objectName: "homeOpenGamingSetupButton"
+                            compact: true
+                            primary: true
+                            text: "SET UP GAMING"
+                            onClicked: if (GamingSetup) GamingSetup.openPanel()
+                        }
+                        GlassButton {
+                            objectName: "homeDismissGamingSetupButton"
+                            compact: true
+                            text: "DISMISS"
+                            onClicked: if (GamingSetup) GamingSetup.dismissBanner()
+                        }
+                    }
+                }
+                Rectangle {
                     objectName: "homeNowPlayingSection"
                     Layout.fillWidth: true
                     visible: root.nowPlaying.length > 0

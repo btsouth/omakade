@@ -449,7 +449,7 @@ private:
   QString m_rommLibraryRoot;
   QString m_rommHttpApprovedUrl;
   bool m_closeAfterLaunch = false;
-  bool m_trackPlaySessions = false;
+  bool m_trackPlaySessions = true;
   bool m_pauseUnfocusedSessions = false;
   bool m_discordPresence = false;
   bool m_highlights = false;
