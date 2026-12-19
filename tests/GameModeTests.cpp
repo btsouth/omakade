@@ -5441,6 +5441,24 @@ private slots:
     QCOMPARE(power.releases, 2);
     QCOMPARE(nightLight.restores, 2);
 
+    // 3b. Mid-session AC unplug releases an AC-only hold, and plugging back in re-acquires it.
+    GameModeController livePower = controller();
+    livePower.setPower(&power);
+    livePower.setNightLight(&nightLight);
+    livePower.setEffects(&effects);
+    settings.performanceProfileOnBattery = false;
+    power.onAc = true;
+    QVERIFY(livePower.enter(settings, 100).ok);
+    QCOMPARE(power.holds, 3);
+    power.onAc = false;
+    livePower.syncPowerHold(settings);
+    QCOMPARE(power.releases, 3);
+    power.onAc = true;
+    livePower.syncPowerHold(settings);
+    QCOMPARE(power.holds, 4);
+    QVERIFY(livePower.exit(100).ok);
+    QCOMPARE(power.releases, 4);
+
     // 4. Static parser checks for sysfs AC, nightlight JSON, and Hyprland getoption JSON.
     QTemporaryDir sysfs;
     QVERIFY(QDir().mkpath(sysfs.filePath("BAT0")));

@@ -279,12 +279,38 @@ QVector<ProtonRunner> discoveredProtonRunners(const QStringList& searchRoots) {
       runners.append({name, canonical});
     }
   }
-  std::sort(runners.begin(), runners.end(), [](const ProtonRunner& a, const ProtonRunner& b) {
-    // Prefer GE-Proton builds first, then newest lexical version descending.
+  // Locale-independent natural version comparison (so GE-Proton10-1 > GE-Proton9-25 > GE-Proton9-9
+  // even under LC_ALL=C where QCollator ignores numeric mode).
+  const auto compareNatural = [](const QString& a, const QString& b) -> int {
+    qsizetype i = 0;
+    qsizetype j = 0;
+    while (i < a.size() && j < b.size()) {
+      if (a.at(i).isDigit() && b.at(j).isDigit()) {
+        const qsizetype i0 = i;
+        const qsizetype j0 = j;
+        while (i < a.size() && a.at(i).isDigit()) ++i;
+        while (j < b.size() && b.at(j).isDigit()) ++j;
+        const quint64 va = a.mid(i0, i - i0).toULongLong();
+        const quint64 vb = b.mid(j0, j - j0).toULongLong();
+        if (va != vb) return va < vb ? -1 : 1;
+        if ((i - i0) != (j - j0)) return (i - i0) < (j - j0) ? -1 : 1;
+      } else {
+        const QChar ca = a.at(i).toLower();
+        const QChar cb = b.at(j).toLower();
+        if (ca != cb) return ca < cb ? -1 : 1;
+        ++i;
+        ++j;
+      }
+    }
+    if (i != a.size() || j != b.size()) return i < a.size() ? 1 : -1;
+    return QString::compare(a, b, Qt::CaseSensitive);
+  };
+  std::sort(runners.begin(), runners.end(), [&](const ProtonRunner& a, const ProtonRunner& b) {
+    // Prefer GE-Proton builds first, then newest numeric version descending (e.g. 10-1 > 9-25 > 9-9).
     const bool aGe = a.name.startsWith(QStringLiteral("GE-Proton"), Qt::CaseInsensitive);
     const bool bGe = b.name.startsWith(QStringLiteral("GE-Proton"), Qt::CaseInsensitive);
     if (aGe != bGe) return aGe;
-    return a.name > b.name;
+    return compareNatural(a.name, b.name) > 0;
   });
   return runners;
 }
@@ -362,6 +388,42 @@ Wrapped wrap(const LaunchCommand& game, const QProcessEnvironment& environment, 
   LaunchCommand effectiveGame = game;
   if (!plan.customArgs.isEmpty()) effectiveGame.arguments.append(plan.customArgs);
 
+  // If the base command already uses `env KEY=VAL ... program ...` (as GOG and Battle.net
+  // umu-run launches do), merge explicit custom env overrides AFTER the built-in assignments
+  // so user overrides like GAMEID or PROTONPATH take precedence instead of being overwritten.
+  QList<QPair<QString, QString>> remainingCustomEnv;
+  if (effectiveGame.program == QLatin1String("env") && !plan.customEnv.isEmpty()) {
+    int insertAt = 0;
+    while (insertAt < effectiveGame.arguments.size()) {
+      const QString& arg = effectiveGame.arguments.at(insertAt);
+      const qsizetype eq = arg.indexOf(QLatin1Char('='));
+      if (eq > 0 && validEnvKey(arg.left(eq))) {
+        ++insertAt;
+      } else {
+        break;
+      }
+    }
+    QStringList rebuilt;
+    QSet<QString> overridden;
+    for (const auto& [name, value] : plan.customEnv) {
+      if (validEnvKey(name)) overridden.insert(name);
+    }
+    for (int i = 0; i < insertAt; ++i) {
+      const QString& arg = effectiveGame.arguments.at(i);
+      const QString key = arg.left(arg.indexOf(QLatin1Char('=')));
+      if (!overridden.contains(key)) rebuilt.append(arg);
+    }
+    for (const auto& [name, value] : plan.customEnv) {
+      if (validEnvKey(name)) rebuilt.append(name + QLatin1Char('=') + value);
+    }
+    for (int i = insertAt; i < effectiveGame.arguments.size(); ++i) {
+      rebuilt.append(effectiveGame.arguments.at(i));
+    }
+    effectiveGame.arguments = rebuilt;
+  } else {
+    remainingCustomEnv = plan.customEnv;
+  }
+
   Wrapped result{effectiveGame, environment};
   if (!mango.isEmpty()) result.environment.remove(QStringLiteral("MANGOHUD_FPS_LIMIT"));
   // MangoHud's variable alone reaches only Vulkan games; its launcher also loads the overlay
@@ -372,7 +434,7 @@ Wrapped wrap(const LaunchCommand& game, const QProcessEnvironment& environment, 
   inner << effectiveGame.program << effectiveGame.arguments;
   if (!plan.gamescope) {
     for (const auto& [name, value] : mango) result.environment.insert(name, value);
-    for (const auto& [name, value] : plan.customEnv) {
+    for (const auto& [name, value] : remainingCustomEnv) {
       if (validEnvKey(name)) result.environment.insert(name, value);
     }
     if (inner.size() > effectiveGame.arguments.size() + 1)
@@ -384,7 +446,7 @@ Wrapped wrap(const LaunchCommand& game, const QProcessEnvironment& environment, 
   QStringList arguments = buildGamescopeArgs(plan, display, statsPath);
   arguments << QStringLiteral("--");
   QList<QPair<QString, QString>> innerEnv = mango;
-  for (const auto& [name, value] : plan.customEnv) {
+  for (const auto& [name, value] : remainingCustomEnv) {
     if (validEnvKey(name)) innerEnv.append({name, value});
   }
   if (!innerEnv.isEmpty()) {
@@ -406,13 +468,17 @@ QString steamLaunchOptions(const Installed& tools, const Choices& choices, const
   }
   const Plan plan = resolve(choices, tools.gamemode, tools.mangohud, tools);
   QStringList words;
+  QStringList envWords;
+  for (const auto& [key, value] : plan.customEnv) {
+    if (validEnvKey(key)) envWords << key + QLatin1Char('=') + shellQuote(value);
+  }
   if (plan.gamescope) {
     words << QStringLiteral("gamescope");
     for (const QString& arg : buildGamescopeArgs(plan, display, {})) words << shellQuote(arg);
     words << QStringLiteral("--");
-  }
-  for (const auto& [key, value] : plan.customEnv) {
-    if (validEnvKey(key)) words << key + QLatin1Char('=') + shellQuote(value);
+    if (!envWords.isEmpty()) words << QStringLiteral("env") << envWords;
+  } else {
+    words << envWords;
   }
   if (plan.gamemode) words << QStringLiteral("gamemoderun");
   if (plan.overlay) words << QStringLiteral("mangohud");

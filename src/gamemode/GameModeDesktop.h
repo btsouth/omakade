@@ -149,6 +149,9 @@ public:
   [[nodiscard]] bool available() override;
   [[nodiscard]] bool onAcPower(bool* onAc, QString* error = nullptr) override;
   bool holdPerformance(GameModePowerHold* hold, QString* error = nullptr) override;
+  bool holdPerformanceWithHandshake(
+      GameModePowerHold* hold, const std::function<bool(const GameModePowerHold&)>& beforeAcquire,
+      QString* error = nullptr) override;
   bool releaseHold(const GameModePowerHold& hold, QString* error = nullptr) override;
 
   [[nodiscard]] static bool parseOnAcFromSysfs(const QString& powerSupplyDir);

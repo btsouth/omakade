@@ -1335,25 +1335,67 @@ bool GameModeController::focusDesktop(const GameModeState& state, QStringList* n
   return ok;
 }
 
+void GameModeController::syncPowerHold(const GameModeSettings& settings) {
+  if (!m_active || m_parked || m_power == nullptr || !m_power->available()) return;
+  bool onAc = true;
+  if (!m_power->onAcPower(&onAc)) return;
+  const bool wantHold =
+      settings.performanceProfile && (onAc || settings.performanceProfileOnBattery);
+  if (!wantHold && m_state.powerHold.valid()) {
+    if (m_power->releaseHold(m_state.powerHold)) {
+      m_state.powerHold = {};
+      (void)save(m_state);
+    }
+  } else if (wantHold && !m_state.powerHold.valid()) {
+    GameModePowerHold hold;
+    QString powerError;
+    const auto persistBeforeAcquire = [&](const GameModePowerHold& candidate) {
+      m_state.powerHold = candidate;
+      if (!save(m_state)) {
+        m_state.powerHold = {};
+        return false;
+      }
+      return true;
+    };
+    if (!m_power->holdPerformanceWithHandshake(&hold, persistBeforeAcquire, &powerError) ||
+        !hold.valid()) {
+      m_state.powerHold = {};
+      (void)save(m_state);
+    }
+  }
+}
+
 void GameModeController::applySystemEffects(const GameModeSettings& settings, GameModeState& state,
                                             QStringList* notes) {
   const auto note = [&](const QString& text) {
     if (notes) notes->append(text);
   };
-  // Power profile hold (AC-only by default unless battery opt-in is enabled).
+  // Power profile hold (AC-only by default unless battery opt-in is enabled), persisted to
+  // the journal via handshake BEFORE the child acquires the profile hold.
   if (settings.performanceProfile && !state.powerHold.valid() && m_power != nullptr &&
       m_power->available()) {
     bool onAc = true;
     if (m_power->onAcPower(&onAc) && (onAc || settings.performanceProfileOnBattery)) {
       GameModePowerHold hold;
       QString powerError;
-      if (m_power->holdPerformance(&hold, &powerError) && hold.valid()) {
-        state.powerHold = hold;
+      bool journalSaved = true;
+      const auto persistBeforeAcquire = [&](const GameModePowerHold& candidate) {
+        state.powerHold = candidate;
         if (!save(state)) {
-          (void)m_power->releaseHold(hold);
           state.powerHold = {};
+          journalSaved = false;
+          return false;
+        }
+        return true;
+      };
+      if (!m_power->holdPerformanceWithHandshake(&hold, persistBeforeAcquire, &powerError) ||
+          !hold.valid()) {
+        if (!journalSaved) {
           note(QStringLiteral(
               "Performance power profile was skipped because recovery state could not be saved."));
+        } else if (state.powerHold.valid()) {
+          state.powerHold = {};
+          (void)save(state);
         }
       }
     }
@@ -1371,64 +1413,50 @@ void GameModeController::applySystemEffects(const GameModeSettings& settings, Ga
         note(QStringLiteral(
             "Night light was left on because recovery state could not be saved."));
       } else if (!m_nightLight->disable()) {
-        state.nightLightPaused = false;
-        state.nightLightPreviousTemp = 0;
-        (void)save(state);
+        // Keep the recovery record unless a fresh read proves night light is still enabled.
+        const GameModeNightLightState check = m_nightLight->state();
+        if (check.known && check.enabled) {
+          state.nightLightPaused = false;
+          state.nightLightPreviousTemp = 0;
+          (void)save(state);
+        }
       }
     }
   }
   // Optional VRR (fullscreen-only mode 2) and compositor effects (blur + animations).
   if (m_effects != nullptr && m_effects->available()) {
-    if (settings.enableVrr && !state.vrrChanged) {
+    const auto applyEffect = [&](bool& changed, int& previous, int target, const QString& option,
+                                 int* appliedOut) {
+      if (changed) return;
       int current = -1;
-      if (m_effects->readOption(QStringLiteral("misc:vrr"), &current) && current != 2) {
-        state.vrrChanged = true;
-        state.vrrPrevious = current;
-        state.vrrApplied = 2;
-        if (!save(state)) {
-          state.vrrChanged = false;
-          state.vrrPrevious = -1;
-          state.vrrApplied = -1;
-        } else if (!m_effects->setOption(QStringLiteral("misc:vrr"), 2)) {
-          state.vrrChanged = false;
-          state.vrrPrevious = -1;
-          state.vrrApplied = -1;
+      if (!m_effects->readOption(option, &current) || current == target) return;
+      changed = true;
+      previous = current;
+      if (appliedOut) *appliedOut = target;
+      if (!save(state)) {
+        changed = false;
+        previous = -1;
+        if (appliedOut) *appliedOut = -1;
+      } else if (!m_effects->setOption(option, target)) {
+        // Keep recovery record unless a fresh read proves the change did not take effect.
+        int verify = -1;
+        if (m_effects->readOption(option, &verify) && verify == previous) {
+          changed = false;
+          previous = -1;
+          if (appliedOut) *appliedOut = -1;
           (void)save(state);
         }
       }
+    };
+    if (settings.enableVrr) {
+      applyEffect(state.vrrChanged, state.vrrPrevious, 2, QStringLiteral("misc:vrr"),
+                  &state.vrrApplied);
     }
     if (settings.disableEffects) {
-      if (!state.blurChanged) {
-        int current = -1;
-        if (m_effects->readOption(QStringLiteral("decoration:blur:enabled"), &current) &&
-            current != 0) {
-          state.blurChanged = true;
-          state.blurPrevious = current;
-          if (!save(state)) {
-            state.blurChanged = false;
-            state.blurPrevious = -1;
-          } else if (!m_effects->setOption(QStringLiteral("decoration:blur:enabled"), 0)) {
-            state.blurChanged = false;
-            state.blurPrevious = -1;
-            (void)save(state);
-          }
-        }
-      }
-      if (!state.animationsChanged) {
-        int current = -1;
-        if (m_effects->readOption(QStringLiteral("animations:enabled"), &current) && current != 0) {
-          state.animationsChanged = true;
-          state.animationsPrevious = current;
-          if (!save(state)) {
-            state.animationsChanged = false;
-            state.animationsPrevious = -1;
-          } else if (!m_effects->setOption(QStringLiteral("animations:enabled"), 0)) {
-            state.animationsChanged = false;
-            state.animationsPrevious = -1;
-            (void)save(state);
-          }
-        }
-      }
+      applyEffect(state.blurChanged, state.blurPrevious, 0,
+                  QStringLiteral("decoration:blur:enabled"), nullptr);
+      applyEffect(state.animationsChanged, state.animationsPrevious, 0,
+                  QStringLiteral("animations:enabled"), nullptr);
     }
   }
 }
@@ -1459,9 +1487,13 @@ void GameModeController::restoreSystemEffects(GameModeState& state, QStringList*
       note(QStringLiteral("Night light could not be restored."));
     } else {
       const GameModeNightLightState current = m_nightLight->state();
-      // Restore only if still paused as Game Mode left it; respect mid-session user or
-      // scheduled hyprsunset changes.
-      if (current.known && current.enabled) {
+      // Never overwrite an unverifiable state: if the current state cannot be read, leave
+      // recovery pending so we never clobber a user's mid-session change.
+      if (!current.known) {
+        if (complete) *complete = false;
+        note(QStringLiteral("Night light state could not be verified; recovery remains pending."));
+      } else if (current.enabled) {
+        // User or scheduled hyprsunset already turned night light back on; leave it alone.
         state.nightLightPaused = false;
         state.nightLightPreviousTemp = 0;
         record();
@@ -1485,7 +1517,14 @@ void GameModeController::restoreSystemEffects(GameModeState& state, QStringList*
       return;
     }
     int current = -1;
-    if (m_effects->readOption(option, &current) && current != applied) {
+    if (!m_effects->readOption(option, &current)) {
+      // Cannot verify Game Mode still owns the value; leave recovery pending rather than
+      // overwriting a newer user choice.
+      if (complete) *complete = false;
+      note(QStringLiteral("%1 could not be verified; recovery remains pending.").arg(label));
+      return;
+    }
+    if (current != applied) {
       // User or compositor reload already changed this option; leave it alone.
       changed = false;
       previous = -1;

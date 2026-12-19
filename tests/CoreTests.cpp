@@ -2330,7 +2330,7 @@ void CoreTests::backupArchiveRoundTripsAndRejectsInvalidContent() {
   QVERIFY(!BackupArchive::read(badPath, &restored, &error));
   QCOMPARE(restored.library, original.library); // Invalid reads never replace the caller's payload.
   auto future = emptyManifest;
-  future.insert("version", 3);
+  future.insert("version", 4);
   rawArchive(badPath, future, {});
   QVERIFY(!BackupArchive::read(badPath, &restored, &error));
   writeFile(badPath, before.left(before.size() / 2));

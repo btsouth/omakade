@@ -682,6 +682,7 @@ private slots:
     QVERIFY(QDir().mkpath(compatRoot + "/GE-Proton9-25"));
     QVERIFY(QDir().mkpath(compatRoot + "/Proton 9.0"));
     auto makeProton = [&](const QString& dir) {
+      QVERIFY(QDir().mkpath(dir));
       QFile f(dir + "/proton");
       QVERIFY(f.open(QIODevice::WriteOnly));
       f.write("#!/bin/sh\n");
@@ -689,14 +690,42 @@ private slots:
       QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                QFileDevice::ExeOwner));
     };
+    makeProton(compatRoot + "/GE-Proton9-9");
     makeProton(compatRoot + "/GE-Proton9-25");
+    makeProton(compatRoot + "/GE-Proton10-1");
     makeProton(compatRoot + "/Proton 9.0");
     const auto runners = GamingTools::discoveredProtonRunners({compatRoot});
-    QCOMPARE(runners.size(), 2);
-    QCOMPARE(runners.first().name, QStringLiteral("GE-Proton9-25"));
+    QCOMPARE(runners.size(), 4);
+    QCOMPARE(runners.at(0).name, QStringLiteral("GE-Proton10-1"));
+    QCOMPARE(runners.at(1).name, QStringLiteral("GE-Proton9-25"));
+    QCOMPARE(runners.at(2).name, QStringLiteral("GE-Proton9-9"));
+    QCOMPARE(runners.at(3).name, QStringLiteral("Proton 9.0"));
     QCOMPARE(GamingTools::resolveProtonRunner(QStringLiteral("GE-Proton9-25"), {compatRoot}),
              QFileInfo(compatRoot + "/GE-Proton9-25").canonicalFilePath());
     QVERIFY(GamingTools::resolveProtonRunner(QStringLiteral("../evil"), {compatRoot}).isEmpty());
+
+    // 3b. Custom env overrides inner `env GAMEID=... umu-run` defaults, and Steam launch options
+    // insert `env` after Gamescope `--` when custom env vars are present.
+    {
+      GamingTools::Plan envPlan;
+      envPlan.customEnv = {{QStringLiteral("GAMEID"), QStringLiteral("umu-custom")},
+                           {QStringLiteral("DXVK_HUD"), QStringLiteral("fps")}};
+      const LaunchCommand gogCmd{QStringLiteral("env"),
+                                 {QStringLiteral("GAMEID=umu-default"), QStringLiteral("umu-run"),
+                                  QStringLiteral("/games/gog/start.exe")}};
+      const auto wrappedGog = GamingTools::wrap(gogCmd, QProcessEnvironment{}, envPlan, {}, {});
+      QCOMPARE(wrappedGog.command.program, QStringLiteral("env"));
+      QVERIFY(!wrappedGog.command.arguments.contains(QStringLiteral("GAMEID=umu-default")));
+      QVERIFY(wrappedGog.command.arguments.contains(QStringLiteral("GAMEID=umu-custom")));
+      QVERIFY(wrappedGog.command.arguments.contains(QStringLiteral("DXVK_HUD=fps")));
+
+      GamingTools::Choices steamChoices;
+      steamChoices.gamescope = QStringLiteral("on");
+      steamChoices.customEnv = {{QStringLiteral("DRI_PRIME"), QStringLiteral("1")}};
+      const QString steamLine =
+          GamingTools::steamLaunchOptions({true, true, true}, steamChoices, {1920, 1080, 60, false});
+      QVERIFY(steamLine.contains(QStringLiteral("-- env DRI_PRIME=1")));
+    }
 
     // 4. Backup v3 persists advanced fields, strips sensitive env keys on export,
     // and flags dangerous env overrides in BackupManager::describe().
@@ -733,6 +762,15 @@ private slots:
     QVERIFY(exportedEnv.contains(QStringLiteral("LD_PRELOAD")));
     QVERIFY(!exportedEnv.contains(QStringLiteral("GAME_AUTH_TOKEN")));
     QVERIFY(!exportedEnv.contains(QStringLiteral("secret")));
+
+    // Private local recovery capture keeps complete env values (undo must not lose tokens).
+    BackupPayload localRecovery;
+    QVERIFY2(BackupSnapshot::capture(srcDb, {}, &localRecovery, &error, /*redactSensitiveEnv=*/false),
+             qPrintable(error));
+    const QString localEnv =
+        localRecovery.library.value("launch_tools").toArray().first().toObject().value("custom_env_json").toString();
+    QVERIFY(localEnv.contains(QStringLiteral("GAME_AUTH_TOKEN")));
+    QVERIFY(localEnv.contains(QStringLiteral("secret")));
 
     const QString archive = m_temp.filePath("v3.omakade-backup");
     QVERIFY2(BackupArchive::write(archive, snapshot, &error), qPrintable(error));

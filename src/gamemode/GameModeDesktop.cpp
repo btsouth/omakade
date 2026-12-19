@@ -7,7 +7,9 @@
 #include <QFileInfo>
 #include <QThread>
 #include <csignal>
+#include <fcntl.h>
 #include <limits>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <QJsonArray>
@@ -967,6 +969,12 @@ bool PowerProfilesGameModePower::onAcPower(bool* onAc, QString* error) {
 }
 
 bool PowerProfilesGameModePower::holdPerformance(GameModePowerHold* hold, QString* error) {
+  return holdPerformanceWithHandshake(hold, {}, error);
+}
+
+bool PowerProfilesGameModePower::holdPerformanceWithHandshake(
+    GameModePowerHold* hold, const std::function<bool(const GameModePowerHold&)>& beforeAcquire,
+    QString* error) {
   if (!hold) {
     setError(error, QStringLiteral("Invalid power hold destination."));
     return false;
@@ -978,31 +986,86 @@ bool PowerProfilesGameModePower::holdPerformance(GameModePowerHold* hold, QStrin
     setError(error, QStringLiteral("powerprofilesctl or sleep is unavailable."));
     return false;
   }
-  QProcess proc;
-  proc.setProgram(ctl);
-  proc.setArguments({QStringLiteral("launch"), QStringLiteral("--profile"),
-                     QStringLiteral("performance"), QStringLiteral("--reason"),
-                     QStringLiteral("Omakade Game Mode"), QStringLiteral("--appid"),
-                     QStringLiteral("omakade"), sleepBin, QStringLiteral("infinity")});
-  proc.setStandardInputFile(QProcess::nullDevice());
-  proc.setStandardOutputFile(QProcess::nullDevice());
-  proc.setStandardErrorFile(QProcess::nullDevice());
-  qint64 pid = 0;
-  if (!proc.startDetached(&pid) || pid <= 0) {
-    setError(error, QStringLiteral("Could not start power profile hold."));
+  const QByteArray ctlBytes = QFile::encodeName(ctl);
+  const QByteArray sleepBytes = QFile::encodeName(sleepBin);
+  int gatePipe[2]{-1, -1};
+  if (::pipe2(gatePipe, O_CLOEXEC) != 0) {
+    setError(error, QStringLiteral("Could not create power hold handshake pipe."));
     return false;
   }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(gatePipe[0]);
+    ::close(gatePipe[1]);
+    setError(error, QStringLiteral("Could not fork power profile hold helper."));
+    return false;
+  }
+  if (pid == 0) {
+    // Child waits for parent to persist `(pid, procStart)` in the journal before exec'ing
+    // `powerprofilesctl launch`. If parent aborts or crashes, EOF exits cleanly without
+    // ever acquiring the profile.
+    ::close(gatePipe[1]);
+    (void)::setsid();
+    const int devNull = ::open("/dev/null", O_RDWR);
+    if (devNull >= 0) {
+      ::dup2(devNull, STDIN_FILENO);
+      ::dup2(devNull, STDOUT_FILENO);
+      ::dup2(devNull, STDERR_FILENO);
+      if (devNull > STDERR_FILENO) ::close(devNull);
+    }
+    char token = 0;
+    const ssize_t n = ::read(gatePipe[0], &token, 1);
+    ::close(gatePipe[0]);
+    if (n != 1 || token != 'G') ::_exit(0);
+    char* const argv[] = {
+        const_cast<char*>(ctlBytes.constData()),
+        const_cast<char*>("launch"),
+        const_cast<char*>("--profile"),
+        const_cast<char*>("performance"),
+        const_cast<char*>("--reason"),
+        const_cast<char*>("Omakade Game Mode"),
+        const_cast<char*>("--appid"),
+        const_cast<char*>("omakade"),
+        const_cast<char*>(sleepBytes.constData()),
+        const_cast<char*>("infinity"),
+        nullptr,
+    };
+    ::execv(ctlBytes.constData(), argv);
+    ::_exit(127);
+  }
+
+  ::close(gatePipe[0]);
   qint64 start = -1;
   for (int attempt = 0; attempt < 10 && start < 0; ++attempt) {
     start = procStartForPid(pid);
-    if (start < 0) QThread::msleep(10);
+    if (start < 0) QThread::msleep(5);
   }
   if (start < 0 || !ProcFs::processAlive(pid, start)) {
+    ::close(gatePipe[1]);
+    int status = 0;
+    (void)::waitpid(pid, &status, WNOHANG);
     setError(error, QStringLiteral("Power profile hold exited before starting."));
     return false;
   }
-  hold->pid = pid;
-  hold->procStart = start;
+  const GameModePowerHold candidate{static_cast<qint64>(pid), start};
+  if (beforeAcquire && !beforeAcquire(candidate)) {
+    ::close(gatePipe[1]);
+    int status = 0;
+    (void)::waitpid(pid, &status, 0);
+    setError(error, QStringLiteral("Recovery state could not be saved before acquiring hold."));
+    return false;
+  }
+  const char go = 'G';
+  const ssize_t wrote = ::write(gatePipe[1], &go, 1);
+  ::close(gatePipe[1]);
+  if (wrote != 1) {
+    (void)::kill(pid, SIGTERM);
+    int status = 0;
+    (void)::waitpid(pid, &status, 0);
+    setError(error, QStringLiteral("Could not release power hold handshake."));
+    return false;
+  }
+  *hold = candidate;
   return true;
 }
 

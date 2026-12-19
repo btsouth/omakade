@@ -3,6 +3,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <functional>
 
 // The pieces of the desktop Game Mode touches, behind interfaces so the session logic
 // can be exercised without a compositor, a sound server, or a shell.
@@ -278,6 +279,19 @@ public:
   // Sets `onAc` to true when running on mains/AC power or on a desktop with no battery.
   [[nodiscard]] virtual bool onAcPower(bool* onAc, QString* error = nullptr) = 0;
   virtual bool holdPerformance(GameModePowerHold* hold, QString* error = nullptr) = 0;
+  // Starts the hold behind a write-before-acquire handshake so the caller can persist
+  // `(pid, procStart)` to the recovery journal before the profile hold is acquired.
+  virtual bool holdPerformanceWithHandshake(
+      GameModePowerHold* hold, const std::function<bool(const GameModePowerHold&)>& beforeAcquire,
+      QString* error = nullptr) {
+    if (!holdPerformance(hold, error)) return false;
+    if (beforeAcquire && !beforeAcquire(*hold)) {
+      (void)releaseHold(*hold);
+      *hold = {};
+      return false;
+    }
+    return true;
+  }
   virtual bool releaseHold(const GameModePowerHold& hold, QString* error = nullptr) = 0;
 };
 

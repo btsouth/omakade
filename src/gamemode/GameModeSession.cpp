@@ -45,6 +45,17 @@ GameModeSession::GameModeSession(GameModeCompositor* compositor, GameModeAudio* 
   m_steamHoldTimer.setInterval(3 * 60 * 1000);
   m_steamHoldTimer.setSingleShot(true);
   connect(&m_steamHoldTimer, &QTimer::timeout, this, [this] { endSteamHold(true); });
+  m_powerPollTimer.setInterval(10000);
+  connect(&m_powerPollTimer, &QTimer::timeout, this, [this] {
+    if (m_shuttingDown || m_busy || !m_active || m_parked || m_inPlace ||
+        m_powerSyncFuture.isRunning()) {
+      return;
+    }
+    const GameModeSettings settings = m_settings;
+    m_powerSyncFuture = QtConcurrent::run([this, settings] {
+      m_controller.syncPowerHold(settings);
+    });
+  });
   connect(&m_parkTimer, &QTimer::timeout, this, &GameModeSession::refreshParked);
   connect(&m_workspaceWatcher, &QFutureWatcher<GameModeWorkspaceWindows>::finished, this, [this] {
     const GameModeWorkspaceWindows windows = m_workspaceWatcher.result();
@@ -56,6 +67,8 @@ GameModeSession::GameModeSession(GameModeCompositor* compositor, GameModeAudio* 
 }
 
 GameModeSession::~GameModeSession() {
+  m_powerPollTimer.stop();
+  m_powerSyncFuture.waitForFinished();
   m_refreshWatcher.waitForFinished();
   m_changeWatcher.waitForFinished();
   m_focusFuture.waitForFinished();
@@ -571,6 +584,8 @@ void GameModeSession::refreshParked() {
 }
 
 void GameModeSession::startChange() {
+  m_powerPollTimer.stop();
+  m_powerSyncFuture.waitForFinished();
   const bool starting = m_change == Change::Enter || m_change == Change::Resume;
   m_changePending = m_refreshRunning && (!starting || m_refreshRecovering);
   if (m_changePending) return;
@@ -696,6 +711,12 @@ void GameModeSession::finishChange() {
   if (notify) emit stateChanged();
   if (m_parked) m_parkTimer.start();
   else m_parkTimer.stop();
+  if (m_active && !m_parked && !m_inPlace && m_settings.performanceProfile &&
+      !m_settings.performanceProfileOnBattery) {
+    m_powerPollTimer.start();
+  } else {
+    m_powerPollTimer.stop();
+  }
 
   if (!m_active && (m_change == Change::Enter || m_change == Change::Resume))
     emit preparationCancelled();
@@ -750,6 +771,8 @@ void GameModeSession::shutdown() {
   m_busy = true;
   m_parkTimer.stop();
   m_steamHoldTimer.stop();
+  m_powerPollTimer.stop();
+  m_powerSyncFuture.waitForFinished();
   m_refreshWatcher.waitForFinished();
   m_changeWatcher.waitForFinished();
   m_focusFuture.waitForFinished();

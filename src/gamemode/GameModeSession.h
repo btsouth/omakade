@@ -246,6 +246,10 @@ private:
   std::function<SteamStart()> m_startSteam;
   // Ends holding Steam's windows if no launch has taken over by then.
   QTimer m_steamHoldTimer;
+  // Polls AC/battery power changes during an active session so unplugging releases an
+  // AC-only performance hold and plugging back in re-acquires it.
+  QTimer m_powerPollTimer;
+  QFuture<void> m_powerSyncFuture;
   bool m_steamHolding = false;
   // Windows already held when Steam started, which are not Steam's to bring back.
   QStringList m_heldBeforeSteam;

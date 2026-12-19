@@ -293,7 +293,8 @@ bool BackupRecovery::restore(bool undoRequested, QString* error) {
     before.createdAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
     before.settings = settings.backupSettings();
     if (QFileInfo::exists(m_paths.database) &&
-        !BackupSnapshot::capture(m_paths.database, before.settings, &before, error)) {
+        !BackupSnapshot::capture(m_paths.database, before.settings, &before, error,
+                                 /*redactSensitiveEnv=*/false)) {
       // An unreadable library would otherwise block the restore that repairs it.
       // Keep its exact bytes for undo and rebuild it from the backup instead.
       QJsonObject copies;

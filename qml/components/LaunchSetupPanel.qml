@@ -95,6 +95,7 @@ ColumnLayout {
             installation: root.installation
             uiScale: root.uiScale
             flatpak: root.plan.flatpak !== undefined ? root.plan.flatpak === true : root.installation.flatpak === true
+            onTextEntryRequested: (target, title, password, placeholder) => root.textEntryRequested(target, title, password, placeholder)
         }
         GlassButton { id: copyLaunchDetailsButton; objectName: "copyLaunchDetailsButton"; text: "COPY LAUNCH DETAILS"; compact: true; onClicked: Launcher.copyLaunchDetails(root.installation) }
         Text { Layout.fillWidth: true; wrapMode: Text.Wrap; text: Launcher.lastError; visible: text.length>0; color: Theme.mutedText }

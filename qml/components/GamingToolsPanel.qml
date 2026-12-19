@@ -13,37 +13,61 @@ ColumnLayout {
     // The game runs from a Flatpak emulator, where GameMode and the overlay may not reach it.
     property bool flatpak: false
     property int revision: 0
+    signal textEntryRequested(var target, string title, bool password, string placeholder)
     readonly property var tools: { const update = revision; return Launcher.gamingTools(installation) }
     readonly property var choiceValues: ["", "on", "off"]
-    readonly property var resPresets: [
+    readonly property var baseResPresets: [
         { label: "Native display", w: 0, h: 0 },
         { label: "720p (1280x720)", w: 1280, h: 720 },
         { label: "900p (1600x900)", w: 1600, h: 900 },
         { label: "1080p (1920x1080)", w: 1920, h: 1080 },
         { label: "1440p (2560x1440)", w: 2560, h: 1440 }
     ]
+    property var resPresets: baseResPresets
     readonly property var scalerValues: ["", "auto", "integer", "fit", "fill", "stretch"]
     readonly property var scalerLabels: ["Default", "Auto", "Integer", "Fit", "Fill", "Stretch"]
     readonly property var filterValues: ["", "linear", "nearest", "fsr", "nis", "pixel", "sgsr"]
     readonly property var filterLabels: ["Default", "Linear", "Nearest", "FSR", "NIS", "Pixel", "SGSR"]
-    readonly property var fpsValues: [0, 30, 40, 45, 60, 90, 120, 144]
-    readonly property var fpsLabels: ["Off", "30 FPS", "40 FPS", "45 FPS", "60 FPS", "90 FPS", "120 FPS", "144 FPS"]
+    readonly property var baseFpsValues: [0, 30, 40, 45, 60, 90, 120, 144]
+    property var fpsValues: baseFpsValues
+    property var fpsLabels: ["Off", "30 FPS", "40 FPS", "45 FPS", "60 FPS", "90 FPS", "120 FPS", "144 FPS"]
+    property var protonRunnerValues: [""]
+    property var protonRunnerLabels: ["Automatic"]
+    property var savedCustomArgs: []
+    property bool customArgsDirty: false
+    property var savedCustomEnv: []
+    property bool customEnvDirty: false
     readonly property string scope: tools.scope || "none"
     readonly property bool editable: scope === "omakade" || scope === "steam"
     property bool populating: false
     visible: scope !== "none"
     spacing: 8
 
+    function formatArgs(list) {
+        if (!list || !list.length) return ""
+        const parts = []
+        for (let i = 0; i < list.length; ++i) {
+            const arg = String(list[i] || "")
+            if (arg.length === 0 || /[\s"\\]/.test(arg)) {
+                parts.push("\"" + arg.replace(/\\/g, "\\\\").replace(/"/g, "\\\"") + "\"")
+            } else {
+                parts.push(arg)
+            }
+        }
+        return parts.join(" ")
+    }
+
     function envEntriesFromText(text) {
         const result = []
         const lines = (text || "").split(/\r?\n/)
         for (let i = 0; i < lines.length; ++i) {
-            const line = lines[i].trim()
-            if (!line) continue
-            const eq = line.indexOf("=")
+            const raw = lines[i]
+            if (raw.trim().length === 0) continue
+            const eq = raw.indexOf("=")
             if (eq <= 0) continue
-            const key = line.slice(0, eq).trim()
-            const val = line.slice(eq + 1)
+            const key = raw.slice(0, eq).trim()
+            // Preserve the value verbatim, including any trailing spaces.
+            const val = raw.slice(eq + 1)
             if (key.length > 0) result.push({ key: key, value: val })
         }
         return result
@@ -59,7 +83,8 @@ ColumnLayout {
     }
 
     function addEnvChip(key, value) {
-        const entries = envEntriesFromText(customEnvField.text)
+        const entries = customEnvDirty ? envEntriesFromText(customEnvField.text)
+                                       : (savedCustomEnv || []).map(function(e) { return { key: e.key, value: e.value } })
         let found = false
         for (let i = 0; i < entries.length; ++i) {
             if (entries[i].key === key) {
@@ -69,6 +94,8 @@ ColumnLayout {
             }
         }
         if (!found) entries.push({ key: key, value: value })
+        savedCustomEnv = entries
+        customEnvDirty = false
         customEnvField.text = envTextFromList(entries)
         save()
     }
@@ -78,42 +105,76 @@ ColumnLayout {
         gameModeChoice.currentIndex = Math.max(0, choiceValues.indexOf(tools.gamemode || ""))
         overlayChoice.currentIndex = Math.max(0, choiceValues.indexOf(tools.mangohud || ""))
         gamescopeChoice.currentIndex = tools.gamescope === "on" ? 1 : 0
-        let resIdx = 0
-        for (let i = 0; i < resPresets.length; ++i) {
-            if (resPresets[i].w === (tools.gamescopeWidth || 0) && resPresets[i].h === (tools.gamescopeHeight || 0)) {
-                resIdx = i
-                break
-            }
+
+        // Preserve any valid saved resolution missing from the preset list.
+        const savedW = tools.gamescopeWidth || 0
+        const savedH = tools.gamescopeHeight || 0
+        const presets = baseResPresets.slice()
+        let resIdx = -1
+        for (let i = 0; i < presets.length; ++i) {
+            if (presets[i].w === savedW && presets[i].h === savedH) { resIdx = i; break }
         }
-        gamescopeResChoice.currentIndex = resIdx
+        if (resIdx < 0 && savedW > 0 && savedH > 0) {
+            presets.push({ label: savedW + "x" + savedH + " (saved)", w: savedW, h: savedH })
+            resIdx = presets.length - 1
+        }
+        resPresets = presets
+        gamescopeResChoice.currentIndex = Math.max(0, resIdx)
+
         gamescopeScalerChoice.currentIndex = Math.max(0, scalerValues.indexOf(tools.gamescopeScaler || ""))
         gamescopeFilterChoice.currentIndex = Math.max(0, filterValues.indexOf(tools.gamescopeFilter || ""))
         gamescopeSharpnessSlider.value = (tools.gamescopeSharpness !== undefined && tools.gamescopeSharpness >= 0) ? tools.gamescopeSharpness : 2
-        const fpsIdx = fpsValues.indexOf(tools.gamescopeFpsLimit || 0)
-        gamescopeFpsChoice.currentIndex = fpsIdx >= 0 ? fpsIdx : 0
+
+        // Preserve any valid saved FPS limit missing from the preset list.
+        const savedFps = tools.gamescopeFpsLimit || 0
+        const fpsVals = baseFpsValues.slice()
+        let fpsIdx = fpsVals.indexOf(savedFps)
+        if (fpsIdx < 0 && savedFps > 0) {
+            fpsVals.push(savedFps)
+            fpsIdx = fpsVals.length - 1
+        }
+        fpsValues = fpsVals
+        fpsLabels = fpsVals.map(function(v) { return v === 0 ? "Off" : (v + " FPS") })
+        gamescopeFpsChoice.currentIndex = Math.max(0, fpsIdx)
+
         gamescopeVrrCheck.checked = tools.gamescopeVrr === true
         gamescopeHdrCheck.checked = tools.gamescopeHdr === true
+
+        // Preserve any saved Proton runner that is currently missing from discovered folders.
         const runners = tools.protonRunners || []
         const selectedRunner = tools.protonRunner || ""
-        const rIdx = selectedRunner.length > 0 ? runners.indexOf(selectedRunner) : -1
-        protonRunnerChoice.currentIndex = rIdx >= 0 ? rIdx + 1 : 0
+        const rVals = [""].concat(runners)
+        const rLabs = ["Automatic"].concat(runners)
+        let rIdx = selectedRunner.length > 0 ? rVals.indexOf(selectedRunner) : 0
+        if (rIdx < 0 && selectedRunner.length > 0) {
+            rVals.push(selectedRunner)
+            rLabs.push(selectedRunner + " (not installed)")
+            rIdx = rVals.length - 1
+        }
+        protonRunnerValues = rVals
+        protonRunnerLabels = rLabs
+        protonRunnerChoice.currentIndex = Math.max(0, rIdx)
+
+        savedCustomArgs = (tools.customArgs || []).slice()
+        savedCustomEnv = (tools.customEnv || []).map(function(e) { return { key: e.key, value: e.value } })
         if (!customArgsField.activeFocus) {
-            customArgsField.text = (tools.customArgs || []).join(" ")
+            customArgsField.text = formatArgs(savedCustomArgs)
+            customArgsDirty = false
         }
         if (!customEnvField.activeFocus) {
-            customEnvField.text = envTextFromList(tools.customEnv || [])
+            customEnvField.text = envTextFromList(savedCustomEnv)
+            customEnvDirty = false
         }
         populating = false
     }
 
     function save() {
         if (populating || !editable) return true
-        const preset = resPresets[Math.max(0, gamescopeResChoice.currentIndex)]
+        const preset = resPresets[Math.max(0, gamescopeResChoice.currentIndex)] || baseResPresets[0]
         const filter = filterValues[Math.max(0, gamescopeFilterChoice.currentIndex)]
-        const runners = tools.protonRunners || []
-        const runnerName = protonRunnerChoice.currentIndex > 0 && protonRunnerChoice.currentIndex <= runners.length
-                           ? runners[protonRunnerChoice.currentIndex - 1]
-                           : ""
+        const runnerName = protonRunnerValues[Math.max(0, protonRunnerChoice.currentIndex)] || ""
+        const argsPayload = customArgsDirty ? customArgsField.text : savedCustomArgs
+        const envPayload = customEnvDirty ? envEntriesFromText(customEnvField.text) : savedCustomEnv
         return Launcher.saveGamingToolsAdvanced(installation, {
             gamemode: choiceValues[gameModeChoice.currentIndex],
             mangohud: choiceValues[overlayChoice.currentIndex],
@@ -126,8 +187,8 @@ ColumnLayout {
             gamescopeFpsLimit: fpsValues[Math.max(0, gamescopeFpsChoice.currentIndex)],
             gamescopeVrr: gamescopeVrrCheck.checked,
             gamescopeHdr: gamescopeHdrCheck.checked,
-            customArgs: customArgsField.text,
-            customEnv: envEntriesFromText(customEnvField.text),
+            customArgs: argsPayload,
+            customEnv: envPayload,
             protonRunner: runnerName
         })
     }
@@ -295,7 +356,7 @@ ColumnLayout {
             objectName: "gamingToolsGamescopeVrr"
             uiScale: root.uiScale
             text: "Adaptive Sync (VRR)"
-            onToggled: root.save()
+            onClicked: root.save()
         }
         ThemedCheckBox {
             id: gamescopeHdrCheck
@@ -303,7 +364,7 @@ ColumnLayout {
             visible: root.tools.hdrCapable === true
             uiScale: root.uiScale
             text: "HDR (--hdr-enabled)"
-            onToggled: root.save()
+            onClicked: root.save()
         }
     }
 
@@ -325,7 +386,7 @@ ColumnLayout {
             objectName: "gamingToolsProtonRunner"
             Layout.fillWidth: true
             uiScale: root.uiScale
-            model: ["Automatic"].concat(root.tools.protonRunners || [])
+            model: root.protonRunnerLabels
             onActivated: root.save()
             Accessible.name: "Proton runner for this game"
         }
@@ -351,6 +412,19 @@ ColumnLayout {
             objectName: "gamingToolsCustomArgs"
             Layout.fillWidth: true
             placeholderText: "Extra launch arguments (e.g. -skipintro --fullscreen)"
+            Accessible.name: "Extra launch arguments"
+            property bool controllerNavigation: TextEntry.keyboardNeeded
+            function acceptInput(event) {
+                if (TextEntry.keyboardNeeded) {
+                    root.textEntryRequested(customArgsField, "LAUNCH ARGUMENTS", false, placeholderText)
+                    event.accepted = true
+                }
+            }
+            function controllerAccept() { acceptInput({ modifiers: Qt.NoModifier, accepted: false }) }
+            Keys.onReturnPressed: event => acceptInput(event)
+            Keys.onEnterPressed: event => acceptInput(event)
+            onTextEdited: root.customArgsDirty = true
+            onTextChanged: if (!root.populating) root.customArgsDirty = true
             onEditingFinished: root.save()
         }
 
@@ -360,10 +434,22 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: Math.round(64 * root.uiScale)
             placeholderText: "Environment variables, one KEY=VALUE per line"
+            Accessible.name: "Environment variables"
+            property bool controllerNavigation: TextEntry.keyboardNeeded
+            function acceptInput(event) {
+                if (TextEntry.keyboardNeeded) {
+                    root.textEntryRequested(customEnvField, "ENVIRONMENT VARIABLES", false, placeholderText)
+                    event.accepted = true
+                }
+            }
+            function controllerAccept() { acceptInput({ modifiers: Qt.NoModifier, accepted: false }) }
+            Keys.onReturnPressed: event => acceptInput(event)
+            Keys.onEnterPressed: event => acceptInput(event)
             font.family: "monospace"
             font.pixelSize: UiMetrics.supporting * root.uiScale
             wrapMode: TextEdit.Wrap
-            onActiveFocusChanged: if (!activeFocus) root.save()
+            onTextChanged: if (!root.populating) root.customEnvDirty = true
+            onActiveFocusChanged: if (!activeFocus && root.customEnvDirty) root.save()
         }
 
         Flow {

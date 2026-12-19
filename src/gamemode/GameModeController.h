@@ -157,6 +157,11 @@ public:
   // Undoes a session left behind by a process that is gone. A no-op without one.
   [[nodiscard]] Result recover();
 
+  // Synchronizes the active performance power hold with current AC/battery power state
+  // (releases the hold if unplugged while performanceProfileOnBattery is false, and
+  // re-acquires it when plugged back in).
+  void syncPowerHold(const GameModeSettings& settings);
+
   [[nodiscard]] bool active() const { return m_active; }
   [[nodiscard]] bool parked() const { return m_parked; }
   [[nodiscard]] GameModePhase phase() const {
