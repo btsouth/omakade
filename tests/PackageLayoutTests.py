@@ -3,6 +3,7 @@
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,8 @@ import unittest
 from pathlib import Path
 
 CMAKE, BUILD, VERSION, LIBDIR, DATADIR, BINDIR, SOURCE, NM, HARNESS_OBJECTS = sys.argv[1:10]
-del sys.argv[1:10]
+OBJDUMP = sys.argv[10] if len(sys.argv) > 10 and sys.argv[10] else (shutil.which("objdump") or "")
+del sys.argv[1:]
 
 LINK = re.compile(r"\]\(<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\)|<img\s[^>]*src=\"([^\"]+)\"|^\[[^\]]+\]:\s*(\S+)",
                   re.MULTILINE)
@@ -158,6 +160,48 @@ class PackageLayoutTests(unittest.TestCase):
                    if len(fields) == 3 and fields[1] in "TtDdBbRr" and not shared.search(fields[2])}
         self.assertNotEqual(harness, set())
         self.assertEqual(sorted(harness.intersection(app)), [])
+
+    def test_background_binaries_keep_minimal_needed_libraries(self) -> None:
+        self.assertTrue(OBJDUMP, "the toolchain has no objdump to inspect DT_NEEDED")
+
+        def needed(binary: Path) -> list[str]:
+            out = subprocess.run([OBJDUMP, "-p", str(binary)],
+                                 check=True, capture_output=True, text=True).stdout
+            return re.findall(r"^\s*NEEDED\s+(\S+)\s*$", out, re.MULTILINE)
+
+        def is_base_runtime(lib: str) -> bool:
+            return (
+                lib in {"libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6",
+                        "libpthread.so.0", "libdl.so.2", "librt.so.1", "libatomic.so.1"}
+                or lib.startswith("ld-linux")
+            )
+
+        # Keep omakade-sessiond free of heavy GUI, compositor, input, archive, crypto and
+        # secret-store libraries; Qt6Gui/Qt6Network remain only via GuideArt in omakade_guide_resident.
+        sessiond_allowed = {
+            "libQt6Core.so.6", "libQt6Gui.so.6", "libQt6Network.so.6",
+            "libQt6Sql.so.6", "libQt6Concurrent.so.6",
+        }
+        button_allowed = {"libQt6Core.so.6", "libQt6Network.so.6"}
+        guard_allowed = {
+            "libQt6Core.so.6", "libQt6Gui.so.6", "libQt6Network.so.6",
+            "libQt6Sql.so.6", "libQt6Concurrent.so.6",
+        }
+
+        expectations = {
+            "omakade-sessiond": sessiond_allowed,
+            "omakade-guide-button": button_allowed,
+            "omakade-guide-guard": guard_allowed,
+        }
+        forbidden_tokens = ("Qt6Quick", "Qt6Qml", "LayerShellQt", "SDL3", "secret",
+                            "zip", "zstd", "crypto", "ssl", "wayland", "X11")
+        for name, allowed in expectations.items():
+            libs = needed(self.prefix / "bin" / name)
+            self.assertTrue(libs, f"{name} reported no DT_NEEDED entries")
+            unexpected = [lib for lib in libs if not is_base_runtime(lib) and lib not in allowed]
+            self.assertEqual(unexpected, [], f"{name} linked unexpected libraries: {unexpected}")
+            forbidden = [lib for lib in libs if any(tok in lib for tok in forbidden_tokens)]
+            self.assertEqual(forbidden, [], f"{name} linked forbidden libraries: {forbidden}")
 
     def test_installed_documentation_names_no_private_machines(self) -> None:
         docs = self.prefix / DATADIR / "doc" / "omakade"
