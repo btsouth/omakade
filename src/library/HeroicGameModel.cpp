@@ -275,6 +275,10 @@ void HeroicGameModel::loadDatabase() {
                             .flatpak = query.value(7).toBool(),
                             .installed = query.value(12).toBool(),
                             .libraryRoots = libraryRoots};
+    if (m_playSessions != nullptr && !record.installPath.isEmpty()) {
+      m_playSessions->observeImportedPlaytime(record.installPath,
+                                              qint64(record.playtimeMinutes) * 60);
+    }
     loaded.append({.heroic = record,
                    .favorite = query.value(8).toBool(),
                    .hidden = query.value(9).toBool(),
@@ -480,12 +484,23 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
 void HeroicGameModel::setPlaySessions(PlaySessionStore* playSessions) {
   m_playSessions = playSessions;
   if (!m_playSessions) return;
+  for (const Game& game : m_games) {
+    if (!game.heroic.installPath.isEmpty()) {
+      m_playSessions->observeImportedPlaytime(game.heroic.installPath,
+                                              qint64(game.heroic.playtimeMinutes) * 60);
+    }
+  }
   connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
     if (m_games.isEmpty()) return;
     emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
                      {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
                       GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
   });
+  if (!m_games.isEmpty()) {
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  }
 }
 
 QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {

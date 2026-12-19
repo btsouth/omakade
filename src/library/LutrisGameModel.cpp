@@ -113,6 +113,11 @@ void LutrisGameModel::loadDatabase() {
                             .lastPlayed = query.value(7).toLongLong(),
                             .playtimeMinutes = query.value(8).toInt(),
                             .flatpak = query.value(10).toBool()};
+    const QString historyKey =
+        !record.installPath.isEmpty() ? record.installPath : record.winePrefix;
+    if (m_playSessions != nullptr && !historyKey.isEmpty()) {
+      m_playSessions->observeImportedPlaytime(historyKey, qint64(record.playtimeMinutes) * 60);
+    }
     loaded.append({.lutris = record,
                    .favorite = query.value(11).toBool(),
                    .hidden = query.value(12).toBool(),
@@ -126,8 +131,23 @@ void LutrisGameModel::loadDatabase() {
 
 void LutrisGameModel::setPlaySessions(PlaySessionStore* playSessions) {
   m_playSessions = playSessions;
+  if (m_playSessions != nullptr) {
+    for (const Game& game : m_games) {
+      const QString historyKey =
+          !game.lutris.installPath.isEmpty() ? game.lutris.installPath : game.lutris.winePrefix;
+      if (!historyKey.isEmpty()) {
+        m_playSessions->observeImportedPlaytime(historyKey,
+                                                qint64(game.lutris.playtimeMinutes) * 60);
+      }
+    }
+  }
   connectPlaySessions({GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
                        GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  if (m_playSessions != nullptr && !m_games.isEmpty()) {
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  }
 }
 
 void LutrisGameModel::applyScan(const LutrisScanResult& result) {

@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -102,6 +103,20 @@ bool isSafeMatchRoot(const QString& path) {
       QStringLiteral("/usr/bin"), QStringLiteral("/usr/local"), QStringLiteral("/usr/local/bin"),
   };
   if (kSystemRoots.contains(clean)) return false;
+  static const QStringList kSystemSubtreePrefixes = {
+      QStringLiteral("/bin/"),         QStringLiteral("/sbin/"),
+      QStringLiteral("/usr/bin/"),     QStringLiteral("/usr/sbin/"),
+      QStringLiteral("/usr/local/bin/"), QStringLiteral("/usr/local/sbin/"),
+      QStringLiteral("/lib/"),         QStringLiteral("/lib64/"),
+      QStringLiteral("/usr/lib/"),     QStringLiteral("/usr/lib64/"),
+      QStringLiteral("/usr/libexec/"), QStringLiteral("/usr/share/"),
+      QStringLiteral("/etc/"),         QStringLiteral("/proc/"),
+      QStringLiteral("/sys/"),         QStringLiteral("/dev/"),
+      QStringLiteral("/var/"),
+  };
+  for (const QString& prefix : kSystemSubtreePrefixes) {
+    if (clean.startsWith(prefix)) return false;
+  }
   if (!home.isEmpty()) {
     if (clean == home || clean == home + QStringLiteral("/.wine") ||
         clean == home + QStringLiteral("/Games") ||
@@ -187,6 +202,8 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
           .title = q.value(1).toString(),
           .installPath = dir,
           .executablePath = {},
+          .extraExecutables = {},
+          .launchArguments = {},
           .winePrefix = q.value(3).toString(),
       });
     }
@@ -211,6 +228,8 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
           .title = q.value(0).toString(),
           .installPath = dir,
           .executablePath = {},
+          .extraExecutables = {},
+          .launchArguments = {},
           .winePrefix = prefix,
       });
     }
@@ -236,6 +255,8 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
           .title = q.value(0).toString(),
           .installPath = parentDir,
           .executablePath = exe,
+          .extraExecutables = {},
+          .launchArguments = {},
           .winePrefix = prefix,
       });
     }
@@ -258,6 +279,8 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
           .title = q.value(0).toString(),
           .installPath = dir,
           .executablePath = {},
+          .extraExecutables = {},
+          .launchArguments = {},
           .winePrefix = prefix,
       });
     }
@@ -274,6 +297,11 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
       const QJsonObject obj = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
       const QString exe = obj.value(QStringLiteral("executable")).toString();
       const QString workDir = obj.value(QStringLiteral("directory")).toString();
+      QStringList args;
+      for (const QJsonValue& v : obj.value(QStringLiteral("arguments")).toArray()) {
+        const QString s = v.toString();
+        if (!s.isEmpty()) args.append(s);
+      }
       if (id.isEmpty() || exe.isEmpty()) continue;
       records.append({
           .source = QStringLiteral("Manual"),
@@ -281,6 +309,8 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
           .title = obj.value(QStringLiteral("title")).toString(id),
           .installPath = workDir,
           .executablePath = exe,
+          .extraExecutables = {},
+          .launchArguments = args,
           .winePrefix = {},
       });
     }
@@ -298,16 +328,45 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
       const QJsonObject obj = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
       const QString title = obj.value(QStringLiteral("title")).toString();
       const QString path = obj.value(QStringLiteral("path")).toString();
+      const QString directory = obj.value(QStringLiteral("directory")).toString();
       const QString exe = obj.value(QStringLiteral("executable")).toString(
           obj.value(QStringLiteral("executablePath")).toString());
+      QStringList extraExes;
+      for (const QJsonValue& v : obj.value(QStringLiteral("matchExecutables")).toArray()) {
+        const QString s = v.toString();
+        if (!s.isEmpty()) extraExes.append(s);
+      }
+      QStringList args;
+      for (const QJsonValue& v : obj.value(QStringLiteral("arguments")).toArray()) {
+        const QString s = v.toString();
+        if (!s.isEmpty()) args.append(s);
+      }
+      // For Ports, `path` often holds the desktop entry's executable (which may be a wrapper
+      // script or `/bin/bash`). Prefer `directory` as the folder root, or only use `path` when
+      // it is actually a directory distinct from the executable.
+      QString installDir = path;
+      if (source == QLatin1String("Ports")) {
+        if (!directory.isEmpty()) {
+          installDir = directory;
+        } else if (!path.isEmpty() && path != exe &&
+                   (!QFileInfo::exists(path) || QFileInfo(path).isDir())) {
+          installDir = path;
+        } else {
+          installDir.clear();
+        }
+      }
       const QString sessionKey = keyById ? id : (!path.isEmpty() ? path : id);
-      if (sessionKey.isEmpty() || (exe.isEmpty() && path.isEmpty())) continue;
+      if (sessionKey.isEmpty() || (exe.isEmpty() && extraExes.isEmpty() && installDir.isEmpty())) {
+        continue;
+      }
       records.append({
           .source = source,
           .sessionKey = sessionKey,
           .title = title.isEmpty() ? id : title,
-          .installPath = path,
+          .installPath = installDir,
           .executablePath = exe,
+          .extraExecutables = extraExes,
+          .launchArguments = args,
           .winePrefix = {},
       });
     }
@@ -338,42 +397,6 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
                                      const QSet<qint64>& claimedPids) {
   if (processes.isEmpty() || records.isEmpty()) return {};
 
-  struct Prepared {
-    const Record* record = nullptr;
-    QString canonicalExe;
-    QString canonicalInstall;
-    QString normalizedPrefix;
-  };
-  QVector<Prepared> prepared;
-  prepared.reserve(records.size());
-  QHash<QString, int> prefixCounts;
-  QHash<QString, int> exeCounts;
-  for (const Record& rec : records) {
-    Prepared item;
-    item.record = &rec;
-    if (!rec.executablePath.isEmpty()) {
-      const QString exe = cleanCanonical(rec.executablePath);
-      if (!exe.isEmpty() && exe.startsWith(QLatin1Char('/'))) {
-        item.canonicalExe = exe;
-        exeCounts[exe] += 1;
-      }
-    }
-    if (isSafeMatchRoot(rec.installPath)) {
-      item.canonicalInstall = cleanCanonical(rec.installPath);
-    }
-    if (!rec.winePrefix.isEmpty()) {
-      const QString norm = normalizePrefix(rec.winePrefix);
-      if (isSafeMatchRoot(norm)) {
-        item.normalizedPrefix = norm;
-        prefixCounts[norm] += 1;
-      }
-    }
-    if (!item.canonicalExe.isEmpty() || !item.canonicalInstall.isEmpty() ||
-        !item.normalizedPrefix.isEmpty()) {
-      prepared.append(std::move(item));
-    }
-  }
-
   const auto isSharedInterpreterOrRunner = [](const QString& executablePath) -> bool {
     const QString name = QFileInfo(executablePath).fileName().toLower();
     static const QRegularExpression shared(QStringLiteral(
@@ -383,6 +406,83 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
         "mangohud|gamescope|bottles-cli|heroic|lutris|faugus-launcher|kyty_emulator)$"));
     return shared.match(name).hasMatch();
   };
+
+  struct Prepared {
+    const Record* record = nullptr;
+    QStringList canonicalExes;
+    QString launchExe;
+    QString canonicalInstall;
+    QStringList declaredArgPaths;
+    QString normalizedPrefix;
+  };
+  QVector<Prepared> prepared;
+  prepared.reserve(records.size());
+  QHash<QString, int> prefixCounts;
+  QHash<QString, int> exeCounts;
+  QHash<QString, int> argPathCounts;
+  for (const Record& rec : records) {
+    Prepared item;
+    item.record = &rec;
+    const auto addCandidateExe = [&](const QString& rawExe) {
+      if (rawExe.isEmpty()) return;
+      const QString exe = cleanCanonical(rawExe);
+      if (exe.isEmpty() || !exe.startsWith(QLatin1Char('/')) || isSharedInterpreterOrRunner(exe)) {
+        return;
+      }
+      if (!item.canonicalExes.contains(exe)) {
+        item.canonicalExes.append(exe);
+        exeCounts[exe] += 1;
+      }
+    };
+    if (!rec.executablePath.isEmpty()) {
+      const QString exe = cleanCanonical(rec.executablePath);
+      if (!exe.isEmpty() && exe.startsWith(QLatin1Char('/'))) {
+        item.launchExe = exe;
+      }
+      addCandidateExe(rec.executablePath);
+    }
+    for (const QString& extra : rec.extraExecutables) {
+      addCandidateExe(extra);
+    }
+    if (!rec.installPath.isEmpty() && isSafeMatchRoot(rec.installPath) &&
+        !isSharedInterpreterOrRunner(rec.installPath)) {
+      const QString cleanedInstall = cleanCanonical(rec.installPath);
+      const bool existsAsNonDir =
+          QFileInfo::exists(cleanedInstall) && !QFileInfo(cleanedInstall).isDir();
+      const bool sameAsLaunchExe = !item.launchExe.isEmpty() && cleanedInstall == item.launchExe;
+      if (!existsAsNonDir && !sameAsLaunchExe) {
+        item.canonicalInstall = cleanedInstall;
+      }
+    }
+    for (const QString& rawArg : rec.launchArguments) {
+      const QString trimmed = rawArg.trimmed();
+      if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('-'))) continue;
+      QString resolved;
+      if (trimmed.startsWith(QLatin1Char('/')) || trimmed.startsWith(QStringLiteral("~/"))) {
+        resolved = cleanCanonical(trimmed);
+      } else if (!rec.installPath.isEmpty() &&
+                 (trimmed.contains(QLatin1Char('/')) || trimmed.contains(QLatin1Char('.')))) {
+        resolved = cleanCanonical(QDir(rec.installPath).filePath(trimmed));
+      }
+      if (!resolved.isEmpty() && isSafeMatchRoot(resolved) &&
+          !item.declaredArgPaths.contains(resolved)) {
+        item.declaredArgPaths.append(resolved);
+        argPathCounts[resolved] += 1;
+      }
+    }
+    if (!rec.winePrefix.isEmpty()) {
+      const QString norm = normalizePrefix(rec.winePrefix);
+      if (isSafeMatchRoot(norm)) {
+        item.normalizedPrefix = norm;
+        prefixCounts[norm] += 1;
+      }
+    }
+    if (!item.canonicalExes.isEmpty() || !item.canonicalInstall.isEmpty() ||
+        !item.declaredArgPaths.isEmpty() || !item.normalizedPrefix.isEmpty()) {
+      prepared.append(std::move(item));
+    }
+  }
+
   const auto isWineOrLauncherHelper = [](const ProcessSnapshot& process,
                                          const QString& winUnixPath) -> bool {
     const QString commLower = process.comm.toLower();
@@ -415,56 +515,75 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
 
     const Record* winner = nullptr;
 
-    // 1. Unique exact executable match (native or Wine Windows executable), refusing generic
-    // shells, interpreters, and shared runners as standalone identity evidence.
+    // 1. Unique exact executable match (native, wrapper-discovered Port binary, or Wine
+    // Windows executable), refusing generic shells, interpreters, and shared runners.
     {
       QVector<const Record*> hits;
       for (const Prepared& item : prepared) {
-        if (item.canonicalExe.isEmpty() || exeCounts.value(item.canonicalExe) != 1 ||
-            isSharedInterpreterOrRunner(item.canonicalExe)) {
-          continue;
+        bool matched = false;
+        for (const QString& candidateExe : item.canonicalExes) {
+          if (exeCounts.value(candidateExe) != 1) continue;
+          if ((!exePath.isEmpty() && exePath == candidateExe) ||
+              (!winUnixPath.isEmpty() &&
+               winUnixPath.compare(candidateExe, Qt::CaseInsensitive) == 0)) {
+            matched = true;
+            break;
+          }
         }
-        if ((!exePath.isEmpty() && exePath == item.canonicalExe) ||
-            (!winUnixPath.isEmpty() &&
-             winUnixPath.compare(item.canonicalExe, Qt::CaseInsensitive) == 0)) {
-          hits.append(item.record);
-        }
+        if (matched) hits.append(item.record);
       }
       if (hits.size() == 1) winner = hits.first();
     }
 
-    // 2. Deepest unique install-directory match (from native exe, Windows program path,
-    // or explicit absolute path argument such as a Kyty content path).
+    // 2. Deepest unique install-directory match (from a non-shared native exe or Windows
+    // program path) or explicit known-command argument match (Kyty emulator running a PS4
+    // content folder, or Manual/Port launcher running its declared script argument).
     if (winner == nullptr) {
       qsizetype bestDepth = -1;
       QVector<const Record*> bestHits;
+      const bool isKytyProc =
+          !exePath.isEmpty() && QFileInfo(exePath).fileName().toLower().contains(QLatin1String("kyty"));
       for (const Prepared& item : prepared) {
-        if (item.canonicalInstall.isEmpty()) continue;
-        const bool nativeHit = !exePath.isEmpty() &&
+        const bool nativeHit = !item.canonicalInstall.isEmpty() && !exePath.isEmpty() &&
+                               !isSharedInterpreterOrRunner(exePath) &&
                                pathWithin(exePath, item.canonicalInstall, Qt::CaseSensitive);
-        const bool winHit = !winUnixPath.isEmpty() &&
+        const bool winHit = !item.canonicalInstall.isEmpty() && !winUnixPath.isEmpty() &&
                             pathWithin(winUnixPath, item.canonicalInstall, Qt::CaseInsensitive);
         bool argHit = false;
-        if (!nativeHit && !winHit &&
-            (item.record->source == QLatin1String("Kyty") ||
-             item.record->source == QLatin1String("Manual") ||
-             item.record->source == QLatin1String("Ports"))) {
-          for (int a = 1; a < process.arguments.size(); ++a) {
-            const QString& arg = process.arguments.at(a);
-            if (!arg.startsWith(QLatin1Char('/'))) continue;
-            const QString cleanedArg = cleanCanonical(arg);
-            if (pathWithin(cleanedArg, item.canonicalInstall, Qt::CaseSensitive)) {
-              argHit = true;
-              break;
+        qsizetype hitDepth = item.canonicalInstall.size();
+        if (!nativeHit && !winHit) {
+          if (item.record->source == QLatin1String("Kyty") && isKytyProc &&
+              !item.canonicalInstall.isEmpty()) {
+            for (int a = 1; a < process.arguments.size(); ++a) {
+              const QString& arg = process.arguments.at(a);
+              if (!arg.startsWith(QLatin1Char('/'))) continue;
+              if (pathWithin(cleanCanonical(arg), item.canonicalInstall, Qt::CaseSensitive)) {
+                argHit = true;
+                break;
+              }
+            }
+          } else if ((item.record->source == QLatin1String("Manual") ||
+                      item.record->source == QLatin1String("Ports")) &&
+                     !item.launchExe.isEmpty() && !exePath.isEmpty() &&
+                     exePath == item.launchExe && !item.declaredArgPaths.isEmpty()) {
+            for (int a = 1; a < process.arguments.size(); ++a) {
+              const QString& arg = process.arguments.at(a);
+              if (!arg.startsWith(QLatin1Char('/'))) continue;
+              const QString cleanedArg = cleanCanonical(arg);
+              if (item.declaredArgPaths.contains(cleanedArg) &&
+                  argPathCounts.value(cleanedArg) == 1) {
+                argHit = true;
+                hitDepth = std::max(hitDepth, cleanedArg.size());
+                break;
+              }
             }
           }
         }
         if (!nativeHit && !winHit && !argHit) continue;
-        const qsizetype depth = item.canonicalInstall.size();
-        if (depth > bestDepth) {
-          bestDepth = depth;
+        if (hitDepth > bestDepth) {
+          bestDepth = hitDepth;
           bestHits = {item.record};
-        } else if (depth == bestDepth) {
+        } else if (hitDepth == bestDepth) {
           bestHits.append(item.record);
         }
       }

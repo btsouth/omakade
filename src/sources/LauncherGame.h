@@ -19,6 +19,9 @@ struct LauncherGameRecord {
   QString executable;
   QStringList arguments;
   QString directory;
+  // Verified game executable paths discovered inside a wrapper script (such as a port's
+  // `exec ./ge007`), preserved so session tracking matches the real game process.
+  QStringList matchExecutables;
   // The desktop entry the command came from, when it came from one.
   QString desktopEntry;
   QString link;

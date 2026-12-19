@@ -112,6 +112,11 @@ void FaugusGameModel::loadDatabase() {
                             .heroPath = query.value(5).toString(),
                             .playtimeSeconds = query.value(6).toLongLong(),
                             .flatpak = query.value(7).toBool()};
+    const QString historyKey =
+        !record.executablePath.isEmpty() ? record.executablePath : record.winePrefix;
+    if (m_playSessions != nullptr && !historyKey.isEmpty()) {
+      m_playSessions->observeImportedPlaytime(historyKey, record.playtimeSeconds);
+    }
     loaded.append({.faugus = record,
                    .favorite = query.value(8).toBool(),
                    .hidden = query.value(9).toBool(),
@@ -125,8 +130,22 @@ void FaugusGameModel::loadDatabase() {
 
 void FaugusGameModel::setPlaySessions(PlaySessionStore* playSessions) {
   m_playSessions = playSessions;
+  if (m_playSessions != nullptr) {
+    for (const Game& game : m_games) {
+      const QString historyKey = !game.faugus.executablePath.isEmpty() ? game.faugus.executablePath
+                                                                       : game.faugus.winePrefix;
+      if (!historyKey.isEmpty()) {
+        m_playSessions->observeImportedPlaytime(historyKey, game.faugus.playtimeSeconds);
+      }
+    }
+  }
   connectPlaySessions({GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
                        GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  if (m_playSessions != nullptr && !m_games.isEmpty()) {
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  }
 }
 
 void FaugusGameModel::applyScan(const FaugusScanResult& result) {

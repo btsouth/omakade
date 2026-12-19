@@ -24,12 +24,14 @@
 namespace LauncherInstalls {
 
 struct Record {
-  QString source;         // "Heroic", "GOG", "Lutris", "Faugus", "Battle.net", "Manual", "Ports", "Kyty"
-  QString sessionKey;     // Stored in play_sessions.game_path (install path, or canonical id for Manual/Ports)
+  QString source;               // "Heroic", "GOG", "Lutris", "Faugus", "Battle.net", "Manual", "Ports", "Kyty"
+  QString sessionKey;           // Stored in play_sessions.game_path (install path, or canonical id for Manual/Ports)
   QString title;
-  QString installPath;    // Game directory (for install-folder containment checks)
-  QString executablePath; // Exact executable when known (Manual, Faugus, Ports, Kyty)
-  QString winePrefix;     // Optional game-specific Wine/Proton prefix
+  QString installPath;          // Game directory (for install-folder containment checks)
+  QString executablePath;       // Exact executable when known (Manual, Faugus, Ports, Kyty)
+  QStringList extraExecutables; // Verified wrapper-discovered executable paths (e.g. wrapped Ports)
+  QStringList launchArguments;  // Declared launch arguments (for exact script/argument matching)
+  QString winePrefix;           // Optional game-specific Wine/Proton prefix
 };
 
 // Reads installed library records from the cache tables that exist in `database`.

@@ -16,22 +16,24 @@
 
 namespace {
 QByteArray encoded(const LauncherGameRecord& game) {
-  return QJsonDocument(
-             QJsonObject{{"gameId", game.gameId},
-                         {"title", game.title},
-                         {"system", game.system},
-                         {"subtitle", game.subtitle},
-                         {"path", game.path},
-                         {"serial", game.serial},
-                         {"coverPath", game.coverPath},
-                         {"heroPath", game.heroPath},
-                         {"executable", game.executable},
-                         {"arguments", QJsonArray::fromStringList(game.arguments)},
-                         {"directory", game.directory},
-                         {"desktopEntry", game.desktopEntry},
-                         {"link", game.link},
-                         {"keyboardOnly", game.keyboardOnly}})
-      .toJson(QJsonDocument::Compact);
+  QJsonObject obj{{"gameId", game.gameId},
+                  {"title", game.title},
+                  {"system", game.system},
+                  {"subtitle", game.subtitle},
+                  {"path", game.path},
+                  {"serial", game.serial},
+                  {"coverPath", game.coverPath},
+                  {"heroPath", game.heroPath},
+                  {"executable", game.executable},
+                  {"arguments", QJsonArray::fromStringList(game.arguments)},
+                  {"directory", game.directory},
+                  {"desktopEntry", game.desktopEntry},
+                  {"link", game.link},
+                  {"keyboardOnly", game.keyboardOnly}};
+  if (!game.matchExecutables.isEmpty()) {
+    obj.insert(QStringLiteral("matchExecutables"), QJsonArray::fromStringList(game.matchExecutables));
+  }
+  return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
 LauncherGameRecord decoded(const QByteArray& json) {
@@ -39,6 +41,11 @@ LauncherGameRecord decoded(const QByteArray& json) {
   QStringList arguments;
   for (const QJsonValue& value : object.value("arguments").toArray()) {
     arguments.append(value.toString());
+  }
+  QStringList matchExecutables;
+  for (const QJsonValue& value : object.value("matchExecutables").toArray()) {
+    const QString path = value.toString();
+    if (!path.isEmpty()) matchExecutables.append(path);
   }
   return {.gameId = object.value("gameId").toString(),
           .title = object.value("title").toString(),
@@ -51,6 +58,7 @@ LauncherGameRecord decoded(const QByteArray& json) {
           .executable = object.value("executable").toString(),
           .arguments = arguments,
           .directory = object.value("directory").toString(),
+          .matchExecutables = matchExecutables,
           .desktopEntry = object.value("desktopEntry").toString(),
           .link = object.value("link").toString(),
           .keyboardOnly = object.value("keyboardOnly").toBool()};

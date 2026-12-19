@@ -100,6 +100,30 @@ LauncherScanResult NativePortScanner::scan(const Options& options, const PortCat
     record.arguments = launcher.entry.arguments;
     record.directory = launcher.entry.directory;
     record.desktopEntry = launcher.entry.path;
+    QStringList verifiedPaths;
+    auto addVerified = [&](const QString& candidate) {
+      const QString cleaned = QDir::cleanPath(candidate.trimmed());
+      if (cleaned.startsWith(QLatin1Char('/')) && !verifiedPaths.contains(cleaned)) {
+        verifiedPaths.append(cleaned);
+      }
+    };
+    for (const QString& program : launcher.localPrograms) {
+      if (catalog.matchFile(program) != port) continue;
+      if (!launcher.entry.directory.isEmpty()) {
+        addVerified(QDir(launcher.entry.directory).filePath(program));
+      }
+      const QString wrapperDir = QFileInfo(launcher.entry.executable).absolutePath();
+      if (!wrapperDir.isEmpty() && wrapperDir != QLatin1String("/usr/bin") &&
+          wrapperDir != QLatin1String("/bin") && wrapperDir != QLatin1String("/usr/local/bin")) {
+        addVerified(QDir(wrapperDir).filePath(program));
+      }
+    }
+    for (const QString& path : launcher.paths) {
+      if (catalog.matchFile(QFileInfo(path).fileName()) == port) {
+        addVerified(path);
+      }
+    }
+    record.matchExecutables = verifiedPaths;
     if (best.contains(port->id)) {
       result.games[best.value(port->id)] = record;
     } else {
