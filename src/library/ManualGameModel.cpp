@@ -3,6 +3,7 @@
 #include "library/PersonalDataRules.h"
 #include "library/GameRoles.h"
 #include "sources/desktop/DesktopEntry.h"
+#include "tracking/PlaySessionStore.h"
 
 #include <QColor>
 #include <QDir>
@@ -81,11 +82,33 @@ QHash<int, QByteArray> ManualGameModel::roleNames() const {
           {GameRoles::AccentEnd, "accentEnd"},
           {GameRoles::Year, "year"}};
 }
+void ManualGameModel::setPlaySessions(PlaySessionStore* playSessions) {
+  m_playSessions = playSessions;
+  if (!m_playSessions) return;
+  connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
+    if (m_entries.isEmpty()) return;
+    emit dataChanged(index(0), index(count() - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  });
+}
+
 QVariant ManualGameModel::data(const QModelIndex& index, int role) const {
   if (!index.isValid() || index.row() < 0 || index.row() >= count())
     return {};
   const auto& entry = m_entries.at(index.row());
+  const QString id = entry.value("id").toString();
   switch (role) {
+  case GameRoles::PlaytimeProvenance:
+    return PlaySessionStore::provenance(m_playSessions, id, -1);
+  case GameRoles::PlaytimeSeconds:
+    return PlaySessionStore::displayedSeconds(m_playSessions, id, 0);
+  case GameRoles::Hours:
+    return static_cast<int>(PlaySessionStore::displayedSeconds(m_playSessions, id, 0) / 3600);
+  case GameRoles::Recent:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, id, 0) > 0;
+  case GameRoles::LastPlayed:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, id, 0);
   case GameRoles::Title:
     return entry.value("title");
   case GameRoles::AppId:
@@ -108,7 +131,6 @@ QVariant ManualGameModel::data(const QModelIndex& index, int role) const {
   case GameRoles::Installed:
     return true;
   case GameRoles::Flatpak:
-  case GameRoles::Recent:
     return false;
   case GameRoles::CoverPath:
   case GameRoles::HeroPath:

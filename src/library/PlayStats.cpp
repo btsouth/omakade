@@ -337,11 +337,18 @@ QVector<PlayStats::LibraryGame> PlayStats::readLibrary() const {
     game.ratingCount = index.data(GameRoles::RatingCount).toInt();
     if (index.data(GameRoles::Linked).toBool()) {
       // A linked game records under whichever installation was launched, so every member
-      // path belongs to this game. Only linked rows pay for the extra lookup.
+      // path (and canonical appId for Manual/Ports) belongs to this game.
       for (const QVariant& member : m_games->installations(row)) {
-        const QString memberPath = member.toMap().value(QStringLiteral("installPath")).toString();
+        const QVariantMap map = member.toMap();
+        const QString memberPath = map.value(QStringLiteral("installPath")).toString();
         if (!memberPath.isEmpty() && !game.paths.contains(memberPath))
           game.paths.append(memberPath);
+        const QString memberSource = map.value(QStringLiteral("source")).toString();
+        const QString memberId = map.value(QStringLiteral("appId")).toString();
+        if ((memberSource == QLatin1String("Manual") || memberSource == QLatin1String("Ports")) &&
+            !memberId.isEmpty() && !game.paths.contains(memberId)) {
+          game.paths.append(memberId);
+        }
       }
     }
     rows.append(game);

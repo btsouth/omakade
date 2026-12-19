@@ -7,6 +7,8 @@
 #include <QFutureWatcher>
 #include <QSqlDatabase>
 
+class PlaySessionStore;
+
 class HeroicGameModel final : public QAbstractListModel {
   Q_OBJECT
   Q_PROPERTY(bool heroicDetected READ heroicDetected NOTIFY statusChanged)
@@ -37,6 +39,7 @@ public:
   [[nodiscard]] bool scanning() const { return m_scanning; }
   void refreshFromRoots(const QStringList& roots);
   void setGogLibraryPaths(const QStringList& paths);
+  void setPlaySessions(PlaySessionStore* playSessions);
 
 signals:
   void statusChanged();
@@ -72,4 +75,5 @@ private:
   QString m_errorText;
   QStringList m_detectedPaths;
   qint64 m_lastScan = 0;
+  PlaySessionStore* m_playSessions = nullptr;
 };

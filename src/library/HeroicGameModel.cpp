@@ -3,6 +3,7 @@
 #include "library/CachedGameModel.h"
 #include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
+#include "tracking/PlaySessionStore.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -442,7 +443,7 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
     }
     query.addBindValue(QString::fromUtf8(QJsonDocument(
         QJsonArray::fromStringList(libraryRoots)).toJson(QJsonDocument::Compact)));
-    query.addBindValue(game.winePrefix);
+    query.addBindValue(game.winePrefix.isNull() ? QStringLiteral("") : game.winePrefix);
     okay = okay && query.exec();
   }
   query.prepare(QStringLiteral(
@@ -476,8 +477,36 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
             result.warnings.join(QLatin1Char('\n')));
 }
 
+void HeroicGameModel::setPlaySessions(PlaySessionStore* playSessions) {
+  m_playSessions = playSessions;
+  if (!m_playSessions) return;
+  connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
+    if (m_games.isEmpty()) return;
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  });
+}
+
 QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
+  const qint64 importedSeconds = qint64(game.heroic.playtimeMinutes) * 60;
   switch (role) {
+  case GameRoles::PlaytimeProvenance:
+    return PlaySessionStore::provenance(m_playSessions, game.heroic.installPath, importedSeconds);
+  case GameRoles::PlaytimeSeconds:
+    return PlaySessionStore::displayedSeconds(m_playSessions, game.heroic.installPath,
+                                              importedSeconds);
+  case GameRoles::Hours:
+    return static_cast<int>(
+        PlaySessionStore::displayedSeconds(m_playSessions, game.heroic.installPath,
+                                           importedSeconds) /
+        3600);
+  case GameRoles::Recent:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.heroic.installPath,
+                                                 game.heroic.lastPlayed) > 0;
+  case GameRoles::LastPlayed:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.heroic.installPath,
+                                                 game.heroic.lastPlayed);
   case GameRoles::Title:
     return game.heroic.title;
   case GameRoles::Subtitle:
@@ -491,10 +520,6 @@ QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
                ? QStringLiteral("Added manually to Heroic.")
                : game.heroic.installed ? QStringLiteral("Installed locally through Heroic.")
                                        : QStringLiteral("Owned in Heroic; open Heroic to install.");
-  case GameRoles::PlaytimeSeconds:
-    return qint64(game.heroic.playtimeMinutes) * 60;
-  case GameRoles::Hours:
-    return game.heroic.playtimeMinutes / 60;
   case GameRoles::Progress:
   case GameRoles::AchievementsUnlocked:
   case GameRoles::AchievementsTotal:
@@ -502,10 +527,6 @@ QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
     return 0;
   case GameRoles::Favorite:
     return game.favorite;
-  case GameRoles::Recent:
-    return game.heroic.lastPlayed > 0;
-  case GameRoles::LastPlayed:
-    return game.heroic.lastPlayed;
   case GameRoles::AccentStart:
     return game.accentStart;
   case GameRoles::AccentEnd:

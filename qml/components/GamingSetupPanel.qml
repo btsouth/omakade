@@ -151,11 +151,13 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
-                                text: GameModeShortcut.bound
-                                      ? "Bound in ~/.config/hypr/bindings.lua."
-                                      : GameModeShortcut.takenBy !== ""
-                                        ? "Already used by " + GameModeShortcut.takenBy + "."
-                                        : "Opens Game Mode, or the in-game guide over a running game."
+                                text: GameModeShortcut.statusText !== ""
+                                      ? GameModeShortcut.statusText
+                                      : GameModeShortcut.bound
+                                        ? "Bound in ~/.config/hypr/bindings.lua."
+                                        : GameModeShortcut.takenBy !== ""
+                                          ? "Already used by " + GameModeShortcut.takenBy + "."
+                                          : "Opens Game Mode, or the in-game guide over a running game."
                                 color: Theme.mutedText
                                 font.family: Theme.fontFamily
                                 font.pixelSize: UiMetrics.supporting * panel.uiScale
@@ -190,7 +192,9 @@ Rectangle {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
-                                text: "Short press opens the in-game guide over a game, or Game Mode from the desktop."
+                                text: GameModeGuideButton.statusText !== ""
+                                      ? GameModeGuideButton.statusText
+                                      : "Short press opens the in-game guide over a game, or Game Mode from the desktop."
                                 color: Theme.mutedText
                                 font.family: Theme.fontFamily
                                 font.pixelSize: UiMetrics.supporting * panel.uiScale
@@ -202,7 +206,7 @@ Rectangle {
                             enabled: !GameModeGuideButton.busy
                             primary: !GameModeGuideButton.enabled
                             text: GameModeGuideButton.enabled ? "ENABLED" : "ENABLE"
-                            onClicked: GameModeGuideButton.setEnabled(!GameModeGuideButton.enabled)
+                            onClicked: if (GameModeGuideButton.enabled) GameModeGuideButton.disable(); else GameModeGuideButton.enable()
                         }
                     }
 
@@ -212,7 +216,7 @@ Rectangle {
                         uiScale: panel.uiScale
                         checked: Preferences.trackPlaySessions
                         text: "Record local playtime history for Stats and Year in Review (stored locally only)"
-                        onToggled: Preferences.trackPlaySessions = checked
+                        onClicked: Preferences.trackPlaySessions = checked
                     }
 
                     ThemedCheckBox {
@@ -224,7 +228,7 @@ Rectangle {
                         text: GamingSetup !== null && GamingSetup.recorderInstalled
                               ? "Highlights replay buffer (save the last 30 s and Steam achievement clips)"
                               : "Highlights replay buffer (install gpu-screen-recorder to enable)"
-                        onToggled: Preferences.highlights = checked
+                        onClicked: Preferences.highlights = checked
                     }
 
                     ThemedCheckBox {
@@ -236,7 +240,7 @@ Rectangle {
                         text: GamingSetup !== null && GamingSetup.gamemodeInstalled
                               ? "Feral GameMode (CPU boost) for Omakade-started games"
                               : "Feral GameMode (CPU boost) — install Gaming Tools below"
-                        onToggled: Preferences.gameModeByDefault = checked
+                        onClicked: Preferences.gameModeByDefault = checked
                     }
 
                     ThemedCheckBox {
@@ -246,7 +250,7 @@ Rectangle {
                         visible: GameMode.displayManaged
                         checked: GameMode.holdLaunchers
                         text: "Hold launcher splash windows behind Omakade in Game Mode"
-                        onToggled: GameMode.holdLaunchers = checked
+                        onClicked: GameMode.holdLaunchers = checked
                     }
 
                     Rectangle {

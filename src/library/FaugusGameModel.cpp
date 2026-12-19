@@ -123,6 +123,12 @@ void FaugusGameModel::loadDatabase() {
   endResetModel();
 }
 
+void FaugusGameModel::setPlaySessions(PlaySessionStore* playSessions) {
+  m_playSessions = playSessions;
+  connectPlaySessions({GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                       GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+}
+
 void FaugusGameModel::applyScan(const FaugusScanResult& result) {
   const bool committed = commitScan(
       QStringLiteral("faugus"), QStringLiteral("faugus_games"),
@@ -147,7 +153,7 @@ void FaugusGameModel::applyScan(const FaugusScanResult& result) {
           query.addBindValue(game.heroPath);
           query.addBindValue(game.playtimeSeconds);
           query.addBindValue(game.flatpak);
-          query.addBindValue(game.winePrefix);
+          query.addBindValue(game.winePrefix.isNull() ? QStringLiteral("") : game.winePrefix);
           okay = okay && query.exec();
         }
         return okay;
@@ -162,6 +168,18 @@ void FaugusGameModel::applyScan(const FaugusScanResult& result) {
 }
 
 QVariant FaugusGameModel::valueForRole(const Game& game, int role) const {
+  const QString historyKey = !game.faugus.executablePath.isEmpty() ? game.faugus.executablePath
+                                                                   : game.faugus.winePrefix;
+  const qint64 importedSeconds = qint64(game.faugus.playtimeSeconds);
+  if (role == GameRoles::Recent) {
+    return PlaySessionStore::displayedSeconds(m_playSessions, historyKey, importedSeconds) > 0 ||
+           PlaySessionStore::displayedLastPlayed(m_playSessions, historyKey, 0) > 0;
+  }
+  if (const QVariant tracked =
+          trackedPlaytimeRole(m_playSessions, historyKey, role, importedSeconds, 0, importedSeconds);
+      tracked.isValid()) {
+    return tracked;
+  }
   switch (role) {
   case GameRoles::Title:
     return game.faugus.title;
@@ -170,20 +188,13 @@ QVariant FaugusGameModel::valueForRole(const Game& game, int role) const {
                                         : QStringLiteral("Faugus · %1").arg(game.faugus.runner);
   case GameRoles::Description:
     return QStringLiteral("Configured and managed by Faugus.");
-  case GameRoles::PlaytimeSeconds:
-    return qint64(game.faugus.playtimeSeconds);
-  case GameRoles::Hours:
-    return game.faugus.playtimeSeconds / 3600;
   case GameRoles::Progress:
   case GameRoles::AchievementsUnlocked:
   case GameRoles::AchievementsTotal:
   case GameRoles::Year:
-  case GameRoles::LastPlayed:
     return 0;
   case GameRoles::Favorite:
     return game.favorite;
-  case GameRoles::Recent:
-    return game.faugus.playtimeSeconds > 0;
   case GameRoles::AccentStart:
     return game.accentStart;
   case GameRoles::AccentEnd:
@@ -200,7 +211,7 @@ QVariant FaugusGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::Runner:
     return QString{};
   case GameRoles::InstallPath:
-    return game.faugus.executablePath;
+    return historyKey;
   case GameRoles::Source:
     return QStringLiteral("Faugus");
   case GameRoles::Flatpak:

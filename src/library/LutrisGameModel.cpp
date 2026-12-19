@@ -124,6 +124,12 @@ void LutrisGameModel::loadDatabase() {
   endResetModel();
 }
 
+void LutrisGameModel::setPlaySessions(PlaySessionStore* playSessions) {
+  m_playSessions = playSessions;
+  connectPlaySessions({GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                       GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+}
+
 void LutrisGameModel::applyScan(const LutrisScanResult& result) {
   const bool committed = commitScan(
       QStringLiteral("lutris"), QStringLiteral("lutris_games"),
@@ -152,7 +158,7 @@ void LutrisGameModel::applyScan(const LutrisScanResult& result) {
           query.addBindValue(game.playtimeMinutes);
           query.addBindValue(game.coverPath);
           query.addBindValue(game.flatpak);
-          query.addBindValue(game.winePrefix);
+          query.addBindValue(game.winePrefix.isNull() ? QStringLiteral("") : game.winePrefix);
           okay = okay && query.exec();
         }
         return okay;
@@ -167,6 +173,15 @@ void LutrisGameModel::applyScan(const LutrisScanResult& result) {
 }
 
 QVariant LutrisGameModel::valueForRole(const Game& game, int role) const {
+  const QString historyKey = !game.lutris.installPath.isEmpty() ? game.lutris.installPath
+                                                                : game.lutris.winePrefix;
+  const qint64 importedSeconds = qint64(game.lutris.playtimeMinutes) * 60;
+  if (const QVariant tracked = trackedPlaytimeRole(m_playSessions, historyKey, role,
+                                                   importedSeconds, game.lutris.lastPlayed,
+                                                   importedSeconds);
+      tracked.isValid()) {
+    return tracked;
+  }
   switch (role) {
   case GameRoles::Title:
     return game.lutris.title;
@@ -175,20 +190,12 @@ QVariant LutrisGameModel::valueForRole(const Game& game, int role) const {
                                         : QStringLiteral("Lutris · %1").arg(game.lutris.runner);
   case GameRoles::Description:
     return QStringLiteral("Installed locally through Lutris.");
-  case GameRoles::PlaytimeSeconds:
-    return qint64(game.lutris.playtimeMinutes) * 60;
-  case GameRoles::Hours:
-    return game.lutris.playtimeMinutes / 60;
   case GameRoles::Progress:
   case GameRoles::AchievementsUnlocked:
   case GameRoles::AchievementsTotal:
     return 0;
   case GameRoles::Favorite:
     return game.favorite;
-  case GameRoles::Recent:
-    return game.lutris.lastPlayed > 0;
-  case GameRoles::LastPlayed:
-    return game.lutris.lastPlayed;
   case GameRoles::AccentStart:
     return game.accentStart;
   case GameRoles::AccentEnd:
@@ -206,7 +213,7 @@ QVariant LutrisGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::Runner:
     return QString{};
   case GameRoles::InstallPath:
-    return game.lutris.installPath;
+    return historyKey;
   case GameRoles::Source:
     return QStringLiteral("Lutris");
   case GameRoles::Flatpak:

@@ -126,10 +126,12 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     previous.locked = locked;
     if (!previous.session.isEmpty() && !WindowSession::isWindowSession(previous.session)) {
       const qint64 pid = previous.session.value("pid").toLongLong();
+      const qint64 launcherPid = previous.session.value("launcherPid").toLongLong();
       const QString source = previous.session.value("source").toString();
       const QString path = previous.session.value("path").toString();
       for (const auto& entry : liveEntries) {
-        if (entry.pid == pid && entry.source == source && entry.gamePath == path) {
+        if ((entry.pid == pid || (launcherPid > 0 && entry.pid == launcherPid)) &&
+            entry.source == source && entry.gamePath == path) {
           previous.session.insert("elapsedSeconds", entry.elapsedSeconds);
           break;
         }
@@ -157,17 +159,35 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   // Authoritative in-process live sessions from sessiond's poller work even when playtime
   // history recording is off or the database is temporarily unavailable.
   for (const auto& entry : liveEntries) {
-    if (entry.fromWindowTitle || entry.procStart <= 0) {
+    qint64 resolvedStart = entry.procStart;
+    if (entry.fromWindowTitle || resolvedStart <= 0) {
       if (!ProcFs::processRunning(entry.pid)) continue;
-    } else if (!ProcFs::processAlive(entry.pid, entry.procStart)) {
+      // Resolve live procStart for guide liveness tracking while marking fromWindowTitle so
+      // Stop stays refused for unverified title-matched identities.
+      if (QFileInfo(QStringLiteral("/proc/%1").arg(entry.pid)).ownerId() != static_cast<uint>(::geteuid())) {
+        continue;
+      }
+      QFile statFile(QStringLiteral("/proc/%1/stat").arg(entry.pid));
+      if (!statFile.open(QIODevice::ReadOnly)) continue;
+      const QByteArray raw = statFile.read(4096);
+      const qsizetype closeParen = raw.lastIndexOf(')');
+      const QList<QByteArray> fields =
+          closeParen >= 0 && closeParen + 2 < raw.size()
+              ? raw.mid(closeParen + 2).simplified().split(' ')
+              : QList<QByteArray>{};
+      bool ok = false;
+      resolvedStart = fields.size() >= 20 ? fields.at(19).toLongLong(&ok) : -1;
+      if (!ok || resolvedStart < 0 || !ProcFs::processAlive(entry.pid, resolvedStart)) continue;
+    } else if (!ProcFs::processAlive(entry.pid, resolvedStart)) {
       continue;
     }
-    const QString k = candidateKey(entry.pid, entry.procStart, entry.source, entry.gamePath);
+    const QString k = candidateKey(entry.pid, resolvedStart, entry.source, entry.gamePath);
     if (seenLive.contains(k)) continue;
     seenLive.insert(k);
-    QVariantMap candidate{{"pid", entry.pid}, {"procStart", entry.procStart}, {"path", entry.gamePath},
+    QVariantMap candidate{{"pid", entry.pid}, {"procStart", resolvedStart}, {"path", entry.gamePath},
                           {"source", entry.source}, {"name", entry.name},
-                          {"elapsedSeconds", entry.elapsedSeconds}};
+                          {"elapsedSeconds", entry.elapsedSeconds},
+                          {"fromWindowTitle", entry.fromWindowTitle || entry.procStart <= 0}};
     if (!entry.winePrefix.isEmpty()) candidate.insert("winePrefix", entry.winePrefix);
     candidates.append(candidate);
   }

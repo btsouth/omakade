@@ -245,6 +245,7 @@ int main(int argc, char* argv[]) {
   bool storageWarned = false;
   bool storageGaveUp = false;
   bool journalWasAvailable = false;
+  bool pendingBlanketClose = false;
   int storageDelayMs = kStorageRetryFirstMs;
   int storageWaitedMs = 0;
   qint64 storageNextRetryMs = 0;
@@ -395,8 +396,9 @@ int main(int argc, char* argv[]) {
     QVector<SessionMatch> primary =
         xodusMatches(processes, version) + steamMatches(processes, version) +
         epicMatches(processes, version);
-    // Enforce one process -> one session precedence: emulators, Steam, Xodus, and Epic
-    // claim their process trees before universal launcher/manual matching runs.
+    // Enforce one process -> one session precedence: emulators, Steam (including Steam
+    // reapers still in their 10-second settle window), Xodus, and Epic claim their
+    // process trees before universal launcher/manual matching runs.
     QSet<qint64> claimed;
     for (const SessionMatch& m : alreadyMatched) {
       claimed.unite(ProcFs::processTree(processes, m.pid));
@@ -404,9 +406,42 @@ int main(int argc, char* argv[]) {
     for (const SessionMatch& m : primary) {
       claimed.unite(ProcFs::processTree(processes, m.pid));
     }
+    if (toggle.steamEnabled()) {
+      for (const ProcessSnapshot& proc : processes) {
+        const QString appId = ProcessMatcher::steamLaunchAppId(proc.arguments);
+        if (!appId.isEmpty() && steam.games.contains(appId)) {
+          claimed.unite(ProcFs::processTree(processes, proc.pid));
+        }
+      }
+    }
     refreshLaunchers(version);
     primary += LauncherInstalls::matchProcesses(processes, universalLaunchers.records, claimed);
     return primary;
+  };
+  const auto ensureRecorder = [&](qint64 nowWall, bool recordingEnabled) {
+    if (recorder != nullptr || !storageReady) return;
+    // Defer constructing SessionRecorder (and opening/creating the durable journal) when
+    // recording is disabled and no pre-existing open sessions or journal need cleanup,
+    // guaranteeing zero journal bytes written while history recording is off.
+    if (!recordingEnabled && !QFileInfo::exists(databasePath + QStringLiteral(".journal")) &&
+        SessionDatabase::openSessions(database).isEmpty()) {
+      return;
+    }
+    recorder = std::make_unique<SessionRecorder>(database);
+    journalWasAvailable = recorder->journalAvailable();
+    if (recordingEnabled) {
+      const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
+      const QVector<SessionMatch> emulatorMatches = ProcessMatcher::match(processes, profiles);
+      recorder->recover(processes, profiles, nowWall,
+                        launcherMatches(processes, dataVersion(), emulatorMatches));
+    } else {
+      recorder->endAll(nowWall);
+      if (recorder->takeStorageFailure()) {
+        pendingBlanketClose = true;
+        qWarning("omakade-sessiond: session storage failed while closing prior sessions; retrying");
+        AppNotify::send("tracking-storage-error");
+      }
+    }
   };
   const auto tryOpenStorage = [&](qint64 nowWall, bool initial) {
     if (storageReady || storageGaveUp) return;
@@ -414,20 +449,11 @@ int main(int argc, char* argv[]) {
     const QString storageError = openStorage();
     if (storageError.isEmpty()) {
       storageReady = true;
-      recorder = std::make_unique<SessionRecorder>(database);
-      journalWasAvailable = recorder->journalAvailable();
       refreshTitles(dataVersion());
       if (!initial) {
         qInfo("omakade-sessiond: recording storage is available");
       }
-      if (toggle.load()) {
-        const QVector<ProcessSnapshot> processes = ProcFs::listProcesses();
-        const QVector<SessionMatch> emulatorMatches = ProcessMatcher::match(processes, profiles);
-        recorder->recover(processes, profiles, nowWall,
-                          launcherMatches(processes, dataVersion(), emulatorMatches));
-      } else {
-        recorder->endAll(nowWall);
-      }
+      ensureRecorder(nowWall, toggle.load());
       return;
     }
     if (initial) {
@@ -586,16 +612,26 @@ int main(int argc, char* argv[]) {
     const bool recordHistory = toggle.load();
     const Poll result = pollOnce();
     const QVector<LiveSessions::Entry> liveEntries = syncLive(result, pollWall);
-    if (recorder != nullptr) {
-      if (!recordHistory) {
-        if (recorder->activeCount() > 0 || recorder->pendingCloseCount() > 0) {
-          recorder->endAll(pollWall);
-        }
-      } else {
+    if (recordHistory) {
+      ensureRecorder(pollWall, true);
+      pendingBlanketClose = false;
+      if (recorder != nullptr) {
         recorder->setPauseUnfocused(toggle.pauseUnfocused());
         recorder->sync(result.matches, pollWall,
                        toggle.pauseUnfocused() ? result.unfocused
                                                : std::function<bool(qint64)>{});
+      }
+    } else if (recorder != nullptr) {
+      if (recorder->activeCount() > 0 || recorder->pendingCloseCount() > 0 || pendingBlanketClose) {
+        recorder->endAll(pollWall);
+        if (recorder->takeStorageFailure()) {
+          pendingBlanketClose = true;
+          qWarning("omakade-sessiond: session storage failed; pending progress may be lost if the "
+                   "recorder exits");
+          AppNotify::send("tracking-storage-error");
+        } else {
+          pendingBlanketClose = false;
+        }
       }
     }
     publishPresence(liveEntries);

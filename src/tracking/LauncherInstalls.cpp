@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSqlError>
 #include <QSqlQuery>
 
@@ -272,7 +273,7 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
       const QString id = q.value(0).toString();
       const QJsonObject obj = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
       const QString exe = obj.value(QStringLiteral("executable")).toString();
-      const QString workDir = obj.value(QStringLiteral("workingDirectory")).toString();
+      const QString workDir = obj.value(QStringLiteral("directory")).toString();
       if (id.isEmpty() || exe.isEmpty()) continue;
       records.append({
           .source = QStringLiteral("Manual"),
@@ -285,7 +286,7 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
     }
   }
 
-  // Native Ports and Kyty (LauncherGameModel tables)
+  // Native Ports and Kyty (LauncherGameModel tables store "path" for install/content location)
   const auto readLauncherTable = [&](const QString& table, const QString& source, bool keyById) {
     if (!tableExists(database, table)) return true;
     QSqlQuery q(database);
@@ -296,16 +297,16 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
       const QString id = q.value(0).toString();
       const QJsonObject obj = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
       const QString title = obj.value(QStringLiteral("title")).toString();
-      const QString installPath = obj.value(QStringLiteral("installPath")).toString();
+      const QString path = obj.value(QStringLiteral("path")).toString();
       const QString exe = obj.value(QStringLiteral("executable")).toString(
           obj.value(QStringLiteral("executablePath")).toString());
-      const QString sessionKey = keyById ? id : (!installPath.isEmpty() ? installPath : id);
-      if (sessionKey.isEmpty() || (exe.isEmpty() && installPath.isEmpty())) continue;
+      const QString sessionKey = keyById ? id : (!path.isEmpty() ? path : id);
+      if (sessionKey.isEmpty() || (exe.isEmpty() && path.isEmpty())) continue;
       records.append({
           .source = source,
           .sessionKey = sessionKey,
           .title = title.isEmpty() ? id : title,
-          .installPath = installPath,
+          .installPath = path,
           .executablePath = exe,
           .winePrefix = {},
       });
@@ -373,6 +374,33 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
     }
   }
 
+  const auto isSharedInterpreterOrRunner = [](const QString& executablePath) -> bool {
+    const QString name = QFileInfo(executablePath).fileName().toLower();
+    static const QRegularExpression shared(QStringLiteral(
+        "^(sh|ash|bash|zsh|dash|ksh|mksh|csh|tcsh|fish|env|python[0-9.]*|perl[0-9.]*|"
+        "ruby[0-9.]*|node|nodejs|lua[0-9.]*|luajit|java|javaw|wine|wine64|wine-preloader|"
+        "wine64-preloader|proton|umu-run|flatpak|flatpak-spawn|steam-run|gamemoderun|"
+        "mangohud|gamescope|bottles-cli|heroic|lutris|faugus-launcher|kyty_emulator)$"));
+    return shared.match(name).hasMatch();
+  };
+  const auto isWineOrLauncherHelper = [](const ProcessSnapshot& process,
+                                         const QString& winUnixPath) -> bool {
+    const QString commLower = process.comm.toLower();
+    const QString winName = QFileInfo(winUnixPath).fileName().toLower();
+    static const QSet<QString> helpers{
+        QStringLiteral("wineserver"),      QStringLiteral("wineboot.exe"),
+        QStringLiteral("services.exe"),    QStringLiteral("winedevice.exe"),
+        QStringLiteral("plugplay.exe"),    QStringLiteral("svchost.exe"),
+        QStringLiteral("explorer.exe"),    QStringLiteral("rpcss.exe"),
+        QStringLiteral("conhost.exe"),     QStringLiteral("tabtip.exe"),
+        QStringLiteral("start.exe"),       QStringLiteral("rundll32.exe"),
+        QStringLiteral("steam.exe"),       QStringLiteral("agent.exe"),
+        QStringLiteral("battle.net.exe"),  QStringLiteral("blizzarderror.exe"),
+        QStringLiteral("blizzardbrowser.exe"), QStringLiteral("crashhandler.exe"),
+    };
+    return helpers.contains(commLower) || (!winName.isEmpty() && helpers.contains(winName));
+  };
+
   QVector<SessionMatch> matches;
   QSet<QString> matchedGames;
   for (const ProcessSnapshot& process : processes) {
@@ -381,16 +409,21 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
 
     const QString exePath = cleanCanonical(process.exePath);
     const QString winUnixPath = windowsProgramUnixPath(process);
+    if (isWineOrLauncherHelper(process, winUnixPath)) continue;
     const QString procPrefix =
         process.winePrefix.isEmpty() ? QString{} : normalizePrefix(process.winePrefix);
 
     const Record* winner = nullptr;
 
-    // 1. Unique exact executable match (native or Wine Windows executable).
+    // 1. Unique exact executable match (native or Wine Windows executable), refusing generic
+    // shells, interpreters, and shared runners as standalone identity evidence.
     {
       QVector<const Record*> hits;
       for (const Prepared& item : prepared) {
-        if (item.canonicalExe.isEmpty() || exeCounts.value(item.canonicalExe) != 1) continue;
+        if (item.canonicalExe.isEmpty() || exeCounts.value(item.canonicalExe) != 1 ||
+            isSharedInterpreterOrRunner(item.canonicalExe)) {
+          continue;
+        }
         if ((!exePath.isEmpty() && exePath == item.canonicalExe) ||
             (!winUnixPath.isEmpty() &&
              winUnixPath.compare(item.canonicalExe, Qt::CaseInsensitive) == 0)) {
@@ -400,7 +433,8 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
       if (hits.size() == 1) winner = hits.first();
     }
 
-    // 2. Deepest unique install-directory match (from native exe or Windows program path).
+    // 2. Deepest unique install-directory match (from native exe, Windows program path,
+    // or explicit absolute path argument such as a Kyty content path).
     if (winner == nullptr) {
       qsizetype bestDepth = -1;
       QVector<const Record*> bestHits;
@@ -410,7 +444,22 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
                                pathWithin(exePath, item.canonicalInstall, Qt::CaseSensitive);
         const bool winHit = !winUnixPath.isEmpty() &&
                             pathWithin(winUnixPath, item.canonicalInstall, Qt::CaseInsensitive);
-        if (!nativeHit && !winHit) continue;
+        bool argHit = false;
+        if (!nativeHit && !winHit &&
+            (item.record->source == QLatin1String("Kyty") ||
+             item.record->source == QLatin1String("Manual") ||
+             item.record->source == QLatin1String("Ports"))) {
+          for (int a = 1; a < process.arguments.size(); ++a) {
+            const QString& arg = process.arguments.at(a);
+            if (!arg.startsWith(QLatin1Char('/'))) continue;
+            const QString cleanedArg = cleanCanonical(arg);
+            if (pathWithin(cleanedArg, item.canonicalInstall, Qt::CaseSensitive)) {
+              argHit = true;
+              break;
+            }
+          }
+        }
+        if (!nativeHit && !winHit && !argHit) continue;
         const qsizetype depth = item.canonicalInstall.size();
         if (depth > bestDepth) {
           bestDepth = depth;
@@ -422,11 +471,13 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
       if (bestHits.size() == 1) winner = bestHits.first();
     }
 
-    // 3. Unique game-specific Wine prefix match (never shared prefixes like Battle.net or ~/.wine).
+    // 3. Unique game-specific Wine prefix match (never shared-launcher prefixes like Battle.net
+    // or ~/.wine, even if only one game is currently installed inside that prefix).
     if (winner == nullptr && !procPrefix.isEmpty() && prefixCounts.value(procPrefix) == 1 &&
         !winUnixPath.isEmpty()) {
       for (const Prepared& item : prepared) {
-        if (item.normalizedPrefix == procPrefix) {
+        if (item.normalizedPrefix == procPrefix &&
+            item.record->source != QLatin1String("Battle.net")) {
           winner = item.record;
           break;
         }
