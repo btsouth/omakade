@@ -10,7 +10,7 @@ A ZIP archive contains `manifest.json` and referenced custom artwork. The
 manifest has exactly these fields:
 
 - `format`: `omakade-backup`
-- `version`: `2` for new exports; versions `1` and `2` are readable
+- `version`: `3` for new exports; versions `1`, `2`, and `3` are readable
 - `createdAt`: ISO timestamp
 - `library`: allowlisted personal-data tables, represented as arrays of records
 - `settings`: allowlisted core application preferences
@@ -32,6 +32,26 @@ dimension and 64 megapixels. ZIP entries must be unencrypted and use Store or
 Deflate compression. Unexpected paths and non-regular Unix file entries are
 rejected. Reads fail without replacing the caller's previous payload. Writes
 use a temporary archive and an atomic file replacement with owner-only access.
+
+## Version 3 coverage
+
+Older builds reject version 3 rather than partially importing it. Version 1 and
+version 2 archives remain readable; omitted `launch_tools` v3 columns restore
+with empty/default values.
+
+### Added in version 3
+
+- Extended `launch_tools` columns for Pro Gamescope options (`gamescope_width`,
+  `gamescope_height`, `gamescope_scaler`, `gamescope_filter`,
+  `gamescope_sharpness`, `gamescope_fps_limit`, `gamescope_vrr`,
+  `gamescope_hdr`), per-game custom launch arguments (`custom_args_json`),
+  per-game custom environment variables (`custom_env_json`), and portable
+  Proton runner names (`proton_runner`).
+- Sensitive environment keys (`*TOKEN*`, `*SECRET*`, `*PASSWORD*`, `*COOKIE*`,
+  `*AUTH*`, `*API_KEY*`, `*CREDENTIAL*`) are stripped on export.
+- New or modified custom launch overrides and dangerous environment variables
+  (such as `LD_PRELOAD`, `PATH`, `WINEDLLOVERRIDES`, `PROTONPATH`) are flagged
+  in the restore preview alongside manual game commands.
 
 ## Version 2 coverage
 

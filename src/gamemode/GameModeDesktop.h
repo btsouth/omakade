@@ -143,5 +143,39 @@ public:
   bool setSilenced(bool silenced) override;
 };
 
+// Performance profile hold through `powerprofilesctl launch`.
+class PowerProfilesGameModePower final : public GameModePower {
+public:
+  [[nodiscard]] bool available() override;
+  [[nodiscard]] bool onAcPower(bool* onAc, QString* error = nullptr) override;
+  bool holdPerformance(GameModePowerHold* hold, QString* error = nullptr) override;
+  bool releaseHold(const GameModePowerHold& hold, QString* error = nullptr) override;
+
+  [[nodiscard]] static bool parseOnAcFromSysfs(const QString& powerSupplyDir);
+};
+
+// Omarchy night light pause/restore via `omarchy-toggle-nightlight --status` + `hyprctl hyprsunset`.
+class OmarchyGameModeNightLight final : public GameModeNightLight {
+public:
+  [[nodiscard]] bool available() override;
+  [[nodiscard]] GameModeNightLightState state(QString* error = nullptr) override;
+  bool disable(QString* error = nullptr) override;
+  bool restoreTemperature(int temperature, QString* error = nullptr) override;
+
+  [[nodiscard]] static GameModeNightLightState parseStatus(const QByteArray& json);
+};
+
+// Optional Hyprland visual/VRR options (allowlisted to misc:vrr, decoration:blur:enabled, animations:enabled).
+class HyprlandGameModeEffects final : public GameModeEffects {
+public:
+  [[nodiscard]] bool available() override;
+  [[nodiscard]] bool readOption(const QString& option, int* value,
+                                QString* error = nullptr) override;
+  bool setOption(const QString& option, int value, QString* error = nullptr) override;
+
+  [[nodiscard]] static bool allowedOption(const QString& option);
+  [[nodiscard]] static bool parseOptionInt(const QByteArray& json, int* value);
+};
+
 // Reads the current sink and checks sound availability in one pactl call.
 bool readGameModeDefaultSink(GameModeAudio* audio, QString* sink);

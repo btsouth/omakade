@@ -1768,6 +1768,111 @@ import "Counts.js" as Counts
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: GameMode.powerManaged
+                    Text {
+                        Layout.fillWidth: true
+                        text: "PERFORMANCE POWER PROFILE"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "gameModePowerProfileButton"
+                        compact: true
+                        enabled: (!GameMode.hasSession || GameMode.inPlace) && !GameMode.busy
+                        text: GameMode.performanceProfile ? "HOLD ON AC" : "UNCHANGED"
+                        selectable: true
+                        selected: GameMode.performanceProfile
+                        Accessible.name: "Hold performance power profile on AC in Game Mode"
+                        onClicked: GameMode.performanceProfile = !GameMode.performanceProfile
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: GameMode.powerManaged && GameMode.performanceProfile
+                    Text {
+                        Layout.fillWidth: true
+                        text: "ALSO HOLD PERFORMANCE ON BATTERY"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "gameModePowerBatteryButton"
+                        compact: true
+                        enabled: (!GameMode.hasSession || GameMode.inPlace) && !GameMode.busy
+                        text: GameMode.performanceProfileOnBattery ? "ON" : "OFF"
+                        selectable: true
+                        selected: GameMode.performanceProfileOnBattery
+                        Accessible.name: "Also hold performance power profile on battery"
+                        onClicked: GameMode.performanceProfileOnBattery = !GameMode.performanceProfileOnBattery
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: GameMode.nightLightManaged
+                    Text {
+                        Layout.fillWidth: true
+                        text: "PAUSE NIGHT LIGHT IN GAME MODE"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "gameModeNightLightButton"
+                        compact: true
+                        enabled: (!GameMode.hasSession || GameMode.inPlace) && !GameMode.busy
+                        text: GameMode.pauseNightLight ? "PAUSED" : "UNCHANGED"
+                        selectable: true
+                        selected: GameMode.pauseNightLight
+                        Accessible.name: "Pause night light in Game Mode"
+                        onClicked: GameMode.pauseNightLight = !GameMode.pauseNightLight
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: GameMode.effectsManaged
+                    Text {
+                        Layout.fillWidth: true
+                        text: "FULLSCREEN VARIABLE REFRESH RATE (VRR)"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "gameModeVrrButton"
+                        compact: true
+                        enabled: (!GameMode.hasSession || GameMode.inPlace) && !GameMode.busy
+                        text: GameMode.enableVrr ? "ON" : "UNCHANGED"
+                        selectable: true
+                        selected: GameMode.enableVrr
+                        Accessible.name: "Enable fullscreen VRR in Game Mode"
+                        onClicked: GameMode.enableVrr = !GameMode.enableVrr
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: GameMode.effectsManaged
+                    Text {
+                        Layout.fillWidth: true
+                        text: "DISABLE BLUR AND ANIMATIONS"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "gameModeEffectsButton"
+                        compact: true
+                        enabled: (!GameMode.hasSession || GameMode.inPlace) && !GameMode.busy
+                        text: GameMode.disableEffects ? "OFF IN GAME MODE" : "UNCHANGED"
+                        selectable: true
+                        selected: GameMode.disableEffects
+                        Accessible.name: "Disable blur and animations in Game Mode"
+                        onClicked: GameMode.disableEffects = !GameMode.disableEffects
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
                     visible: GameMode.steamAvailable
                     Text {
                         Layout.fillWidth: true

@@ -67,7 +67,22 @@ GameModeSettings GameModeSession::inPlaceSettings(GameModeSettings settings) {
   settings.outputDescription.clear();
   settings.sinkName.clear();
   settings.silenceNotifications = false;
+  settings.performanceProfile = false;
+  settings.performanceProfileOnBattery = false;
+  settings.pauseNightLight = false;
+  settings.enableVrr = false;
+  settings.disableEffects = false;
   return settings;
+}
+
+void GameModeSession::setSystemPorts(GameModePower* power, GameModeNightLight* nightLight,
+                                     GameModeEffects* effects) {
+  m_power = power;
+  m_nightLight = nightLight;
+  m_effects = effects;
+  m_controller.setPower(power);
+  m_controller.setNightLight(nightLight);
+  m_controller.setEffects(effects);
 }
 
 bool GameModeSession::keepsScreenAwake(bool gameRunning) const {
@@ -97,6 +112,12 @@ GameModeSettings GameModeSession::loadSettings(const QString& path) {
   settings.silenceNotifications = object.value("silence_notifications").toBool(true);
   settings.warmSteam = object.value("warm_steam").toBool(false);
   settings.holdLaunchers = object.value("hold_launchers").toBool(false);
+  settings.performanceProfile = object.value("performance_profile").toBool(true);
+  settings.performanceProfileOnBattery =
+      object.value("performance_profile_on_battery").toBool(false);
+  settings.pauseNightLight = object.value("pause_night_light").toBool(true);
+  settings.enableVrr = object.value("enable_vrr").toBool(false);
+  settings.disableEffects = object.value("disable_effects").toBool(false);
   return settings;
 }
 
@@ -108,12 +129,19 @@ bool GameModeSession::saveSettings(const QString& path, const GameModeSettings& 
   if (!file.open(QIODevice::WriteOnly)) {
     return false;
   }
-  file.write(QJsonDocument(QJsonObject{{"output_name", settings.outputName},
-                                       {"output_description", settings.outputDescription},
-                                       {"sink", settings.sinkName},
-                                       {"silence_notifications", settings.silenceNotifications},
-                                       {"warm_steam", settings.warmSteam},
-                                       {"hold_launchers", settings.holdLaunchers}})
+  file.write(QJsonDocument(QJsonObject{
+                               {"output_name", settings.outputName},
+                               {"output_description", settings.outputDescription},
+                               {"sink", settings.sinkName},
+                               {"silence_notifications", settings.silenceNotifications},
+                               {"warm_steam", settings.warmSteam},
+                               {"hold_launchers", settings.holdLaunchers},
+                               {"performance_profile", settings.performanceProfile},
+                               {"performance_profile_on_battery",
+                                settings.performanceProfileOnBattery},
+                               {"pause_night_light", settings.pauseNightLight},
+                               {"enable_vrr", settings.enableVrr},
+                               {"disable_effects", settings.disableEffects}})
                  .toJson(QJsonDocument::Indented));
   return file.commit();
 }
@@ -305,6 +333,41 @@ void GameModeSession::setHoldLaunchers(bool value) {
   emit devicesChanged();
 }
 
+void GameModeSession::setPerformanceProfile(bool value) {
+  if (choicesLocked() || m_settings.performanceProfile == value) return;
+  m_settings.performanceProfile = value;
+  persist();
+  emit devicesChanged();
+}
+
+void GameModeSession::setPerformanceProfileOnBattery(bool value) {
+  if (choicesLocked() || m_settings.performanceProfileOnBattery == value) return;
+  m_settings.performanceProfileOnBattery = value;
+  persist();
+  emit devicesChanged();
+}
+
+void GameModeSession::setPauseNightLight(bool value) {
+  if (choicesLocked() || m_settings.pauseNightLight == value) return;
+  m_settings.pauseNightLight = value;
+  persist();
+  emit devicesChanged();
+}
+
+void GameModeSession::setEnableVrr(bool value) {
+  if (choicesLocked() || m_settings.enableVrr == value) return;
+  m_settings.enableVrr = value;
+  persist();
+  emit devicesChanged();
+}
+
+void GameModeSession::setDisableEffects(bool value) {
+  if (choicesLocked() || m_settings.disableEffects == value) return;
+  m_settings.disableEffects = value;
+  persist();
+  emit devicesChanged();
+}
+
 void GameModeSession::persist() {
   if (!saveSettings(m_settingsPath, m_settings)) {
     emit notice(QStringLiteral("Game Mode settings could not be saved."));
@@ -357,6 +420,9 @@ void GameModeSession::discoverDevices() {
       devices.sinks = m_audio->sinks();
     }
     devices.notificationsManaged = m_notifications != nullptr && m_notifications->available();
+    devices.powerManaged = m_power != nullptr && m_power->available();
+    devices.nightLightManaged = m_nightLight != nullptr && m_nightLight->available();
+    devices.effectsManaged = m_effects != nullptr && m_effects->available();
     return devices;
   }));
 }
@@ -369,6 +435,9 @@ void GameModeSession::finishRefresh() {
     m_displayManaged = devices.displayManaged;
     m_soundManaged = devices.soundManaged;
     m_notificationsManaged = devices.notificationsManaged;
+    m_powerManaged = devices.powerManaged;
+    m_nightLightManaged = devices.nightLightManaged;
+    m_effectsManaged = devices.effectsManaged;
     m_outputs = devices.outputs;
     m_sinks = devices.sinks;
     m_defaultSink = devices.defaultSink;

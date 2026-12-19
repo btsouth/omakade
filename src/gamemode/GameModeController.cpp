@@ -56,7 +56,7 @@ QJsonObject GameModeState::toJson() const {
                                    {"token", stream.token},
                                    {"muted", stream.muted}});
   }
-  return {{"version", 2},
+  return {{"version", 3},
           {"phase", phase == GameModePhase::DesktopRetained ? "parked" : "active"},
           {"owner_start", ownerStart},
           {"temporary_window", temporaryWindow},
@@ -79,16 +79,26 @@ QJsonObject GameModeState::toJson() const {
           {"placeholder", placeholder},
           {"previous_sink", previousSink},
           {"session_sink", sessionSink},
-          {"silenced_notifications", silencedNotifications}};
+          {"silenced_notifications", silencedNotifications},
+          {"power_hold_pid", powerHold.pid},
+          {"power_hold_start", powerHold.procStart},
+          {"night_light_paused", nightLightPaused},
+          {"night_light_previous_temp", nightLightPreviousTemp},
+          {"vrr_changed", vrrChanged},
+          {"vrr_previous", vrrPrevious},
+          {"vrr_applied", vrrApplied},
+          {"blur_changed", blurChanged},
+          {"blur_previous", blurPrevious},
+          {"animations_changed", animationsChanged},
+          {"animations_previous", animationsPrevious}};
 }
 
 bool GameModeState::fromJson(const QJsonObject& object, GameModeState* state) {
-  if (state == nullptr ||
-      (object.value("version").toInt() != 1 && object.value("version").toInt() != 2)) {
+  const int version = object.value("version").toInt();
+  if (state == nullptr || (version != 1 && version != 2 && version != 3)) {
     return false;
   }
-  if (object.value("version").toInt() == 2 &&
-      object.value("phase").toString() != QStringLiteral("active") &&
+  if (version >= 2 && object.value("phase").toString() != QStringLiteral("active") &&
       object.value("phase").toString() != QStringLiteral("parked"))
     return false;
   *state = {};
@@ -152,6 +162,20 @@ bool GameModeState::fromJson(const QJsonObject& object, GameModeState* state) {
   state->previousSink = object.value("previous_sink").toString();
   state->sessionSink = object.value("session_sink").toString();
   state->silencedNotifications = object.value("silenced_notifications").toBool();
+  // Journal v3 fields: absent in v1/v2 means "do not touch" during recovery.
+  state->powerHold.pid = object.value("power_hold_pid").toVariant().toLongLong();
+  state->powerHold.procStart =
+      object.contains("power_hold_start") ? object.value("power_hold_start").toVariant().toLongLong()
+                                          : -1;
+  state->nightLightPaused = object.value("night_light_paused").toBool();
+  state->nightLightPreviousTemp = object.value("night_light_previous_temp").toInt(0);
+  state->vrrChanged = object.value("vrr_changed").toBool();
+  state->vrrPrevious = object.value("vrr_previous").toInt(-1);
+  state->vrrApplied = object.value("vrr_applied").toInt(-1);
+  state->blurChanged = object.value("blur_changed").toBool();
+  state->blurPrevious = object.value("blur_previous").toInt(-1);
+  state->animationsChanged = object.value("animations_changed").toBool();
+  state->animationsPrevious = object.value("animations_previous").toInt(-1);
   return true;
 }
 
@@ -227,7 +251,7 @@ bool GameModeController::load(GameModeState* state, LoadFailure* failure) const 
   if (!document.isObject() || !GameModeState::fromJson(document.object(), state)) {
     // A newer Omakade's record stays for that version to undo. Anything else is damage
     // no build can use, which recovery sets aside.
-    *failure = document.isObject() && document.object().value("version").toInt() > 2
+    *failure = document.isObject() && document.object().value("version").toInt() > 3
                    ? LoadFailure::Newer
                    : LoadFailure::Damaged;
     return false;
@@ -553,9 +577,12 @@ GameModeController::Result GameModeController::enter(const GameModeSettings& set
     }
   }
 
+  applySystemEffects(settings, state, &result.notes);
+
   if (!save(state)) {
     if (state.windowPlaced || state.enabledOutput || !state.sessionSink.isEmpty() ||
-        state.silencedNotifications)
+        state.silencedNotifications || state.powerHold.valid() || state.nightLightPaused ||
+        state.vrrChanged || state.blurChanged || state.animationsChanged)
       return fail(QStringLiteral("Could not record Game Mode's state."));
     result.notes.append(
         QStringLiteral("Recovery storage is unavailable; no desktop settings were changed."));
@@ -1047,6 +1074,7 @@ GameModeController::Result GameModeController::resume(const GameModeSettings& se
         return fail(QStringLiteral("Could not restore Game Mode notification settings."));
     }
   }
+  applySystemEffects(settings, m_state, &result.notes);
   // Unmute only once the game is exposed. On failure the rollback retains the journal.
   if (!unmuteGames(&result.notes))
     return fail(QStringLiteral("The retained game's audio could not be restored."));
@@ -1307,6 +1335,181 @@ bool GameModeController::focusDesktop(const GameModeState& state, QStringList* n
   return ok;
 }
 
+void GameModeController::applySystemEffects(const GameModeSettings& settings, GameModeState& state,
+                                            QStringList* notes) {
+  const auto note = [&](const QString& text) {
+    if (notes) notes->append(text);
+  };
+  // Power profile hold (AC-only by default unless battery opt-in is enabled).
+  if (settings.performanceProfile && !state.powerHold.valid() && m_power != nullptr &&
+      m_power->available()) {
+    bool onAc = true;
+    if (m_power->onAcPower(&onAc) && (onAc || settings.performanceProfileOnBattery)) {
+      GameModePowerHold hold;
+      QString powerError;
+      if (m_power->holdPerformance(&hold, &powerError) && hold.valid()) {
+        state.powerHold = hold;
+        if (!save(state)) {
+          (void)m_power->releaseHold(hold);
+          state.powerHold = {};
+          note(QStringLiteral(
+              "Performance power profile was skipped because recovery state could not be saved."));
+        }
+      }
+    }
+  }
+  // Night light pause (only when currently enabled, write-before-change).
+  if (settings.pauseNightLight && !state.nightLightPaused && m_nightLight != nullptr &&
+      m_nightLight->available()) {
+    const GameModeNightLightState current = m_nightLight->state();
+    if (current.known && current.enabled && current.temperature > 0) {
+      state.nightLightPaused = true;
+      state.nightLightPreviousTemp = current.temperature;
+      if (!save(state)) {
+        state.nightLightPaused = false;
+        state.nightLightPreviousTemp = 0;
+        note(QStringLiteral(
+            "Night light was left on because recovery state could not be saved."));
+      } else if (!m_nightLight->disable()) {
+        state.nightLightPaused = false;
+        state.nightLightPreviousTemp = 0;
+        (void)save(state);
+      }
+    }
+  }
+  // Optional VRR (fullscreen-only mode 2) and compositor effects (blur + animations).
+  if (m_effects != nullptr && m_effects->available()) {
+    if (settings.enableVrr && !state.vrrChanged) {
+      int current = -1;
+      if (m_effects->readOption(QStringLiteral("misc:vrr"), &current) && current != 2) {
+        state.vrrChanged = true;
+        state.vrrPrevious = current;
+        state.vrrApplied = 2;
+        if (!save(state)) {
+          state.vrrChanged = false;
+          state.vrrPrevious = -1;
+          state.vrrApplied = -1;
+        } else if (!m_effects->setOption(QStringLiteral("misc:vrr"), 2)) {
+          state.vrrChanged = false;
+          state.vrrPrevious = -1;
+          state.vrrApplied = -1;
+          (void)save(state);
+        }
+      }
+    }
+    if (settings.disableEffects) {
+      if (!state.blurChanged) {
+        int current = -1;
+        if (m_effects->readOption(QStringLiteral("decoration:blur:enabled"), &current) &&
+            current != 0) {
+          state.blurChanged = true;
+          state.blurPrevious = current;
+          if (!save(state)) {
+            state.blurChanged = false;
+            state.blurPrevious = -1;
+          } else if (!m_effects->setOption(QStringLiteral("decoration:blur:enabled"), 0)) {
+            state.blurChanged = false;
+            state.blurPrevious = -1;
+            (void)save(state);
+          }
+        }
+      }
+      if (!state.animationsChanged) {
+        int current = -1;
+        if (m_effects->readOption(QStringLiteral("animations:enabled"), &current) && current != 0) {
+          state.animationsChanged = true;
+          state.animationsPrevious = current;
+          if (!save(state)) {
+            state.animationsChanged = false;
+            state.animationsPrevious = -1;
+          } else if (!m_effects->setOption(QStringLiteral("animations:enabled"), 0)) {
+            state.animationsChanged = false;
+            state.animationsPrevious = -1;
+            (void)save(state);
+          }
+        }
+      }
+    }
+  }
+}
+
+void GameModeController::restoreSystemEffects(GameModeState& state, QStringList* notes,
+                                              bool* complete) {
+  const auto note = [&](const QString& text) {
+    if (notes) notes->append(text);
+  };
+  const auto record = [&] {
+    if (!save(state)) {
+      if (complete) *complete = false;
+      note(QStringLiteral("Restored effects could not be recorded; recovery remains pending."));
+    }
+  };
+  if (state.powerHold.valid()) {
+    if (!m_power || !m_power->releaseHold(state.powerHold)) {
+      if (complete) *complete = false;
+      note(QStringLiteral("Performance power profile hold could not be released."));
+    } else {
+      state.powerHold = {};
+      record();
+    }
+  }
+  if (state.nightLightPaused) {
+    if (!m_nightLight || !m_nightLight->available()) {
+      if (complete) *complete = false;
+      note(QStringLiteral("Night light could not be restored."));
+    } else {
+      const GameModeNightLightState current = m_nightLight->state();
+      // Restore only if still paused as Game Mode left it; respect mid-session user or
+      // scheduled hyprsunset changes.
+      if (current.known && current.enabled) {
+        state.nightLightPaused = false;
+        state.nightLightPreviousTemp = 0;
+        record();
+      } else if (state.nightLightPreviousTemp > 0 &&
+                 m_nightLight->restoreTemperature(state.nightLightPreviousTemp)) {
+        state.nightLightPaused = false;
+        state.nightLightPreviousTemp = 0;
+        record();
+      } else {
+        if (complete) *complete = false;
+        note(QStringLiteral("Night light could not be restored."));
+      }
+    }
+  }
+  const auto restoreEffect = [&](bool& changed, int& previous, int applied, const QString& option,
+                                 const QString& label) {
+    if (!changed) return;
+    if (!m_effects || !m_effects->available()) {
+      if (complete) *complete = false;
+      note(QStringLiteral("%1 could not be restored.").arg(label));
+      return;
+    }
+    int current = -1;
+    if (m_effects->readOption(option, &current) && current != applied) {
+      // User or compositor reload already changed this option; leave it alone.
+      changed = false;
+      previous = -1;
+      record();
+      return;
+    }
+    if (previous >= 0 && m_effects->setOption(option, previous)) {
+      changed = false;
+      previous = -1;
+      record();
+    } else {
+      if (complete) *complete = false;
+      note(QStringLiteral("%1 could not be restored.").arg(label));
+    }
+  };
+  restoreEffect(state.vrrChanged, state.vrrPrevious, state.vrrApplied,
+                QStringLiteral("misc:vrr"), QStringLiteral("Variable refresh rate"));
+  if (!state.vrrChanged) state.vrrApplied = -1;
+  restoreEffect(state.blurChanged, state.blurPrevious, 0,
+                QStringLiteral("decoration:blur:enabled"), QStringLiteral("Window blur"));
+  restoreEffect(state.animationsChanged, state.animationsPrevious, 0,
+                QStringLiteral("animations:enabled"), QStringLiteral("Window animations"));
+}
+
 bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ownerGone,
                                  QStringList* notes, bool retained) {
   bool complete = true;
@@ -1329,6 +1532,7 @@ bool GameModeController::restore(GameModeState& state, qint64 windowPid, bool ow
       record();
     }
   }
+  restoreSystemEffects(state, notes, &complete);
   const bool compositor = managed();
   const bool putFocusBack = state.desktopPending || state.windowPlaced;
   if (putFocusBack && !ownerGone)

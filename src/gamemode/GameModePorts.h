@@ -260,3 +260,47 @@ public:
   [[nodiscard]] virtual bool silenced(bool* silenced) = 0;
   virtual bool setSilenced(bool silenced) = 0;
 };
+
+// A power-profiles-daemon hold owned by a short-lived helper process (`powerprofilesctl launch`).
+// Holding a profile never overwrites Omarchy's remembered AC/battery user preference, drops
+// automatically if the user manually selects another profile, and can be released safely across
+// crash recovery by verifying `(pid, procStart)`.
+struct GameModePowerHold {
+  qint64 pid = 0;
+  qint64 procStart = -1;
+  [[nodiscard]] bool valid() const { return pid > 0 && procStart >= 0; }
+};
+
+class GameModePower {
+public:
+  virtual ~GameModePower() = default;
+  [[nodiscard]] virtual bool available() = 0;
+  // Sets `onAc` to true when running on mains/AC power or on a desktop with no battery.
+  [[nodiscard]] virtual bool onAcPower(bool* onAc, QString* error = nullptr) = 0;
+  virtual bool holdPerformance(GameModePowerHold* hold, QString* error = nullptr) = 0;
+  virtual bool releaseHold(const GameModePowerHold& hold, QString* error = nullptr) = 0;
+};
+
+struct GameModeNightLightState {
+  bool known = false;
+  bool enabled = false;
+  int temperature = 0;
+};
+
+class GameModeNightLight {
+public:
+  virtual ~GameModeNightLight() = default;
+  [[nodiscard]] virtual bool available() = 0;
+  [[nodiscard]] virtual GameModeNightLightState state(QString* error = nullptr) = 0;
+  virtual bool disable(QString* error = nullptr) = 0;
+  virtual bool restoreTemperature(int temperature, QString* error = nullptr) = 0;
+};
+
+class GameModeEffects {
+public:
+  virtual ~GameModeEffects() = default;
+  [[nodiscard]] virtual bool available() = 0;
+  [[nodiscard]] virtual bool readOption(const QString& option, int* value,
+                                        QString* error = nullptr) = 0;
+  virtual bool setOption(const QString& option, int value, QString* error = nullptr) = 0;
+};

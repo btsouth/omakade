@@ -18,6 +18,16 @@ struct GameModeSettings {
   bool warmSteam = false;
   // Keep a launcher's windows out of sight while a game starts. See LaunchHold.
   bool holdLaunchers = false;
+  // Hold the Performance power profile on AC power (never overwrites user preference).
+  bool performanceProfile = true;
+  // Also hold Performance when running on battery.
+  bool performanceProfileOnBattery = false;
+  // Temporarily pause Omarchy night light (hyprsunset) during Game Mode.
+  bool pauseNightLight = true;
+  // Enable fullscreen-only VRR (misc:vrr 2) during Game Mode if currently off.
+  bool enableVrr = false;
+  // Disable compositor blur and animations during Game Mode.
+  bool disableEffects = false;
 };
 
 // Everything a session changed, written to disk before each change so an interrupted
@@ -51,6 +61,17 @@ struct GameModeState {
   QString previousSink;
   QString sessionSink;
   bool silencedNotifications = false;
+  // Journal v3: system-level effects with write-before-change and unchanged-only restore.
+  GameModePowerHold powerHold;
+  bool nightLightPaused = false;
+  int nightLightPreviousTemp = 0;
+  bool vrrChanged = false;
+  int vrrPrevious = -1;
+  int vrrApplied = -1;
+  bool blurChanged = false;
+  int blurPrevious = -1;
+  bool animationsChanged = false;
+  int animationsPrevious = -1;
 
   [[nodiscard]] QJsonObject toJson() const;
   [[nodiscard]] static bool fromJson(const QJsonObject& object, GameModeState* state);
@@ -110,6 +131,9 @@ public:
   // Without one, the window is moved to Game Mode and back and the compositor decides
   // where it lands on return.
   void setPlaceholder(Placeholder placeholder) { m_placeholder = std::move(placeholder); }
+  void setPower(GameModePower* power) { m_power = power; }
+  void setNightLight(GameModeNightLight* nightLight) { m_nightLight = nightLight; }
+  void setEffects(GameModeEffects* effects) { m_effects = effects; }
 
   [[nodiscard]] Result enter(const GameModeSettings& settings, qint64 windowPid);
   [[nodiscard]] Result exit(qint64 windowPid);
@@ -161,6 +185,9 @@ private:
   // Shared by leaving, by a failed entry, and by recovery. Returns false when something
   // that needed undoing could not be undone.
   bool focusDesktop(const GameModeState& state, QStringList* notes);
+  void applySystemEffects(const GameModeSettings& settings, GameModeState& state,
+                          QStringList* notes);
+  void restoreSystemEffects(GameModeState& state, QStringList* notes, bool* complete);
   bool restore(GameModeState& state, qint64 windowPid, bool ownerGone, QStringList* notes,
                bool retained = false);
   bool muteGames(QString* error);
@@ -178,6 +205,9 @@ private:
   GameModeCompositor* m_compositor = nullptr;
   GameModeAudio* m_audio = nullptr;
   GameModeNotifications* m_notifications = nullptr;
+  GameModePower* m_power = nullptr;
+  GameModeNightLight* m_nightLight = nullptr;
+  GameModeEffects* m_effects = nullptr;
   QString m_statePath;
   Sleep m_sleep;
   OwnerAlive m_ownerAlive;

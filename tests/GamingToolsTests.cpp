@@ -1,6 +1,7 @@
 #include "app/AppSettings.h"
 #include "backup/BackupArchive.h"
 #include "backup/BackupDatabase.h"
+#include "backup/BackupManager.h"
 #include "backup/BackupSnapshot.h"
 #include "guide/GuideActions.h"
 #include "guide/ResidentGuide.h"
@@ -576,7 +577,8 @@ private slots:
     QCOMPARE(item("gamingToolsSteamLine")->property("text").toString(),
              QStringLiteral("gamemoderun mangohud %command%"));
     QVERIFY(item("copySteamLaunchOptions")->property("visible").toBool());
-    QVERIFY(!item("gamingToolsGameMode")->parentItem()->property("visible").toBool());
+    // Steam games can also customize their per-game Launch Options line directly.
+    QVERIFY(item("gamingToolsGameMode")->parentItem()->property("visible").toBool());
     QVERIFY(!item("gamingToolsLauncherText")->property("visible").toBool());
 
     root->setProperty("installation", QVariantMap{{"source", "Heroic"}, {"appId", "x"}});
@@ -605,6 +607,145 @@ private slots:
     QCOMPARE(saved.value("gamescope").toString(), QStringLiteral("on"));
     QCOMPARE(saved.value("gamemode").toString(), QStringLiteral("off"));
     QCOMPARE(saved.value("mangohud").toString(), QString());
+  }
+
+  void proGamescopeOverridesProtonAndBackupV3() {
+    // 1. Pro Gamescope flags: separate render/output sizes, scaler, filter, sharpness,
+    // framerate limit (distinct from -r refresh), adaptive sync, and HDR gated on monitor capability.
+    GamingTools::Choices choices;
+    choices.gamemode = QStringLiteral("on");
+    choices.mangohud = QStringLiteral("off");
+    choices.gamescope = QStringLiteral("on");
+    choices.gamescopeWidth = 1280;
+    choices.gamescopeHeight = 720;
+    choices.gamescopeScaler = QStringLiteral("integer");
+    choices.gamescopeFilter = QStringLiteral("fsr");
+    choices.gamescopeSharpness = 5;
+    choices.gamescopeFpsLimit = 60;
+    choices.gamescopeVrr = true;
+    choices.gamescopeHdr = true;
+    choices.customArgs = {QStringLiteral("--skip-intro"), QStringLiteral("hello world")};
+    choices.customEnv = {{QStringLiteral("DRI_PRIME"), QStringLiteral("1")},
+                         {QStringLiteral("LD_PRELOAD"), QStringLiteral("/tmp/evil.so")},
+                         {QStringLiteral("GAME_AUTH_TOKEN"), QStringLiteral("top-secret")}};
+    choices.protonRunner = QStringLiteral("GE-Proton9-25");
+
+    const GamingTools::Installed allTools{true, true, true};
+    const GamingTools::Plan plan = GamingTools::resolve(choices, false, false, allTools);
+    const GamingTools::Display sdrDisplay{1920, 1080, 120, false};
+    const GamingTools::Display hdrDisplay{2560, 1440, 144, true};
+
+    const auto sdrWrapped = GamingTools::wrap({QStringLiteral("/games/bin"), {QStringLiteral("-x")}},
+                                              QProcessEnvironment{}, plan, {}, sdrDisplay);
+    QCOMPARE(sdrWrapped.command.program, QStringLiteral("gamescope"));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("-W")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("1920")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("-w")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("1280")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("-r")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("120")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("--framerate-limit")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("60")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("-S")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("integer")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("-F")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("fsr")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("--fsr-sharpness")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("5")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("--adaptive-sync")));
+    QVERIFY(!sdrWrapped.command.arguments.contains(QStringLiteral("--hdr-enabled")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("DRI_PRIME=1")));
+    QVERIFY(sdrWrapped.command.arguments.contains(QStringLiteral("--skip-intro")));
+
+    const auto hdrWrapped = GamingTools::wrap({QStringLiteral("/games/bin"), {}},
+                                              QProcessEnvironment{}, plan, {}, hdrDisplay);
+    QVERIFY(hdrWrapped.command.arguments.contains(QStringLiteral("--hdr-enabled")));
+
+    // 2. Installation-specific Steam launch options line.
+    const QString steamLine = GamingTools::steamLaunchOptions(allTools, choices, hdrDisplay);
+    QVERIFY(steamLine.startsWith(QStringLiteral("gamescope ")));
+    QVERIFY(steamLine.contains(QStringLiteral("--framerate-limit 60")));
+    QVERIFY(steamLine.contains(QStringLiteral("--hdr-enabled")));
+    QVERIFY(steamLine.contains(QStringLiteral("DRI_PRIME=1")));
+    QVERIFY(steamLine.contains(QStringLiteral("gamemoderun %command%")));
+    QVERIFY(steamLine.contains(QStringLiteral("--skip-intro 'hello world'")));
+
+    // 3. Proton runner discovery & traversal refusal.
+    const QString compatRoot = m_temp.filePath("compat");
+    QVERIFY(QDir().mkpath(compatRoot + "/GE-Proton9-25"));
+    QVERIFY(QDir().mkpath(compatRoot + "/Proton 9.0"));
+    auto makeProton = [&](const QString& dir) {
+      QFile f(dir + "/proton");
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("#!/bin/sh\n");
+      f.close();
+      QVERIFY(f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                               QFileDevice::ExeOwner));
+    };
+    makeProton(compatRoot + "/GE-Proton9-25");
+    makeProton(compatRoot + "/Proton 9.0");
+    const auto runners = GamingTools::discoveredProtonRunners({compatRoot});
+    QCOMPARE(runners.size(), 2);
+    QCOMPARE(runners.first().name, QStringLiteral("GE-Proton9-25"));
+    QCOMPARE(GamingTools::resolveProtonRunner(QStringLiteral("GE-Proton9-25"), {compatRoot}),
+             QFileInfo(compatRoot + "/GE-Proton9-25").canonicalFilePath());
+    QVERIFY(GamingTools::resolveProtonRunner(QStringLiteral("../evil"), {compatRoot}).isEmpty());
+
+    // 4. Backup v3 persists advanced fields, strips sensitive env keys on export,
+    // and flags dangerous env overrides in BackupManager::describe().
+    const QString srcDb = m_temp.filePath("v3-src.sqlite");
+    const QString dstDb = m_temp.filePath("v3-dst.sqlite");
+    {
+      GameLauncher launcher;
+      launcher.setSetupDatabase(srcDb);
+      QVERIFY(launcher.saveGamingToolsAdvanced(
+          {{"source", "GOG"}, {"appId", "12345"}},
+          {{"gamemode", "on"},
+           {"mangohud", "off"},
+           {"gamescope", "on"},
+           {"gamescopeWidth", 1280},
+           {"gamescopeHeight", 720},
+           {"gamescopeScaler", "integer"},
+           {"gamescopeFilter", "fsr"},
+           {"gamescopeSharpness", 5},
+           {"gamescopeFpsLimit", 60},
+           {"gamescopeVrr", true},
+           {"gamescopeHdr", false},
+           {"customArgs", QStringList{QStringLiteral("--skip-intro")}},
+           {"customEnv", QVariantList{QVariantMap{{"key", "DRI_PRIME"}, {"value", "1"}},
+                                      QVariantMap{{"key", "LD_PRELOAD"}, {"value", "/tmp/evil.so"}},
+                                      QVariantMap{{"key", "GAME_AUTH_TOKEN"}, {"value", "secret"}}}},
+           {"protonRunner", "GE-Proton9-25"}}));
+    }
+    QString error;
+    BackupPayload snapshot;
+    QVERIFY2(BackupSnapshot::capture(srcDb, {}, &snapshot, &error), qPrintable(error));
+    const QJsonObject exportedRow = snapshot.library.value("launch_tools").toArray().first().toObject();
+    const QString exportedEnv = exportedRow.value("custom_env_json").toString();
+    QVERIFY(exportedEnv.contains(QStringLiteral("DRI_PRIME")));
+    QVERIFY(exportedEnv.contains(QStringLiteral("LD_PRELOAD")));
+    QVERIFY(!exportedEnv.contains(QStringLiteral("GAME_AUTH_TOKEN")));
+    QVERIFY(!exportedEnv.contains(QStringLiteral("secret")));
+
+    const QString archive = m_temp.filePath("v3.omakade-backup");
+    QVERIFY2(BackupArchive::write(archive, snapshot, &error), qPrintable(error));
+    BackupPayload decoded;
+    QVERIFY2(BackupArchive::read(archive, &decoded, &error), qPrintable(error));
+
+    const QVariantMap preview = BackupManager::describe(decoded, BackupPayload{});
+    QCOMPARE(preview.value("launchCommands").toList().size(), 1);
+    QVERIFY(preview.value("launchCommands").toList().first().toMap().value("inlineCode").toBool());
+    QVERIFY(!preview.value("launchCommandWarning").toString().isEmpty());
+
+    QVERIFY2(BackupDatabase::restore(dstDb, decoded, BackupDatabase::Mode::Replace, &error),
+             qPrintable(error));
+    GameLauncher restoredLauncher;
+    restoredLauncher.setSetupDatabase(dstDb);
+    const QVariantMap restored = restoredLauncher.gamingTools({{"source", "GOG"}, {"appId", "12345"}});
+    QCOMPARE(restored.value("gamescopeWidth").toInt(), 1280);
+    QCOMPARE(restored.value("gamescopeFpsLimit").toInt(), 60);
+    QCOMPARE(restored.value("gamescopeFilter").toString(), QStringLiteral("fsr"));
+    QCOMPARE(restored.value("protonRunner").toString(), QStringLiteral("GE-Proton9-25"));
   }
 };
 

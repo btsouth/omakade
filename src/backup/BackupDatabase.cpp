@@ -48,8 +48,13 @@ const QMap<QString, QString> schemas{
     // Kept in step with GameLauncher::setSetupDatabase, which creates the same table.
     {"launch_tools",
      "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, gamemode TEXT NOT NULL "
-     "DEFAULT '', mangohud TEXT NOT NULL DEFAULT '', gamescope TEXT NOT NULL DEFAULT '', PRIMARY "
-     "KEY(source,runner,app_id)"},
+     "DEFAULT '', mangohud TEXT NOT NULL DEFAULT '', gamescope TEXT NOT NULL DEFAULT '', "
+     "gamescope_width INTEGER NOT NULL DEFAULT 0, gamescope_height INTEGER NOT NULL DEFAULT 0, "
+     "gamescope_scaler TEXT NOT NULL DEFAULT '', gamescope_filter TEXT NOT NULL DEFAULT '', "
+     "gamescope_sharpness INTEGER NOT NULL DEFAULT -1, gamescope_fps_limit INTEGER NOT NULL "
+     "DEFAULT 0, gamescope_vrr INTEGER NOT NULL DEFAULT 0, gamescope_hdr INTEGER NOT NULL "
+     "DEFAULT 0, custom_args_json TEXT NOT NULL DEFAULT '', custom_env_json TEXT NOT NULL "
+     "DEFAULT '', proton_runner TEXT NOT NULL DEFAULT '', PRIMARY KEY(source,runner,app_id)"},
     {"manual_games", "id TEXT PRIMARY KEY, entry TEXT NOT NULL, favorite INTEGER NOT NULL DEFAULT "
                      "0, hidden INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1"},
     {"play_queue", "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, title TEXT "
@@ -143,6 +148,30 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
   if (!hasPinned &&
       !query.exec("ALTER TABLE game_organization ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"))
     return fail("Could not migrate console pins.");
+
+  if (!query.exec("PRAGMA table_info(launch_tools)"))
+    return fail("Could not inspect the gaming tools schema.");
+  QSet<QString> launchToolCols;
+  while (query.next()) launchToolCols.insert(query.value(1).toString());
+  query.finish();
+  const QList<QPair<QString, QString>> launchToolMigrations{
+      {QStringLiteral("gamescope_width"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_height"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_scaler"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("gamescope_filter"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("gamescope_sharpness"), QStringLiteral("INTEGER NOT NULL DEFAULT -1")},
+      {QStringLiteral("gamescope_fps_limit"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_vrr"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_hdr"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("custom_args_json"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("custom_env_json"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("proton_runner"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+  };
+  for (const auto& [col, spec] : launchToolMigrations) {
+    if (!launchToolCols.contains(col) &&
+        !query.exec(QStringLiteral("ALTER TABLE launch_tools ADD COLUMN %1 %2").arg(col, spec)))
+      return fail("Could not migrate the gaming tools schema.");
+  }
 
   if (mode == BackupDatabase::Mode::Replace) {
     for (auto schema = schemas.begin(); schema != schemas.end(); ++schema)
@@ -402,6 +431,19 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
       if (table == "play_baselines" && !row.contains("imported_seconds")) {
         row.insert("imported_seconds", -1);
         row.insert("observed_seconds", -1);
+      }
+      if (table == "launch_tools" && !row.contains("gamescope_width")) {
+        row.insert("gamescope_width", 0);
+        row.insert("gamescope_height", 0);
+        row.insert("gamescope_scaler", QString{});
+        row.insert("gamescope_filter", QString{});
+        row.insert("gamescope_sharpness", -1);
+        row.insert("gamescope_fps_limit", 0);
+        row.insert("gamescope_vrr", false);
+        row.insert("gamescope_hdr", false);
+        row.insert("custom_args_json", QString{});
+        row.insert("custom_env_json", QString{});
+        row.insert("proton_runner", QString{});
       }
       query.prepare(sql);
       for (const auto& column : fields) {

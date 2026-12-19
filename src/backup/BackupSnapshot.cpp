@@ -1,4 +1,5 @@
 #include "backup/BackupSnapshot.h"
+#include "launch/GamingTools.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -123,6 +124,18 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
         else if (schema.key() == "artwork_overrides" &&
                  (column == "hero_path" || column == "logo_path"))
           expressions.append("''");
+        else if (schema.key() == "launch_tools" &&
+                 (column == "gamescope_width" || column == "gamescope_height" ||
+                  column == "gamescope_fps_limit" || column == "gamescope_vrr" ||
+                  column == "gamescope_hdr"))
+          expressions.append("0");
+        else if (schema.key() == "launch_tools" && column == "gamescope_sharpness")
+          expressions.append("-1");
+        else if (schema.key() == "launch_tools" &&
+                 (column == "gamescope_scaler" || column == "gamescope_filter" ||
+                  column == "custom_args_json" || column == "custom_env_json" ||
+                  column == "proton_runner"))
+          expressions.append("''");
         else
           return fail("The personal-data schema is unsupported: " + schema.key() + ".");
       }
@@ -140,7 +153,8 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
           const QString column = schema.value().at(index);
           const auto value = query.value(index);
           if (column == "favorite" || column == "hidden" || column == "active" ||
-              column == "is_primary" || column == "pinned") {
+              column == "is_primary" || column == "pinned" || column == "gamescope_vrr" ||
+              column == "gamescope_hdr") {
             row.insert(column, schema.key() == "user_game_flags" && value.isNull()
                                    ? QJsonValue(QJsonValue::Null)
                                    : QJsonValue(value.toBool()));
@@ -149,9 +163,16 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
                      column == "started_at" || column == "ended_at" || column == "seconds" ||
                      column == "baseline_seconds" || column == "captured_at" ||
                      column == "schema" || column == "imported_seconds" ||
-                     column == "observed_seconds")
+                     column == "observed_seconds" || column == "gamescope_width" ||
+                     column == "gamescope_height" || column == "gamescope_sharpness" ||
+                     column == "gamescope_fps_limit")
             row.insert(column, double(value.toLongLong()));
-          else if (schema.key() == "artwork_overrides" && column.endsWith("_path")) {
+          else if (schema.key() == "launch_tools" && column == "custom_env_json") {
+            // Strip sensitive keys (tokens, secrets, passwords, cookies, auth) before writing
+            // custom environment overrides into a portable backup archive.
+            const auto env = GamingTools::parseCustomEnvJson(value.toString());
+            row.insert(column, GamingTools::serializeCustomEnvJson(env, true));
+          } else if (schema.key() == "artwork_overrides" && column.endsWith("_path")) {
             const QString path = value.toString();
             if (path.isEmpty()) {
               row.insert(column, "");

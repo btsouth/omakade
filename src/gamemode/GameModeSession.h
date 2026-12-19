@@ -36,6 +36,9 @@ class GameModeSession final : public QObject {
   Q_PROPERTY(bool displayManaged READ displayManaged NOTIFY devicesChanged)
   Q_PROPERTY(bool soundManaged READ soundManaged NOTIFY devicesChanged)
   Q_PROPERTY(bool notificationsManaged READ notificationsManaged NOTIFY devicesChanged)
+  Q_PROPERTY(bool powerManaged READ powerManaged NOTIFY devicesChanged)
+  Q_PROPERTY(bool nightLightManaged READ nightLightManaged NOTIFY devicesChanged)
+  Q_PROPERTY(bool effectsManaged READ effectsManaged NOTIFY devicesChanged)
   Q_PROPERTY(QString displayLabel READ displayLabel NOTIFY devicesChanged)
   Q_PROPERTY(QString soundLabel READ soundLabel NOTIFY devicesChanged)
   Q_PROPERTY(int displayChoices READ displayChoices NOTIFY devicesChanged)
@@ -55,6 +58,14 @@ class GameModeSession final : public QObject {
   // False when Steam is not installed, or in test runs that must not start it.
   Q_PROPERTY(bool steamAvailable READ steamAvailable NOTIFY devicesChanged)
   Q_PROPERTY(bool holdLaunchers READ holdLaunchers WRITE setHoldLaunchers NOTIFY devicesChanged)
+  Q_PROPERTY(bool performanceProfile READ performanceProfile WRITE setPerformanceProfile NOTIFY
+                 devicesChanged)
+  Q_PROPERTY(bool performanceProfileOnBattery READ performanceProfileOnBattery WRITE
+                 setPerformanceProfileOnBattery NOTIFY devicesChanged)
+  Q_PROPERTY(bool pauseNightLight READ pauseNightLight WRITE setPauseNightLight NOTIFY
+                 devicesChanged)
+  Q_PROPERTY(bool enableVrr READ enableVrr WRITE setEnableVrr NOTIFY devicesChanged)
+  Q_PROPERTY(bool disableEffects READ disableEffects WRITE setDisableEffects NOTIFY devicesChanged)
 
 public:
   // Null ports leave that part of the desktop alone. `settingsPath` holds the choices and
@@ -84,6 +95,11 @@ public:
   [[nodiscard]] bool displayManaged() const { return m_displayManaged; }
   [[nodiscard]] bool soundManaged() const { return m_soundManaged; }
   [[nodiscard]] bool notificationsManaged() const { return m_notificationsManaged; }
+  [[nodiscard]] bool powerManaged() const { return m_powerManaged; }
+  [[nodiscard]] bool nightLightManaged() const { return m_nightLightManaged; }
+  [[nodiscard]] bool effectsManaged() const { return m_effectsManaged; }
+  void setSystemPorts(GameModePower* power, GameModeNightLight* nightLight,
+                      GameModeEffects* effects);
   [[nodiscard]] QString displayLabel() const;
   [[nodiscard]] QString soundLabel() const;
   [[nodiscard]] int displayChoices() const;
@@ -109,6 +125,18 @@ public:
   Q_INVOKABLE void endSteamHold(bool release);
   [[nodiscard]] bool holdLaunchers() const { return m_settings.holdLaunchers; }
   void setHoldLaunchers(bool value);
+  [[nodiscard]] bool performanceProfile() const { return m_settings.performanceProfile; }
+  void setPerformanceProfile(bool value);
+  [[nodiscard]] bool performanceProfileOnBattery() const {
+    return m_settings.performanceProfileOnBattery;
+  }
+  void setPerformanceProfileOnBattery(bool value);
+  [[nodiscard]] bool pauseNightLight() const { return m_settings.pauseNightLight; }
+  void setPauseNightLight(bool value);
+  [[nodiscard]] bool enableVrr() const { return m_settings.enableVrr; }
+  void setEnableVrr(bool value);
+  [[nodiscard]] bool disableEffects() const { return m_settings.disableEffects; }
+  void setDisableEffects(bool value);
   [[nodiscard]] const GameModeSettings& settings() const { return m_settings; }
 
   // Rereads the connected displays and sound outputs. Also undoes a session that an
@@ -181,6 +209,9 @@ private:
     bool displayManaged = false;
     bool soundManaged = false;
     bool notificationsManaged = false;
+    bool powerManaged = false;
+    bool nightLightManaged = false;
+    bool effectsManaged = false;
     QVector<GameModeOutput> outputs;
     QVector<GameModeSink> sinks;
     QString defaultSink;
@@ -206,6 +237,9 @@ private:
   GameModeCompositor* m_compositor = nullptr;
   GameModeAudio* m_audio = nullptr;
   GameModeNotifications* m_notifications = nullptr;
+  GameModePower* m_power = nullptr;
+  GameModeNightLight* m_nightLight = nullptr;
+  GameModeEffects* m_effects = nullptr;
   QString m_settingsPath;
   GameModeController m_controller;
   GameModeSettings m_settings;
@@ -227,6 +261,9 @@ private:
   bool m_displayManaged = false;
   bool m_soundManaged = false;
   bool m_notificationsManaged = false;
+  bool m_powerManaged = false;
+  bool m_nightLightManaged = false;
+  bool m_effectsManaged = false;
   bool m_active = false;
   bool m_busy = false;
   bool m_shuttingDown = false;
