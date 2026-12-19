@@ -78,12 +78,18 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertFalse(services["omakade-guide-button.service"]["start"])
 
     def test_plugin_manifest_matches_the_package(self) -> None:
-        path = self.prefix / DATADIR / "omakade" / "omarchy-plugin" / "manifest.json"
+        plugin_dir = self.prefix / DATADIR / "omakade" / "omarchy-plugin"
+        path = plugin_dir / "manifest.json"
         manifest = json.loads(path.read_text())
         self.assertEqual(manifest["id"], "omakade.guide")
         self.assertEqual(manifest["version"], VERSION)
         self.assertEqual(manifest["license"], "GPL-3.0-or-later")
-        self.assertEqual(manifest["entryPoints"], {"overlay": "Guide.qml"})
+        self.assertEqual(manifest["kinds"], ["overlay", "bar"])
+        self.assertEqual(manifest["entryPoints"], {"overlay": "Guide.qml", "bar": "BarWidget.qml"})
+        for rel in ("Guide.qml", "BarWidget.qml", "LiveSystem.qml", "guide-files.py",
+                    "components/AskBlock.qml", "components/AchievementsView.qml",
+                    "components/SystemView.qml"):
+            self.assertTrue((plugin_dir / rel).is_file(), rel)
 
     def test_installed_documentation_links_resolve(self) -> None:
         docs = self.prefix / DATADIR / "doc" / "omakade"

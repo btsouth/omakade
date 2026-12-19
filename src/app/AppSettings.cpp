@@ -1,6 +1,8 @@
 #include "app/AppSettings.h"
 #include "ask/AskAgent.h"
 #include "guide/GuidePlugin.h"
+
+#include <QCoreApplication>
 #include "launch/GamingTools.h"
 
 #include "highlights/HighlightSettings.h"

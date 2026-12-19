@@ -74,8 +74,10 @@ def layout(name, s):
         s = sample
     check(len(set(zooms)) == 1, f'{name}: zoom oscillated across frames: {zooms}')
     g = s['geometry']
-    # If fitZoom lowered zoom below the rounded initial target, verify it did not under-zoom far
-    # below what fits (a card stuck at 0.5 would otherwise still pass fits and stability).
+    # Enforce a legible minimum zoom floor (critical for handheld/RogAlly 1080p @ 1.7 scale).
+    min_zoom = 0.85 if s['scale'] >= 1.0 else 0.75
+    check(s['zoom'] >= min_zoom,
+          f'{name}: zoom {s["zoom"]} fell below minimum legible floor {min_zoom} (scale {s["scale"]}, surface {s["surface"]})')
     target_zoom = max(10, round(s['scale'] * 20)) / 20
     if s['zoom'] < target_zoom - 0.001:
         _, _, cw, ch = g['card']
@@ -198,6 +200,36 @@ def main(scales):
     s = summon('no-game')
     expect((s['rows'], s['cursor']), (['screenshot', 'record', 'volume'], 'screenshot'), 'no game: capture and sound only')
 
+    # Wave 4: Achievements sub-view navigation & return.
+    s = summon('achievements')
+    check('achievements' in s['rows'], 'achievements row present')
+    while s['cursor'] != 'achievements':
+        s = press('down')
+    s = press('a')
+    expect(s['view'], 'achievements', 'A opens Achievements sub-view')
+    s = press('down', 'down', 'up')
+    expect(s['view'], 'achievements', 'D-pad scrolls Achievements without leaving')
+    s = press('b')
+    expect((s['view'], s['opened']), ('main', True), 'B returns from Achievements to main card')
+
+    # Wave 4: System Quick Controls sub-view navigation & return.
+    s = summon('system')
+    check('system' in s['rows'], 'system row present')
+    while s['cursor'] != 'system':
+        s = press('down')
+    s = press('a')
+    expect(s['view'], 'system', 'A opens System sub-view')
+    s = press('down', 'a', 'down', 'right', 'b')
+    expect((s['view'], s['opened']), ('main', True), 'B returns from System to main card')
+
+    # Wave 4: Ask rows (ready, answer with Look it up, X shortcut).
+    s = summon('ask')
+    check('ask' in s['rows'], 'ask row present when Ask is enabled')
+    s = press('x')
+    expect(s['geometry']['lastAct'], 'ask-next', 'X triggers What now? shortcut')
+    s = summon('ask-answer')
+    check('ask' in s['rows'] and 'lookup' in s['rows'], 'ask and lookup rows present on Claude answer')
+
     # Layout of every state at every scale on this screen.
     for scale in scales:
         for fixture in sorted(f[:-5] for f in os.listdir(FIXTURES) if f.endswith('.json')):
@@ -209,5 +241,24 @@ def main(scales):
     return 1 if failures else 0
 
 
+def run_with_themes(scales, themes):
+    if not themes:
+        return main(scales)
+    rc = 0
+    for theme in themes:
+        subprocess.run(['omarchy-theme-set', theme], check=False)
+        time.sleep(0.5)
+        print(f'=== theme: {theme} ===')
+        rc |= main(scales)
+    return rc
+
+
 if __name__ == '__main__':
-    sys.exit(main([float(a) for a in sys.argv[1:]] or [1, 1.25, 1.7]))
+    themes = []
+    scales = []
+    for arg in sys.argv[1:]:
+        if arg.startswith('--themes='):
+            themes = [t for t in arg.split('=', 1)[1].split(',') if t]
+        else:
+            scales.append(float(arg))
+    sys.exit(run_with_themes(scales or [1, 1.25, 1.7], themes))

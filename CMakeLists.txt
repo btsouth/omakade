@@ -125,7 +125,7 @@ foreach(omakade_skill_dir omakade/skills doc/omakade/skills)
   )
 endforeach()
 
-install(FILES docs/GUIDE.md docs/GAME-MODE.md docs/GAME-GUIDE.md docs/HIGHLIGHTS.md
+install(FILES docs/GUIDE.md docs/GAME-MODE.md docs/GAME-GUIDE.md docs/ASK.md docs/HIGHLIGHTS.md
   docs/NATIVE-PORTS.md docs/RECORDING-COVERAGE.md docs/CONTROLLER-NAVIGATION.md
   docs/BACKUP-FORMAT.md docs/SAVE-SETS.md docs/COMPATIBILITY.md docs/TROUBLESHOOTING.md
   docs/ARCHITECTURE.md

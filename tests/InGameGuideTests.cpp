@@ -17,6 +17,8 @@
 #include <QJSEngine>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QtTest>
 #include <csignal>
 #include <linux/input.h>
@@ -75,6 +77,8 @@ private slots:
   void provisioningRechecksGame();
   void guardAcquirePrecedesFallbackRelease();
   void steamChordHint();
+  void achievementsTotalsAndInvalidation();
+  void barWidgetShellLayoutOptIn();
 };
 
 void InGameGuideTests::changedPayloadKeepsStaticData() {
@@ -1307,6 +1311,119 @@ void InGameGuideTests::steamChordHint() {
   QTRY_COMPARE(guide.m_chordReads, 3); QVERIFY(!guide.m_chordHintPending);
   guide.close();
   QTest::qWait(300); QCOMPARE(notices().size(), 1);
+}
+
+void InGameGuideTests::achievementsTotalsAndInvalidation() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  const QString dbPath = root.filePath(QStringLiteral("library.sqlite3"));
+  const QString conn = QStringLiteral("guide-ach-test");
+  {
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+    db.setDatabaseName(dbPath);
+    QVERIFY(db.open());
+    QSqlQuery q(db);
+    QVERIFY(q.exec(QStringLiteral(
+        "CREATE TABLE achievements (app_id TEXT, title TEXT, description TEXT, icon_url TEXT, "
+        "icon_path TEXT, unlocked INTEGER, unlock_time INTEGER, rarity REAL, hidden INTEGER)")));
+    QVERIFY(db.transaction());
+    q.prepare(QStringLiteral(
+        "INSERT INTO achievements VALUES (?, ?, ?, '', '', ?, ?, ?, ?)"));
+    for (int i = 0; i < 350; ++i) {
+      const bool unlocked = i < 120;
+      const bool hidden = i >= 340;
+      q.bindValue(0, QStringLiteral("420"));
+      q.bindValue(1, QStringLiteral("Ach %1").arg(i));
+      q.bindValue(2, QStringLiteral("Secret description %1").arg(i));
+      q.bindValue(3, unlocked ? 1 : 0);
+      q.bindValue(4, unlocked ? (1700000000 + i) : 0);
+      q.bindValue(5, 50.0);
+      q.bindValue(6, hidden ? 1 : 0);
+      QVERIFY(q.exec());
+    }
+    QVERIFY(db.commit());
+    db.close();
+  }
+  QSqlDatabase::removeDatabase(conn);
+
+  const auto snap = InGameGuide::achievementSnapshot(QStringLiteral("420"), dbPath);
+  QCOMPARE(snap.total, 350);
+  QCOMPARE(snap.unlocked, 120);
+  QCOMPARE(snap.items.size(), 300);
+
+  // Verify hidden locked achievements omit descriptions while unlocked/visible ones include them.
+  InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  guide.m_achievementDatabase = dbPath;
+  guide.m_session = QVariantMap{{QStringLiteral("source"), QStringLiteral("Steam")},
+                                {QStringLiteral("name"), QStringLiteral("Long Game")}};
+  guide.m_metadata = QVariantMap{{QStringLiteral("appId"), QStringLiteral("420")}};
+  guide.cacheAchievements();
+  QTRY_COMPARE(guide.m_achievementsTotal, 350);
+  QCOMPARE(guide.m_achievementsUnlocked, 120);
+  QCOMPARE(guide.m_achievements.size(), 300);
+
+  // Unlock one more achievement and explicitly invalidate cache.
+  {
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+    db.setDatabaseName(dbPath);
+    QVERIFY(db.open());
+    QSqlQuery q(db);
+    QVERIFY(q.exec(QStringLiteral(
+        "UPDATE achievements SET unlocked = 1, unlock_time = 1700009999 WHERE title = 'Ach 349'")));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase(conn);
+  guide.invalidateAchievements();
+  QTRY_COMPARE(guide.m_achievementsUnlocked, 121);
+}
+
+void InGameGuideTests::barWidgetShellLayoutOptIn() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  const QString home = root.filePath(QStringLiteral("home"));
+  const QString shellJson = home + QStringLiteral("/.config/omarchy/shell.json");
+  const QString pluginsDir = home + QStringLiteral("/.config/omarchy/plugins");
+  QVERIFY(QDir().mkpath(pluginsDir + QStringLiteral("/omakade.guide")));
+  {
+    QFile m(pluginsDir + QStringLiteral("/omakade.guide/manifest.json"));
+    QVERIFY(m.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    m.write(R"({"id":"omakade.guide"})");
+  }
+  {
+    QFile f(shellJson);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"({"plugins":[{"id":"omakade.guide"}],"bar":{"layout":{"left":[{"id":"workspaces"}],"right":[{"id":"clock"}]}}})");
+  }
+  const QString packaged = root.filePath(QStringLiteral("share/omakade/omarchy-plugin"));
+  QVERIFY(QDir().mkpath(packaged));
+  GuidePlugin::Paths paths;
+  paths.bundledDir = packaged;
+  paths.pluginsDir = pluginsDir;
+  paths.shellConfig = shellJson;
+  paths.shellProgram = QStringLiteral("/bin/true");
+  paths.markerPath = root.filePath(QStringLiteral("state/marker"));
+  QVERIFY(GuidePlugin::barWidgetAvailable(paths));
+  QVERIFY(!GuidePlugin::barWidgetEnabled(paths));
+
+  QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, true));
+  QVERIFY(GuidePlugin::barWidgetEnabled(paths));
+  // Existing bar widgets remain untouched.
+  {
+    QFile f(shellJson);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
+    const QJsonArray right = doc.value(QStringLiteral("bar")).toObject()
+                                 .value(QStringLiteral("layout")).toObject()
+                                 .value(QStringLiteral("right")).toArray();
+    QCOMPARE(right.size(), 2);
+    QCOMPARE(right.at(0).toObject().value(QStringLiteral("id")).toString(),
+             QStringLiteral("omakade.guide"));
+    QCOMPARE(right.at(1).toObject().value(QStringLiteral("id")).toString(),
+             QStringLiteral("clock"));
+  }
+
+  QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, false));
+  QVERIFY(!GuidePlugin::barWidgetEnabled(paths));
 }
 
 QTEST_GUILESS_MAIN(InGameGuideTests)

@@ -1466,6 +1466,13 @@ foreach(shard RANGE 0 2)
     COMMAND omakade_resident_guide_tests --test-shard=${shard})
   set_tests_properties(omakade_resident_guide_tests_${shard} PROPERTIES TIMEOUT 30)
 endforeach()
+# Ask: default agent discovery, scrubbed environment, fail-closed tool assertions, and lifecycle.
+qt_add_executable(omakade_ask_tests AskTests.cpp)
+target_link_libraries(omakade_ask_tests PRIVATE omakade_guide_resident Qt6::Test)
+target_compile_definitions(omakade_ask_tests PRIVATE
+  OMAKADE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+add_test(NAME omakade_ask_tests COMMAND omakade_ask_tests)
+set_tests_properties(omakade_ask_tests PROPERTIES TIMEOUT 60)
 # Each tests/suites/<name>.cmake registers one area's tests and is picked up without an edit
 # here; see tests/suites/README.md. Suites run in this directory's scope, before the slot
 # assignment below.

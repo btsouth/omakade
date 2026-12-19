@@ -1,0 +1,29 @@
+{
+  "pad": "xbox",
+  "clock": "9:47 PM",
+  "game": {
+    "title": "Lantern Road",
+    "source": "Steam",
+    "kind": "steam",
+    "cover": "@/cover.jpg",
+    "sessionMinutes": 42,
+    "totalMinutes": 1080,
+    "pauseWhileOpen": true,
+    "paused": true,
+    "achievements": {
+      "total": 350,
+      "unlocked": 120,
+      "truncated": true,
+      "items": [
+        {"title": "First Steps", "description": "Leave the village before dusk.", "unlocked": true, "rarity": 88.4, "when": "12 Oct 2026"},
+        {"title": "Iron Lantern", "description": "Light all four braziers in the watchtower.", "unlocked": true, "rarity": 41.2, "when": "14 Oct 2026"},
+        {"title": "Deep Cavern", "description": "Reach the sunken bridge without taking damage.", "unlocked": false, "rarity": 12.7},
+        {"title": "Hidden Trophy", "unlocked": false, "hidden": true, "rarity": 3.1}
+      ]
+    }
+  },
+  "performance": {"mangohud": true, "fps": 58, "frametime": 17.2},
+  "stats": {"cpu": 41, "cpuTemp": 67, "gpu": 88, "gpuTemp": 71},
+  "audio": {"volume": 0.72, "muted": false},
+  "capture": {}
+}

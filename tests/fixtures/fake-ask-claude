@@ -1,0 +1,18 @@
+#!/bin/bash
+# Stands in for `claude -p` with stream-json in and out: logs its arguments to $FAKE_ASK_LOG,
+# one per line, and the message it was given to $FAKE_ASK_LOG.input, then answers.
+# FAKE_ASK="violation" reports an unexpected tool in system/init to test fail-closed enforcement.
+printf '%s\n' "$@" > "$FAKE_ASK_LOG"
+cat > "$FAKE_ASK_LOG.input"
+if [ "$FAKE_ASK" = "violation" ]; then
+  echo '{"type":"system","subtype":"init","tools":["Bash"],"mcp_servers":[]}'
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"Should never appear."}'
+  exit 0
+fi
+if [ "$FAKE_ASK" = "mcp_violation" ]; then
+  echo '{"type":"system","subtype":"init","tools":[],"mcp_servers":[{"name":"builtin-fs"}]}'
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"Should never appear."}'
+  exit 0
+fi
+echo '{"type":"system","subtype":"init","tools":[],"mcp_servers":[]}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Head out through the garage door."}'
