@@ -1,6 +1,7 @@
 #include "CoreTests.h"
 #include "CoreTestSupport.h"
 #include "app/OmarchyGamingSetup.h"
+#include "tracking/LauncherInstalls.h"
 #include "tracking/LiveSessions.h"
 
 using namespace CoreTestSupport;
@@ -3259,4 +3260,188 @@ void CoreTests::gamingSetupInstallerValidationAndState() {
   env.statePath = temp.filePath("state/omakade/other-setup.json");
   OmarchyGamingSetup upgrader(env);
   QVERIFY(!upgrader.showBanner());
+}
+
+void CoreTests::launcherPrefixExtractionAndMigration() {
+  QTemporaryDir temp;
+
+  // 1. Heroic GamesConfig/<appId>.json winePrefix extraction + SQLite persistence.
+  const QString heroicRoot = temp.filePath("heroic");
+  const QString gameDir = temp.filePath("games/HollowKnight");
+  const QString heroicPrefix = temp.filePath("prefixes/HollowKnight");
+  QVERIFY(QDir().mkpath(heroicRoot + "/legendaryConfig/legendary"));
+  QVERIFY(QDir().mkpath(heroicRoot + "/GamesConfig"));
+  QVERIFY(QDir().mkpath(gameDir));
+  QVERIFY(QDir().mkpath(heroicPrefix));
+  writeFile(heroicRoot + "/legendaryConfig/legendary/installed.json",
+            QStringLiteral(R"({"hk-app":{"app_name":"hk-app","title":"Hollow Knight","install_path":"%1"}})")
+                .arg(gameDir));
+  writeFile(heroicRoot + "/GamesConfig/hk-app.json",
+            QStringLiteral(R"({"hk-app":{"winePrefix":"%1"}})").arg(heroicPrefix));
+  const HeroicScanResult heroicScan = HeroicScanner::scan({heroicRoot});
+  QCOMPARE(heroicScan.games.size(), 1);
+  QCOMPARE(heroicScan.games.first().winePrefix, QDir::cleanPath(heroicPrefix));
+
+  // 2. Lutris YAML prefix extraction.
+  const QString lutrisData = temp.filePath("lutris/data/lutris");
+  const QString lutrisGamesDir = temp.filePath("lutris/config/lutris/games");
+  const QString lutrisPrefix = temp.filePath("prefixes/LutrisGame");
+  QVERIFY(QDir().mkpath(lutrisData));
+  QVERIFY(QDir().mkpath(lutrisGamesDir));
+  QVERIFY(QDir().mkpath(lutrisPrefix));
+  const QString pgaDb = lutrisData + "/pga.db";
+  {
+    const QString conn = QStringLiteral("lutris-prefix-test");
+    {
+      QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+      db.setDatabaseName(pgaDb);
+      QVERIFY(db.open());
+      QSqlQuery q(db);
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE games (id INTEGER PRIMARY KEY, slug TEXT, name TEXT, runner TEXT, "
+          "directory TEXT, platform TEXT, year INTEGER, lastplayed INTEGER, playtime REAL, "
+          "installed INTEGER, configpath TEXT)")));
+      q.prepare(QStringLiteral(
+          "INSERT INTO games VALUES (7, 'my-game', 'My Lutris Game', 'wine', ?, 'Windows', 2024, 0, 1.5, 1, 'my-game-123')"));
+      q.addBindValue(temp.filePath("games/MyLutrisGame"));
+      QVERIFY(q.exec());
+      db.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+  }
+  writeFile(lutrisGamesDir + "/my-game-123.yml",
+            QStringLiteral("game:\n  exe: drive_c/game.exe\n  prefix: '%1'\n").arg(lutrisPrefix));
+  const LutrisScanResult lutrisScan = LutrisScanner::scan({pgaDb});
+  QCOMPARE(lutrisScan.games.size(), 1);
+  QCOMPARE(lutrisScan.games.first().winePrefix, QDir::cleanPath(lutrisPrefix));
+
+  // 3. Faugus games.json prefix extraction.
+  const QString faugusRoot = temp.filePath("faugus-launcher");
+  const QString faugusPrefix = temp.filePath("prefixes/FaugusGame");
+  QVERIFY(QDir().mkpath(faugusRoot));
+  QVERIFY(QDir().mkpath(faugusPrefix));
+  writeFile(faugusRoot + "/games.json",
+            QStringLiteral(R"([{"gameid":"fg1","title":"Faugus Title","path":"/opt/fg/game.exe","prefix":"%1"}])")
+                .arg(faugusPrefix));
+  const FaugusScanResult faugusScan = FaugusScanner::scan({faugusRoot});
+  QCOMPARE(faugusScan.games.size(), 1);
+  QCOMPARE(faugusScan.games.first().winePrefix, QDir::cleanPath(faugusPrefix));
+
+  // Verify database migration & LauncherInstalls::read across all three models.
+  const QString libDb = temp.filePath("library.sqlite3");
+  {
+    HeroicGameModel heroicModel(libDb);
+    heroicModel.refreshFromRoots({heroicRoot});
+    LutrisGameModel lutrisModel(libDb);
+    lutrisModel.refreshFromDatabases({pgaDb});
+    FaugusGameModel faugusModel(libDb);
+    faugusModel.refreshFromRoots({faugusRoot});
+  }
+  const QString readConn = QStringLiteral("launcher-installs-read-test");
+  {
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), readConn);
+    db.setDatabaseName(libDb);
+    QVERIFY(db.open());
+    const auto records = LauncherInstalls::read(db);
+    QVERIFY(records.has_value());
+    QCOMPARE(records->size(), 3);
+    QCOMPARE(LauncherInstalls::title(db, QStringLiteral("Heroic"), gameDir),
+             QStringLiteral("Hollow Knight"));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase(readConn);
+}
+
+void CoreTests::launcherInstallsMatchingAndPrecedence() {
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QStringLiteral("/")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath()));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/.wine")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QStringLiteral("/mnt/ssd")));
+  QVERIFY(LauncherInstalls::isSafeMatchRoot(QStringLiteral("/data/Games/Hades")));
+
+  // Epic/Heroic credential redaction never leaks -AUTH_PASSWORD or -epicuserid.
+  const QStringList redacted = LauncherInstalls::redactArguments(
+      {QStringLiteral("Game.exe"), QStringLiteral("-epicapp=Sugar"),
+       QStringLiteral("-AUTH_PASSWORD=supersecret"), QStringLiteral("-epicuserid=12345"),
+       QStringLiteral("--auth-password"), QStringLiteral("tok2")});
+  QVERIFY(!redacted.join(QLatin1Char(' ')).contains(QStringLiteral("supersecret")));
+  QVERIFY(!redacted.join(QLatin1Char(' ')).contains(QStringLiteral("12345")));
+  QVERIFY(!redacted.join(QLatin1Char(' ')).contains(QStringLiteral("tok2")));
+  QVERIFY(redacted.contains(QStringLiteral("-epicapp=Sugar")));
+
+  const QVector<LauncherInstalls::Record> records{
+      // Unique Heroic game with unique prefix + install path.
+      {.source = QStringLiteral("Heroic"),
+       .sessionKey = QStringLiteral("/data/Heroic/Hades"),
+       .title = QStringLiteral("Hades"),
+       .installPath = QStringLiteral("/data/Heroic/Hades"),
+       .executablePath = {},
+       .winePrefix = QStringLiteral("/data/Prefixes/Hades/pfx")},
+      // Two Battle.net games sharing one prefix: bare prefix MUST NOT match; unique install dir DOES match.
+      {.source = QStringLiteral("Battle.net"),
+       .sessionKey = QStringLiteral("/data/Games/battlenet/drive_c/Games/Diablo IV"),
+       .title = QStringLiteral("Diablo IV"),
+       .installPath = QStringLiteral("/data/Games/battlenet/drive_c/Games/Diablo IV"),
+       .executablePath = {},
+       .winePrefix = QStringLiteral("/data/Games/battlenet")},
+      {.source = QStringLiteral("Battle.net"),
+       .sessionKey = QStringLiteral("/data/Games/battlenet/drive_c/Games/Overwatch"),
+       .title = QStringLiteral("Overwatch 2"),
+       .installPath = QStringLiteral("/data/Games/battlenet/drive_c/Games/Overwatch"),
+       .executablePath = {},
+       .winePrefix = QStringLiteral("/data/Games/battlenet")},
+      // Manual native game keyed by id.
+      {.source = QStringLiteral("Manual"),
+       .sessionKey = QStringLiteral("manual-celeste"),
+       .title = QStringLiteral("Celeste"),
+       .installPath = QStringLiteral("/data/Native/Celeste"),
+       .executablePath = QStringLiteral("/data/Native/Celeste/Celeste.bin.x86_64"),
+       .winePrefix = {}},
+  };
+
+  const QVector<ProcessSnapshot> processes{
+      // 1. Heroic game running under Wine with unique prefix.
+      {.pid = 101,
+       .procStart = 1001,
+       .comm = QStringLiteral("Hades.exe"),
+       .arguments = {QStringLiteral("Z:\\data\\Heroic\\Hades\\x64\\Hades.exe"),
+                     QStringLiteral("-AUTH_PASSWORD=secret")},
+       .exePath = QStringLiteral("/usr/bin/wine64-preloader"),
+       .winePrefix = QStringLiteral("/data/Prefixes/Hades")},
+      // 2. Battle.net game in shared prefix, identified by its specific install path.
+      {.pid = 102,
+       .procStart = 1002,
+       .comm = QStringLiteral("Diablo IV.exe"),
+       .arguments = {QStringLiteral("C:\\Games\\Diablo IV\\Diablo IV.exe")},
+       .exePath = QStringLiteral("/usr/bin/wine64-preloader"),
+       .winePrefix = QStringLiteral("/data/Games/battlenet")},
+      // 3. Ambiguous process in shared Battle.net prefix (not in any game's install dir) -> MUST NOT match.
+      {.pid = 103,
+       .procStart = 1003,
+       .comm = QStringLiteral("Agent.exe"),
+       .arguments = {QStringLiteral("C:\\ProgramData\\Battle.net\\Agent\\Agent.exe")},
+       .exePath = QStringLiteral("/usr/bin/wine64-preloader"),
+       .winePrefix = QStringLiteral("/data/Games/battlenet")},
+      // 4. Manual native game.
+      {.pid = 104,
+       .procStart = 1004,
+       .comm = QStringLiteral("Celeste.bin.x86_64"),
+       .arguments = {QStringLiteral("/data/Native/Celeste/Celeste.bin.x86_64")},
+       .exePath = QStringLiteral("/data/Native/Celeste/Celeste.bin.x86_64")},
+      // 5. Already claimed by a higher-priority matcher (e.g., RetroArch or Steam) -> MUST be skipped.
+      {.pid = 105,
+       .procStart = 1005,
+       .comm = QStringLiteral("Celeste.bin.x86_64"),
+       .arguments = {QStringLiteral("/data/Native/Celeste/Celeste.bin.x86_64")},
+       .exePath = QStringLiteral("/data/Native/Celeste/Celeste.bin.x86_64")},
+  };
+
+  const auto matches = LauncherInstalls::matchProcesses(processes, records, {105});
+  QCOMPARE(matches.size(), 3);
+  QCOMPARE(matches[0].emulator, QStringLiteral("Heroic"));
+  QCOMPARE(matches[0].gamePath, QStringLiteral("/data/Heroic/Hades"));
+  QCOMPARE(matches[1].emulator, QStringLiteral("Battle.net"));
+  QCOMPARE(matches[1].gamePath, QStringLiteral("/data/Games/battlenet/drive_c/Games/Diablo IV"));
+  QCOMPARE(matches[2].emulator, QStringLiteral("Manual"));
+  QCOMPARE(matches[2].gamePath, QStringLiteral("manual-celeste"));
 }

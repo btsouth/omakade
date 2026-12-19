@@ -1,6 +1,7 @@
 #include "tracking/PlaySessionStore.h"
 
 #include "tracking/EpicGames.h"
+#include "tracking/LauncherInstalls.h"
 #include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include "tracking/ProcessMatcher.h"
@@ -225,7 +226,8 @@ void PlaySessionStore::refreshNowPlaying() {
         // rather than the game under it. The library and the guide stop those whole.
         {QStringLiteral("stoppable"),
          !titled && source != QStringLiteral("Xodus Nexus") && source != EpicGames::kSource &&
-             source != ProcessMatcher::kSteamSource},
+             source != ProcessMatcher::kSteamSource &&
+             !LauncherInstalls::usesExternalStopper(source)},
         {QStringLiteral("fromWindowTitle"), titled},
         {QStringLiteral("forceReady"),
          stopping && pending->deadline > 0 && m_stopClock.elapsed() >= pending->deadline},

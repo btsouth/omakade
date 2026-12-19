@@ -6,6 +6,7 @@
 #include "tracking/DiscordPresence.h"
 #include "tracking/HyprlandEval.h"
 #include "tracking/HyprlandWindows.h"
+#include "tracking/LauncherInstalls.h"
 #include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include "tracking/PrivateStorage.h"
@@ -310,8 +311,20 @@ int main(int argc, char* argv[]) {
     if (query.lastError().isValid()) return std::nullopt;
     return games;
   };
+  struct LauncherCache {
+    QVector<LauncherInstalls::Record> records;
+    std::optional<qint64> version;
+  };
   XodusCache xodus;
   InstallCache steam, epic;
+  LauncherCache universalLaunchers;
+  const auto refreshLaunchers = [&](std::optional<qint64> version) {
+    if (version && version == universalLaunchers.version) return;
+    if (auto fresh = LauncherInstalls::read(database)) {
+      universalLaunchers.records = std::move(*fresh);
+      universalLaunchers.version = version;
+    }
+  };
   const auto xodusMatches = [&](const QVector<ProcessSnapshot>& processes,
                                  std::optional<qint64> version) {
     refreshInstalls(xodus, version, QStringLiteral("xodus_games"), readXodus);
@@ -351,9 +364,23 @@ int main(int argc, char* argv[]) {
   };
   // Matches found from a launcher's own process markers rather than the emulator profiles.
   const auto launcherMatches = [&](const QVector<ProcessSnapshot>& processes,
-                                    std::optional<qint64> version) {
-    return xodusMatches(processes, version) + steamMatches(processes, version) +
-           epicMatches(processes, version);
+                                    std::optional<qint64> version,
+                                    const QVector<SessionMatch>& alreadyMatched = {}) {
+    QVector<SessionMatch> primary =
+        xodusMatches(processes, version) + steamMatches(processes, version) +
+        epicMatches(processes, version);
+    // Enforce one process -> one session precedence: emulators, Steam, Xodus, and Epic
+    // claim their process trees before universal launcher/manual matching runs.
+    QSet<qint64> claimed;
+    for (const SessionMatch& m : alreadyMatched) {
+      claimed.unite(ProcFs::processTree(processes, m.pid));
+    }
+    for (const SessionMatch& m : primary) {
+      claimed.unite(ProcFs::processTree(processes, m.pid));
+    }
+    refreshLaunchers(version);
+    primary += LauncherInstalls::matchProcesses(processes, universalLaunchers.records, claimed);
+    return primary;
   };
   const auto pollOnce = [&] {
     Poll result;
@@ -399,7 +426,7 @@ int main(int argc, char* argv[]) {
     if (!indexed || !compositor) {
       result.matches =
           ProcessMatcher::matchWithAttribution(processes, profiles, {}, {}, attribute);
-      result.matches += launcherMatches(processes, version);
+      result.matches += launcherMatches(processes, version, result.matches);
       return result;
     }
     result.matches = ProcessMatcher::matchWithAttribution(
@@ -409,7 +436,7 @@ int main(int argc, char* argv[]) {
           return titleIndex.pathForWindowTitle(title, emulator);
         },
         attribute);
-    result.matches += launcherMatches(processes, version);
+    result.matches += launcherMatches(processes, version, result.matches);
     // The snapshot is copied into the predicate, so the answer describes the poll
     // that produced these matches rather than a later moment. A session's process can
     // start the one that owns the window, as Steam's reaper does, so the whole tree is
@@ -428,6 +455,10 @@ int main(int argc, char* argv[]) {
       if (source == EpicGames::kSource) {
         if (const QString app = epic.games.key(gamePath); !app.isEmpty())
           return EpicGames::winePrefix(EpicGames::dataRoot(), app);
+      }
+      for (const LauncherInstalls::Record& rec : std::as_const(universalLaunchers.records)) {
+        if (rec.source == source && rec.sessionKey == gamePath && !rec.winePrefix.isEmpty())
+          return rec.winePrefix;
       }
       return {};
     };

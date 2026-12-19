@@ -78,6 +78,15 @@ bool LutrisGameModel::ensureSchema() {
           "NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, observed_at INTEGER NOT NULL)"))) {
     return false;
   }
+  bool hasWinePrefix = false;
+  if (!query.exec(QStringLiteral("PRAGMA table_info(lutris_games)"))) return false;
+  while (query.next()) {
+    hasWinePrefix |= query.value(1).toString() == QStringLiteral("wine_prefix");
+  }
+  if (!hasWinePrefix &&
+      !query.exec(QStringLiteral("ALTER TABLE lutris_games ADD COLUMN wine_prefix TEXT NOT NULL DEFAULT ''"))) {
+    return false;
+  }
   return ensureSourceStateTable({}, true);
 }
 
@@ -86,7 +95,7 @@ void LutrisGameModel::loadDatabase() {
   QSqlQuery query(m_database);
   if (!query.exec(QStringLiteral(
           "SELECT id, slug, name, runner, directory, platform, year, last_played, "
-          "playtime_minutes, cover_path, flatpak, favorite, hidden FROM lutris_games WHERE "
+          "playtime_minutes, cover_path, flatpak, favorite, hidden, wine_prefix FROM lutris_games WHERE "
           "observed_at > 0 ORDER BY name COLLATE NOCASE"))) {
     setStatus(QStringLiteral("Could not load cached Lutris games"), query.lastError().text());
     return;
@@ -97,6 +106,7 @@ void LutrisGameModel::loadDatabase() {
                             .title = query.value(2).toString(),
                             .runner = query.value(3).toString(),
                             .installPath = query.value(4).toString(),
+                            .winePrefix = query.value(13).toString(),
                             .platform = query.value(5).toString(),
                             .coverPath = query.value(9).toString(),
                             .year = query.value(6).toInt(),
@@ -124,13 +134,13 @@ void LutrisGameModel::applyScan(const LutrisScanResult& result) {
         for (const LutrisGameRecord& game : result.games) {
           query.prepare(QStringLiteral(
               "INSERT INTO lutris_games(id, slug, name, runner, directory, platform, year, "
-              "last_played, playtime_minutes, cover_path, flatpak, observed_at) VALUES(?, ?, ?, ?, "
-              "?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(id) DO UPDATE SET slug = "
+              "last_played, playtime_minutes, cover_path, flatpak, wine_prefix, observed_at) VALUES(?, ?, ?, ?, "
+              "?, ?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(id) DO UPDATE SET slug = "
               "excluded.slug, name = excluded.name, runner = excluded.runner, directory = "
               "excluded.directory, platform = excluded.platform, year = excluded.year, last_played "
               "= excluded.last_played, playtime_minutes = excluded.playtime_minutes, cover_path = "
-              "excluded.cover_path, flatpak = excluded.flatpak, observed_at = "
-              "excluded.observed_at"));
+              "excluded.cover_path, flatpak = excluded.flatpak, wine_prefix = excluded.wine_prefix, "
+              "observed_at = excluded.observed_at"));
           query.addBindValue(game.id);
           query.addBindValue(game.slug);
           query.addBindValue(game.title);
@@ -142,6 +152,7 @@ void LutrisGameModel::applyScan(const LutrisScanResult& result) {
           query.addBindValue(game.playtimeMinutes);
           query.addBindValue(game.coverPath);
           query.addBindValue(game.flatpak);
+          query.addBindValue(game.winePrefix);
           okay = okay && query.exec();
         }
         return okay;

@@ -20,6 +20,7 @@ struct HeroicGameRecord {
   QString runner;
   QString title;
   QString installPath;
+  QString winePrefix;
   QString coverPath;
   QString heroPath;
   int playtimeMinutes = 0;

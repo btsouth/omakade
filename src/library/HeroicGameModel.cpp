@@ -232,15 +232,19 @@ bool HeroicGameModel::ensureSchema() {
     return false;
   bool hasInstalled = false;
   bool hasLibraryRoot = false;
+  bool hasWinePrefix = false;
   if (!query.exec(QStringLiteral("PRAGMA table_info(heroic_games)"))) return false;
   while (query.next()) {
     hasInstalled |= query.value(1).toString() == QStringLiteral("installed");
     hasLibraryRoot |= query.value(1).toString() == QStringLiteral("library_roots");
+    hasWinePrefix |= query.value(1).toString() == QStringLiteral("wine_prefix");
   }
   if (!hasInstalled && !query.exec(QStringLiteral(
       "ALTER TABLE heroic_games ADD COLUMN installed INTEGER NOT NULL DEFAULT 1"))) return false;
-  return hasLibraryRoot || query.exec(QStringLiteral(
-      "ALTER TABLE heroic_games ADD COLUMN library_roots TEXT NOT NULL DEFAULT '[]'"));
+  if (!hasLibraryRoot && !query.exec(QStringLiteral(
+      "ALTER TABLE heroic_games ADD COLUMN library_roots TEXT NOT NULL DEFAULT '[]'"))) return false;
+  return hasWinePrefix || query.exec(QStringLiteral(
+      "ALTER TABLE heroic_games ADD COLUMN wine_prefix TEXT NOT NULL DEFAULT ''"));
 }
 
 void HeroicGameModel::loadDatabase() {
@@ -248,7 +252,7 @@ void HeroicGameModel::loadDatabase() {
   QSqlQuery query(m_database);
   if (!query.exec(QStringLiteral(
           "SELECT game_key, app_id, runner, name, directory, cover_path, hero_path, flatpak, "
-          "favorite, hidden, playtime_minutes, last_played, installed, library_roots FROM heroic_games WHERE observed_at > 0 "
+          "favorite, hidden, playtime_minutes, last_played, installed, library_roots, wine_prefix FROM heroic_games WHERE observed_at > 0 "
           "ORDER BY name COLLATE NOCASE"))) {
     setStatus(QStringLiteral("Could not load cached Heroic games"), query.lastError().text());
     return;
@@ -262,6 +266,7 @@ void HeroicGameModel::loadDatabase() {
                             .runner = query.value(2).toString(),
                             .title = query.value(3).toString(),
                             .installPath = query.value(4).toString(),
+                            .winePrefix = query.value(14).toString(),
                             .coverPath = query.value(5).toString(),
                             .heroPath = query.value(6).toString(),
                             .playtimeMinutes = query.value(10).toInt(),
@@ -412,12 +417,13 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
     }
     query.prepare(QStringLiteral(
         "INSERT INTO heroic_games(game_key, app_id, runner, name, directory, cover_path, "
-        "hero_path, flatpak, playtime_minutes, last_played, installed, library_roots, observed_at) VALUES(?, ?, ?, ?, ?, ?, "
-        "?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_key) DO UPDATE SET app_id = "
+        "hero_path, flatpak, playtime_minutes, last_played, installed, library_roots, wine_prefix, observed_at) VALUES(?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_key) DO UPDATE SET app_id = "
         "excluded.app_id, runner = excluded.runner, name = excluded.name, directory = "
         "excluded.directory, cover_path = excluded.cover_path, hero_path = excluded.hero_path, "
         "flatpak = excluded.flatpak, playtime_minutes = excluded.playtime_minutes, last_played = "
-        "excluded.last_played, installed = excluded.installed, library_roots = excluded.library_roots, observed_at = excluded.observed_at"));
+        "excluded.last_played, installed = excluded.installed, library_roots = excluded.library_roots, "
+        "wine_prefix = excluded.wine_prefix, observed_at = excluded.observed_at"));
     query.addBindValue(game.key);
     query.addBindValue(game.appId);
     query.addBindValue(game.runner);
@@ -436,6 +442,7 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
     }
     query.addBindValue(QString::fromUtf8(QJsonDocument(
         QJsonArray::fromStringList(libraryRoots)).toJson(QJsonDocument::Compact)));
+    query.addBindValue(game.winePrefix);
     okay = okay && query.exec();
   }
   query.prepare(QStringLiteral(

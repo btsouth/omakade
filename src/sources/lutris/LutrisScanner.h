@@ -10,6 +10,7 @@ struct LutrisGameRecord {
   QString title;
   QString runner;
   QString installPath;
+  QString winePrefix;
   QString platform;
   QString coverPath;
   int year = 0;

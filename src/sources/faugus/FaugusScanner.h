@@ -8,6 +8,7 @@ struct FaugusGameRecord {
   QString gameId;
   QString title;
   QString executablePath;
+  QString winePrefix;
   QString runner;
   QString coverPath;
   QString heroPath;

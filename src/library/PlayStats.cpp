@@ -320,6 +320,11 @@ QVector<PlayStats::LibraryGame> PlayStats::readLibrary() const {
     const QString installPath = index.data(GameRoles::InstallPath).toString();
     if (!installPath.isEmpty())
       game.paths.append(installPath);
+    if ((game.source == QLatin1String("Manual") || game.source == QLatin1String("Ports") ||
+         game.source == QLatin1String("Kyty")) &&
+        !game.appId.isEmpty() && !game.paths.contains(game.appId)) {
+      game.paths.append(game.appId);
+    }
     for (const QVariant& genre : index.data(GameRoles::Genres).toList()) {
       const QString name = genre.toString().trimmed();
       if (!name.isEmpty() && !game.genres.contains(name))

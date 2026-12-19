@@ -9,11 +9,11 @@ x86_64 and ARM64.
 | Source | Installs found | Launches through | Artwork | Play time | Save protection |
 | --- | --- | --- | --- | --- | --- |
 | Steam | Native, Flatpak | Steam | Steam's library cache, then Steam's image hosts | Steam's own, dated by recorder | No |
-| Heroic (Epic, GOG, Amazon) | Native, Flatpak | Heroic | Heroic's artwork cache | Heroic's own | No |
-| Lutris | Native, Flatpak | Lutris | Lutris covers | Lutris's own | No |
-| Faugus | Native, Flatpak | Faugus | Faugus covers and banners | Faugus's own | No |
-| GOG (direct) | Standard and added GOG folders | The game, or `umu-run` for Windows builds | Connections only | None | No |
-| Battle.net | Wine, Proton and Bottles prefixes, including Flatpak Bottles and Steam | The prefix's Battle.net client | Lutris's public game art | Last played only | No |
+| Heroic (Epic, GOG, Amazon) | Native, Flatpak | Heroic | Heroic's artwork cache | Heroic's own and recorder | No |
+| Lutris | Native, Flatpak | Lutris | Lutris covers | Lutris's own and recorder | No |
+| Faugus | Native, Flatpak | Faugus | Faugus covers and banners | Faugus's own and recorder | No |
+| GOG (direct) | Standard and added GOG folders | The game, or `umu-run` for Windows builds | Connections only | Recorder | No |
+| Battle.net | Wine, Proton and Bottles prefixes, including Flatpak Bottles and Steam | The prefix's Battle.net client | Lutris's public game art | Last played and recorder | No |
 | Xodus Nexus | Native | Nexus's own shortcut | Microsoft Store images | Recorder | No |
 | Epic Games launcher | Native (x86_64) | The launcher's own link | The launcher's image cache | Recorder | No |
 | RetroArch and ROM folders | Native, Flatpak | RetroArch with the assigned core, or a standalone emulator | Local thumbnails, then Libretro's thumbnail server | RetroArch's logs and recorder | Yes |

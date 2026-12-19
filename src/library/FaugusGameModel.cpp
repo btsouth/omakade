@@ -78,6 +78,15 @@ bool FaugusGameModel::ensureSchema() {
           "NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, observed_at INTEGER NOT NULL)"))) {
     return false;
   }
+  bool hasWinePrefix = false;
+  if (!query.exec(QStringLiteral("PRAGMA table_info(faugus_games)"))) return false;
+  while (query.next()) {
+    hasWinePrefix |= query.value(1).toString() == QStringLiteral("wine_prefix");
+  }
+  if (!hasWinePrefix &&
+      !query.exec(QStringLiteral("ALTER TABLE faugus_games ADD COLUMN wine_prefix TEXT NOT NULL DEFAULT ''"))) {
+    return false;
+  }
   return query.exec(QStringLiteral(
       "CREATE TABLE IF NOT EXISTS source_state (source TEXT PRIMARY KEY, last_scan INTEGER, "
       "last_error TEXT, paths TEXT NOT NULL DEFAULT '')"));
@@ -88,7 +97,7 @@ void FaugusGameModel::loadDatabase() {
   QSqlQuery query(m_database);
   if (!query.exec(QStringLiteral(
           "SELECT game_id, name, executable_path, runner, cover_path, hero_path, "
-          "playtime_seconds, flatpak, favorite, hidden FROM faugus_games WHERE observed_at > 0 "
+          "playtime_seconds, flatpak, favorite, hidden, wine_prefix FROM faugus_games WHERE observed_at > 0 "
           "ORDER BY name COLLATE NOCASE"))) {
     setStatus(QStringLiteral("Could not load cached Faugus games"), query.lastError().text());
     return;
@@ -97,6 +106,7 @@ void FaugusGameModel::loadDatabase() {
     FaugusGameRecord record{.gameId = query.value(0).toString(),
                             .title = query.value(1).toString(),
                             .executablePath = query.value(2).toString(),
+                            .winePrefix = query.value(10).toString(),
                             .runner = query.value(3).toString(),
                             .coverPath = query.value(4).toString(),
                             .heroPath = query.value(5).toString(),
@@ -123,12 +133,12 @@ void FaugusGameModel::applyScan(const FaugusScanResult& result) {
         for (const FaugusGameRecord& game : result.games) {
           query.prepare(QStringLiteral(
               "INSERT INTO faugus_games(game_id, name, executable_path, runner, cover_path, "
-              "hero_path, playtime_seconds, flatpak, observed_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, "
+              "hero_path, playtime_seconds, flatpak, wine_prefix, observed_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, "
               "strftime('%s', 'now')) ON CONFLICT(game_id) DO UPDATE SET name = excluded.name, "
               "executable_path = excluded.executable_path, runner = excluded.runner, cover_path = "
               "excluded.cover_path, hero_path = excluded.hero_path, playtime_seconds = "
-              "excluded.playtime_seconds, flatpak = excluded.flatpak, observed_at = "
-              "excluded.observed_at"));
+              "excluded.playtime_seconds, flatpak = excluded.flatpak, wine_prefix = excluded.wine_prefix, "
+              "observed_at = excluded.observed_at"));
           query.addBindValue(game.gameId);
           query.addBindValue(game.title);
           query.addBindValue(game.executablePath);
@@ -137,6 +147,7 @@ void FaugusGameModel::applyScan(const FaugusScanResult& result) {
           query.addBindValue(game.heroPath);
           query.addBindValue(game.playtimeSeconds);
           query.addBindValue(game.flatpak);
+          query.addBindValue(game.winePrefix);
           okay = okay && query.exec();
         }
         return okay;
