@@ -20,6 +20,19 @@ Rectangle {
         })
     }
 
+    function reveal(item) {
+        if (!item || !host.isWithin(item, scroll)) return
+        const position = item.mapToItem(scroll, 0, 0)
+        const margin = 16
+        if (position.y < margin) {
+            scroll.contentY = Math.max(scroll.originY, scroll.contentY + position.y - margin)
+        } else if (position.y + item.height > scroll.height - margin) {
+            scroll.contentY = Math.min(
+                        scroll.originY + Math.max(0, scroll.contentHeight - scroll.height),
+                        scroll.contentY + position.y + item.height - scroll.height + margin)
+        }
+    }
+
     onVisibleChanged: {
         if (visible) {
             if (GamingSetup) GamingSetup.refresh()

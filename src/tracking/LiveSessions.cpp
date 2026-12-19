@@ -13,6 +13,7 @@
 #include <QJsonObject>
 #include <QMutexLocker>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -241,11 +242,42 @@ QVector<Entry> Tracker::sync(const QVector<SessionMatch>& matches, qint64 nowWal
                              const PrefixResolver& prefixFor) {
   const qint64 nowMs = m_elapsedMs();
   QHash<QString, SessionMatch> seen;
+  QSet<qint64> verifiedPids;
   seen.reserve(matches.size());
   for (const SessionMatch& match : matches) {
     if (match.pid <= 0 || match.gamePath.isEmpty() || match.emulator.isEmpty()) continue;
     const QString key = keyFor(match);
+    if (match.procStart > 0) verifiedPids.insert(match.pid);
     if (!seen.contains(key)) seen.insert(key, match);
+  }
+
+  // Promote a title-matched session in place when a verified process start time arrives
+  // for the same process and game, matching SessionRecorder's adoption semantics so Now
+  // Playing and Discord never show duplicates or reset elapsed time.
+  for (auto seenIt = seen.cbegin(); seenIt != seen.cend(); ++seenIt) {
+    const QString& key = seenIt.key();
+    const SessionMatch& match = seenIt.value();
+    if (match.procStart <= 0 || m_active.contains(key)) continue;
+    for (auto candidate = m_active.begin(); candidate != m_active.end(); ++candidate) {
+      if (!candidate->fromWindowTitle || candidate->pid != match.pid ||
+          candidate->source != match.emulator || candidate->gamePath != match.gamePath) {
+        continue;
+      }
+      const QString oldKey = candidate.key();
+      Active adopted = std::move(candidate.value());
+      m_active.erase(candidate);
+      adopted.procStart = match.procStart;
+      adopted.fromWindowTitle = false;
+      adopted.missedPolls = 0;
+      m_active.insert(key, std::move(adopted));
+      const qsizetype idx = m_order.indexOf(oldKey);
+      if (idx >= 0) {
+        m_order[idx] = key;
+      } else {
+        m_order.append(key);
+      }
+      break;
+    }
   }
 
   // Update existing sessions or drop disappeared ones.
@@ -270,7 +302,7 @@ QVector<Entry> Tracker::sync(const QVector<SessionMatch>& matches, qint64 nowWal
       }
       ++it;
     } else if (it.value().fromWindowTitle && it.value().missedPolls < kTitleGracePolls &&
-               ProcFs::processRunning(it.value().pid)) {
+               !verifiedPids.contains(it.value().pid) && ProcFs::processRunning(it.value().pid)) {
       Active& session = it.value();
       ++session.missedPolls;
       const qint64 delta = qMax<qint64>(0, nowMs - session.markMs);

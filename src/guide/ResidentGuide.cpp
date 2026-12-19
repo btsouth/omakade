@@ -123,7 +123,19 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   // A window session lives as long as its window, and the clients are part of the key.
   if (key == previousKey && (previous.session.isEmpty() || WindowSession::isWindowSession(previous.session) ||
                              ProcFs::processAlive(previous.session.value("pid").toLongLong(), previous.session.value("procStart").toLongLong()))) {
-    previous.locked = locked; return previous;
+    previous.locked = locked;
+    if (!previous.session.isEmpty() && !WindowSession::isWindowSession(previous.session)) {
+      const qint64 pid = previous.session.value("pid").toLongLong();
+      const QString source = previous.session.value("source").toString();
+      const QString path = previous.session.value("path").toString();
+      for (const auto& entry : liveEntries) {
+        if (entry.pid == pid && entry.source == source && entry.gamePath == path) {
+          previous.session.insert("elapsedSeconds", entry.elapsedSeconds);
+          break;
+        }
+      }
+    }
+    return previous;
   }
   Snapshot result; result.locked = locked;
   // Games followed by their window carry no pid and are matched by their window alone: the
