@@ -33,10 +33,13 @@ Item {
   property var model: ({})
   property string family: "keyboard"
   property string cursor: ""
-  // "main", or "confirm" while the quit question takes Quit's place.
+  // "main", "confirm" (quit question), "achievements", or "system".
   property string view: "main"
+  readonly property bool onMain: root.view === "main" || root.view === "confirm"
   readonly property bool confirming: root.view === "confirm"
   property int confirmChoice: 0
+  property int achievementsIndex: 0
+  property string systemCursor: ""
   // Quit was confirmed and Omakade is waiting for the game to exit.
   property bool quitting: false
   // A second B straight after backing out of a view must not also close.
@@ -68,6 +71,27 @@ Item {
   // Omakade's own replay buffer for this game: {seconds, saving, saved, failed, error}. It
   // takes the place of any outside buffer's tile.
   readonly property var highlights: root.model.highlights || null
+  // Ask AI helper status from AskService: {agent, state, mode, text, started, at, lookup, shots}.
+  readonly property var ask: root.model.ask || null
+  readonly property bool showAsk: !!root.game && !!root.ask && !!root.ask.agent
+  readonly property bool asking: root.showAsk && root.ask.state === "thinking"
+  readonly property bool showLookup: root.showAsk && !root.asking && !!root.ask.lookup
+  readonly property string askAge: {
+    if (!root.showAsk || !root.ask.at) return ""
+    var secs = Math.max(0, Math.floor(root.now.getTime() / 1000 - Number(root.ask.at)))
+    return secs < 60 ? "just now" : Math.floor(secs / 60) + "m ago"
+  }
+  readonly property var achievementsData: (root.game && root.game.achievements) || null
+  readonly property int achievementsTotal: root.achievementsData ? Number(root.achievementsData.total || 0) : 0
+  readonly property int achievementsUnlocked: root.achievementsData ? Number(root.achievementsData.unlocked || 0) : 0
+  readonly property bool showAchievements: !!root.game && root.achievementsTotal > 0
+  readonly property var system: root.fixtureMode ? (root.model.system || ({})) : liveSystem.status
+  readonly property var systemRows: [].concat(
+    root.system.powerAvailable ? ["power"] : [],
+    root.system.nightLightAvailable ? ["nightlight"] : [],
+    root.system.brightnessAvailable ? ["brightness"] : []
+  )
+  readonly property bool showSystem: root.systemRows.length > 0
   // "saved" or "failed" for a moment after a clip from this card finishes.
   property string clipOutcome: ""
   property int clipsSeen: -1
@@ -90,6 +114,8 @@ Item {
                                            ? root.game.retroarchMenu : ""
   readonly property var grid: Focus.grid({game: !!root.game, replay: !!root.replay || !!root.highlights,
                                           desktop: root.showDesktop, retroarch: root.showRetroarch,
+                                          ask: root.showAsk, lookup: root.showLookup,
+                                          achievements: root.showAchievements, system: root.showSystem,
                                           volume: root.volumeAvailable, outputs: root.outputs.length})
   readonly property var rows: [].concat.apply([], root.grid)
   // Where across the card the cursor is (0..1), kept through one-item rows.
@@ -138,6 +164,8 @@ Item {
   readonly property var icons: ({
     resume: "\u{f040a}", pause: "\u{f03e4}", desktop: "\u{f0379}", retroarch: "\u{f035c}",
     screenshot: "\u{f0d5d}", record: "\u{f043e}", stop: "\u{f0666}", replay: "\u{f02da}",
+    ask: "\u{f02d6}", lookup: "\u{f0349}", achievements: "\u{f0538}", system: "\u{f0493}",
+    power: "\u{f0210}", nightlight: "\u{f0594}", brightness: "\u{f00e0}",
     volume: "\u{f057e}", volumeOff: "\u{f0581}", speaker: "\u{f04c3}", headphones: "\u{f02cb}",
     chevron: "\u{f0142}", quit: "\u{f0425}", gamepad: "\u{f0297}", keyboard: "\u{f030c}"
   })
@@ -287,6 +315,8 @@ Item {
     root.focusAnchor = Focus.homeAnchor
     root.view = p.confirm ? "confirm" : "main"
     root.confirmChoice = 0
+    root.achievementsIndex = 0
+    root.systemCursor = root.systemRows.length > 0 ? root.systemRows[0] : ""
     root.quitting = false
     root.capturing = false
     root.lastAct = ""
@@ -426,7 +456,9 @@ Item {
       // A fixture opens on Resume too, unless it names a control to show focused.
       root.cursor = root.rows.indexOf(root.model.cursor) >= 0 ? root.model.cursor : Focus.home(root.grid)
       root.focusAnchor = Focus.homeAnchor
-      root.view = root.model.confirm ? "confirm" : "main"
+      root.view = root.model.view || (root.model.confirm ? "confirm" : "main")
+      root.achievementsIndex = 0
+      root.systemCursor = root.systemRows.length > 0 ? root.systemRows[0] : ""
       root.resetFitZoom()
     }
   }
@@ -546,6 +578,28 @@ Item {
       else if (action === "y") root.activate("screenshot")
       return "ok"
     }
+    if (root.view === "achievements") {
+      var count = (root.achievementsData && root.achievementsData.items) ? root.achievementsData.items.length : 0
+      if (action === "up" && count > 0) root.achievementsIndex = Math.max(0, root.achievementsIndex - 1)
+      else if (action === "down" && count > 0) root.achievementsIndex = Math.min(count - 1, root.achievementsIndex + 1)
+      else if (action === "b") { root.cursor = "achievements"; root.back() }
+      else if (action === "guide" || action === "start") root.close()
+      else if (action === "y") root.activate("screenshot")
+      return "ok"
+    }
+    if (root.view === "system") {
+      var srows = root.systemRows
+      var idx = srows.indexOf(root.systemCursor)
+      if (idx < 0 && srows.length > 0) { root.systemCursor = srows[0]; idx = 0 }
+      if (action === "up" && srows.length > 0) root.systemCursor = srows[(idx - 1 + srows.length) % srows.length]
+      else if (action === "down" && srows.length > 0) root.systemCursor = srows[(idx + 1) % srows.length]
+      else if (action === "left" && idx >= 0) root.systemAct(root.systemCursor, -1)
+      else if ((action === "right" || action === "a") && idx >= 0) root.systemAct(root.systemCursor, 1)
+      else if (action === "b") { root.cursor = "system"; root.back() }
+      else if (action === "guide" || action === "start") root.close()
+      else if (action === "y") root.activate("screenshot")
+      return "ok"
+    }
     switch (action) {
     case "up": case "down": root.move(action); break
     case "left": case "right":
@@ -558,8 +612,46 @@ Item {
     case "b": if (Date.now() - root.backAt > 300) root.close(); break
     case "guide": case "start": root.close(); break
     case "y": root.activate("screenshot"); break
+    case "x": if (root.showAsk && !root.asking) root.activate("ask"); break
     }
     return "ok"
+  }
+
+  function systemSpec(key) {
+    switch (key) {
+    case "power":
+      var p = root.system.powerProfile || "balanced"
+      return {icon: root.icons.power, label: "Power profile",
+              value: p === "power-saver" ? "Power saver" : p === "performance" ? "Performance" : "Balanced"}
+    case "nightlight":
+      return {icon: root.icons.nightlight, label: "Night light",
+              value: root.system.nightLightEnabled ? ("On · " + (root.system.nightLightTemp || 4000) + "K") : "Off"}
+    case "brightness":
+      return {icon: root.icons.brightness, label: "Brightness",
+              value: root.system.brightness >= 0 ? (root.system.brightness + "%") : "—"}
+    }
+    return {icon: "", label: key, value: ""}
+  }
+
+  function systemAct(key, delta) {
+    if (root.fixtureMode) {
+      root.lastAct = "system-" + key
+      var copy = Object.assign({}, root.system)
+      if (key === "power") {
+        var order = ["power-saver", "balanced", "performance"]
+        var idx = order.indexOf(copy.powerProfile)
+        copy.powerProfile = order[(Math.max(0, idx) + (delta < 0 ? -1 : 1) + order.length) % order.length]
+      } else if (key === "nightlight") {
+        copy.nightLightEnabled = !copy.nightLightEnabled
+      } else if (key === "brightness") {
+        copy.brightness = Math.max(10, Math.min(100, Number(copy.brightness || 50) + (delta < 0 ? -10 : 10)))
+      }
+      root.setFixture("system", copy)
+      return
+    }
+    if (key === "power") liveSystem.cyclePower(delta)
+    else if (key === "nightlight") liveSystem.toggleNightLight()
+    else if (key === "brightness") liveSystem.stepBrightness(delta)
   }
 
   // What each row shows.
@@ -570,6 +662,17 @@ Item {
     case "screenshot": return {icon: root.icons.screenshot, label: "Screenshot"}
     case "desktop": return {icon: root.icons.desktop, label: "Desktop"}
     case "retroarch": return {icon: root.icons.retroarch, label: "RetroArch menu"}
+    case "ask":
+      if (root.asking) return {icon: root.icons.ask, label: "Thinking\u2026", value: root.ask.agent || ""}
+      if (root.ask && (root.ask.state === "answer" || root.ask.state === "failed"))
+        return {icon: root.icons.ask, label: "Ask again"}
+      return {icon: root.icons.ask, label: "What now?", value: root.ask ? (root.ask.agent || "") : ""}
+    case "lookup": return {icon: root.icons.lookup, label: "Look it up"}
+    case "achievements":
+      return {icon: root.icons.achievements, label: "Achievements",
+              value: root.achievementsUnlocked + "/" + root.achievementsTotal}
+    case "system":
+      return {icon: root.icons.system, label: "System"}
     // The urgent colour and the clip's time while a clip runs.
     // Three tiles share the row with a replay buffer, so their labels are shorter.
     case "record": return root.recording ? {icon: root.icons.stop, urgent: true, label: (root.threeTiles ? "Stop" : "Stop clip") + " \u00b7 " + root.recordingTime}
@@ -609,6 +712,7 @@ Item {
     case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: return "a"
     case Qt.Key_Escape: return "b"
     case Qt.Key_Y: return "y"
+    case Qt.Key_X: return "x"
     case Qt.Key_G: case Qt.Key_Home: return "guide"
     }
     return ""
@@ -620,6 +724,21 @@ Item {
     switch (key) {
     case "resume": root.close(); break
     case "desktop": root.act("desktop"); break
+    case "ask": if (!root.asking) root.act("ask", "next"); break
+    case "lookup": if (root.showLookup) root.act("ask", "lookup"); break
+    case "achievements":
+      if (!root.showAchievements) break
+      root.achievementsIndex = 0
+      root.view = "achievements"
+      root.resetFitZoom()
+      break
+    case "system":
+      if (!root.showSystem) break
+      root.systemCursor = root.systemRows.length > 0 ? root.systemRows[0] : ""
+      if (!root.fixtureMode) liveSystem.refresh()
+      root.view = "system"
+      root.resetFitZoom()
+      break
     case "output": root.act("output", 1); break
     case "screenshot": root.act("screenshot"); break
     case "record": root.act("record"); break
@@ -660,6 +779,13 @@ Item {
     case "save-replay": capture.saveReplay(); break
     // Omakade saves it, trimmed to end where the game was when the card was summoned.
     case "save-highlight": if (root.highlights && !root.highlights.saving) root.notify(name, null); break
+    case "ask":
+      if (value === "lookup") {
+        if (root.showLookup) root.notify("ask", {mode: "lookup", image: ""})
+      } else if (root.showAsk && !root.asking) {
+        root.beginCapture("ask")
+      }
+      break
     // Omakade closes the guide itself: Desktop once Game Mode has parked the game,
     // the RetroArch menu once the game is running again to receive its key.
     case "desktop":
@@ -695,6 +821,15 @@ Item {
       // The mapped surface has already submitted a frame without card or scrim.
       root.close()
       capture.toggleRecording()
+    } else if (kind === "ask") {
+      var screen = root.gameScreen()
+      var targetScale = screen && screen.width > 1280 ? (1280 / screen.width) : 1
+      var folder = root.ask ? (root.ask.shots || "") : ""
+      capture.askShot(targetScale, folder, function(ok, shotPath) {
+        if (root.captureKind === "") root.capturing = false
+        if (ok && shotPath) root.notify("ask", {mode: "next", image: shotPath})
+        else root.notice("Could not capture game screen", "Ask needs an active monitor output")
+      })
     } else capture.screenshot(function() { if (root.captureKind === "") root.capturing = false })
   }
 
@@ -810,13 +945,12 @@ Item {
     onTriggered: root.now = new Date()
   }
 
-  // Printed button names for the connected pad: select, back, screenshot. A Nintendo
-  // pad selects with A (east) and goes back with B (south), as in the library.
+  // Printed button names for the connected pad: select, back, screenshot, ask.
   readonly property var buttons: ({
-    keyboard: ["Enter", "Esc", "Y"],
-    playstation: ["✕", "○", "△"],
-    nintendo: ["A", "B", "X"]
-  })[root.family] || ["A", "B", "Y"]
+    keyboard: ["Enter", "Esc", "Y", "X"],
+    playstation: ["✕", "○", "△", "□"],
+    nintendo: ["A", "B", "X", "Y"]
+  })[root.family] || ["A", "B", "Y", "X"]
 
   // What the buttons do, under the card: the button's glyph, then its action.
   readonly property var hint: [[root.buttons[0], "Select"],
@@ -843,6 +977,12 @@ Item {
   LiveAudio {
     id: audio
     active: root.opened && !root.fixtureMode
+  }
+
+  LiveSystem {
+    id: liveSystem
+    active: root.opened && !root.fixtureMode
+    output: root.gameScreen() ? root.gameScreen().name : ""
   }
 
   LivePads { id: pads }

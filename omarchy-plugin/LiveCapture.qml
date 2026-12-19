@@ -79,6 +79,13 @@ Item {
     run(["python3", "-I", root.helper, "screenshot", root.output], function(ok) { if (done) done(ok) })
   }
 
+  // `done(ok, path)` saves a private downscaled frame of `root.output` for Ask.
+  function askShot(scale, folder, done) {
+    if (!root.output || !folder) { if (done) done(false, ""); return }
+    run(["python3", "-I", root.helper, "ask-shot", root.output, String(scale), folder],
+        function(ok, text) { if (done) done(ok && !!text, ok ? text : "") })
+  }
+
   function toggleRecording() {
     if (root.recording) {
       run(["python3", "-I", root.helper, "record-stop", String(root.recording.pid)], root.refresh)

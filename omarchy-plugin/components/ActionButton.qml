@@ -13,6 +13,7 @@ Focusable {
   property real iconSize: g.sized(Style.font.iconLarge)
   property string label: ""
   property int labelSize: g.sized(Style.font.title)
+  property string value: ""
   property bool strong: false
   property bool centered: false
   property string hint: ""
@@ -43,6 +44,7 @@ Focusable {
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
       width: Math.min(implicitWidth, button.width - button.padX * 2 - (glyph.visible ? glyph.width + content.spacing : 0)
+                      - (valueText.visible ? valueText.implicitWidth + content.spacing : 0)
                       - (hintGlyph.visible ? hintGlyph.width + content.spacing : 0))
       text: button.label
       color: button.ink
@@ -51,6 +53,19 @@ Focusable {
       font.weight: button.strong ? Font.DemiBold : Font.Normal
       elide: Text.ElideRight
     }
+  }
+
+  Text {
+    id: valueText
+    textFormat: Text.PlainText
+    visible: button.value !== ""
+    text: button.value
+    color: button.g.dim
+    font.family: button.g.fontFamily
+    font.pixelSize: button.g.sized(Style.font.body)
+    anchors.right: hintGlyph.visible ? hintGlyph.left : parent.right
+    anchors.rightMargin: hintGlyph.visible ? button.g.sized(Style.space(10)) : button.padX
+    anchors.verticalCenter: parent.verticalCenter
   }
 
   ButtonGlyph {

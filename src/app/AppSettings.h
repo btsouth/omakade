@@ -97,6 +97,15 @@ class AppSettings final : public QObject {
   Q_PROPERTY(QVariantList highlightLengths READ highlightLengths CONSTANT)
   Q_PROPERTY(QString highlightFolder READ highlightFolder CONSTANT)
   Q_PROPERTY(bool highlightRecorderInstalled READ highlightRecorderInstalled CONSTANT)
+  // Ask: optional AI helper in the in-game guide ("What now?"). Strictly opt-in (off by default).
+  Q_PROPERTY(bool ask READ ask WRITE setAsk NOTIFY askChanged)
+  Q_PROPERTY(QString askAgentName READ askAgentName NOTIFY askChanged)
+  Q_PROPERTY(bool askAgentSupported READ askAgentSupported NOTIFY askChanged)
+  Q_PROPERTY(bool askAgentCanLookUp READ askAgentCanLookUp NOTIFY askChanged)
+  // Opt-in Omarchy bar status widget (only modifies ~/.config/omarchy/shell.json on user toggle).
+  Q_PROPERTY(bool barWidgetAvailable READ barWidgetAvailable NOTIFY barWidgetChanged)
+  Q_PROPERTY(bool barWidgetEnabled READ barWidgetEnabled WRITE setBarWidgetEnabled NOTIFY
+                 barWidgetChanged)
   // Gaming tools for games Omakade starts itself. Each game can turn either one on or off.
   Q_PROPERTY(bool gameModeByDefault READ gameModeByDefault WRITE setGameModeByDefault NOTIFY
                  gamingToolsChanged)
@@ -309,6 +318,15 @@ public:
   [[nodiscard]] static QVariantList highlightLengths();
   [[nodiscard]] static QString highlightFolder();
   [[nodiscard]] static bool highlightRecorderInstalled();
+  [[nodiscard]] bool ask() const { return m_ask; }
+  void setAsk(bool value);
+  [[nodiscard]] QString askAgentName() const;
+  [[nodiscard]] bool askAgentSupported() const;
+  [[nodiscard]] bool askAgentCanLookUp() const;
+  Q_INVOKABLE void refreshAskAgent();
+  [[nodiscard]] bool barWidgetAvailable() const;
+  [[nodiscard]] bool barWidgetEnabled() const;
+  void setBarWidgetEnabled(bool enabled);
   [[nodiscard]] bool gameModeByDefault() const { return m_gameModeByDefault; }
   void setGameModeByDefault(bool value);
   [[nodiscard]] bool mangoHudOverlayByDefault() const { return m_mangoHudOverlayByDefault; }
@@ -362,6 +380,8 @@ signals:
   void pauseUnfocusedSessionsChanged();
   void discordPresenceChanged();
   void highlightsChanged();
+  void askChanged();
+  void barWidgetChanged();
   void protectRetroArchSavesChanged();
   void couchModeEnabledChanged();
   void couchLibraryViewChanged();
@@ -455,6 +475,7 @@ private:
   bool m_highlights = false;
   int m_highlightSeconds = 30;
   bool m_highlightAchievements = true;
+  bool m_ask = false;
   bool m_protectRetroArchSaves = true;
   bool m_couchModeEnabled = false;
   QString m_couchLibraryView = QStringLiteral("detail");
