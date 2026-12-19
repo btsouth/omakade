@@ -332,7 +332,14 @@ private slots:
     QVERIFY(!QFile::exists(m_records + "/gamemoderun.argv"));
     QVERIFY(!hasMango(lines(m_records + "/game.env")));
     QVERIFY(!launcher.saveGamingTools({{"source", "Heroic"}, {"appId", "launcher"}}, "on", "", ""));
-    QVERIFY(!launcher.saveGamingTools({{"source", "Steam"}, {"appId", "620"}}, "on", "", ""));
+    QVERIFY(!launcher.saveGamingTools({{"source", "Game Vibes"}, {"appId", "vibe"}}, "on", "", ""));
+    // Steam stores per-game choices solely to build its copyable Steam Launch Options line.
+    QVERIFY(launcher.saveGamingTools({{"source", "Steam"}, {"appId", "620"}}, "on", "off", "on"));
+    const QString steamOptions =
+        launcher.gamingTools({{"source", "Steam"}, {"appId", "620"}}).value("steamLaunchOptions").toString();
+    QVERIFY(steamOptions.contains(QStringLiteral("gamescope")));
+    QVERIFY(steamOptions.contains(QStringLiteral("gamemoderun %command%")));
+    QVERIFY(!steamOptions.contains(QStringLiteral("mangohud")));
   }
 
   // GameMode wraps the game in gamemoderun, a script; whether the game closed at once is
