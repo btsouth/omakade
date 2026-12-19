@@ -19,7 +19,9 @@ del sys.argv[1:2]
 # accidental heavy library loading across Debug/Release and x86_64/aarch64 builds.
 MAX_IDLE_PRIVATE_DIRTY_KIB = 16 * 1024
 MAX_IDLE_USS_KIB = 36 * 1024
-MAX_IDLE_CPU_SECONDS = 0.10
+# Sample across a full 5 s poll cycle so normal idle polling is measured too.
+IDLE_SAMPLE_SECONDS = 5.5
+MAX_IDLE_CPU_SECONDS = 0.25
 
 
 def read_smaps_rollup(pid: int) -> dict[str, int] | None:
@@ -51,18 +53,22 @@ class SessiondFootprintTests(unittest.TestCase):
     def test_idle_footprint_cpu_and_clean_shutdown(self) -> None:
         with tempfile.TemporaryDirectory(prefix="omakade-sessiond-footprint-") as scratch:
             root = Path(scratch)
+            home = root / "home"
             runtime = root / "runtime"
             config = root / "config"
             data = root / "data"
             state = root / "state"
-            for directory in (runtime, config, data, state):
+            cache = root / "cache"
+            for directory in (home, runtime, config, data, state, cache):
                 directory.mkdir(mode=0o700)
 
             env = os.environ.copy()
+            env["HOME"] = str(home)
             env["XDG_RUNTIME_DIR"] = str(runtime)
             env["XDG_CONFIG_HOME"] = str(config)
             env["XDG_DATA_HOME"] = str(data)
             env["XDG_STATE_HOME"] = str(state)
+            env["XDG_CACHE_HOME"] = str(cache)
             env["HYPRLAND_INSTANCE_SIGNATURE"] = ""
             env["QT_QPA_PLATFORM"] = "offscreen"
 
@@ -75,57 +81,69 @@ class SessiondFootprintTests(unittest.TestCase):
             )
             try:
                 instance_lock = runtime / "omakade-sessiond.lock"
+                db_file = data / "omakade" / "library.sqlite3"
                 db_lock = data / "omakade" / "library.sqlite3.sessiond.lock"
                 deadline = time.monotonic() + 10.0
                 while time.monotonic() < deadline:
                     if proc.poll() is not None:
                         out, err = proc.communicate(timeout=2)
                         self.fail(f"omakade-sessiond exited early ({proc.returncode}): {out}\n{err}")
-                    if instance_lock.exists() and db_lock.exists():
+                    if instance_lock.exists() and db_lock.exists() and db_file.exists():
                         break
                     time.sleep(0.02)
                 self.assertTrue(instance_lock.exists(), "omakade-sessiond never created instance lock")
-                self.assertTrue(db_lock.exists(), "omakade-sessiond never opened session database")
+                self.assertTrue(db_lock.exists(), "omakade-sessiond never locked session database")
+                self.assertTrue(db_file.exists(), "omakade-sessiond never initialized session database")
 
-                # Measure idle CPU over a short window once initialized.
+                # Wait briefly for initial event-loop settle, then sample across a full 5 s poll cycle.
+                time.sleep(0.2)
                 cpu_before = read_cpu_seconds(proc.pid)
-                time.sleep(0.25)
+                time.sleep(IDLE_SAMPLE_SECONDS)
                 self.assertIsNone(proc.poll(), "omakade-sessiond exited during idle check")
                 cpu_delta = read_cpu_seconds(proc.pid) - cpu_before
 
                 metrics = read_smaps_rollup(proc.pid)
-                if metrics is not None and "Private_Dirty" in metrics:
-                    dirty_kib = metrics["Private_Dirty"]
-                    uss_kib = metrics.get("Private_Clean", 0) + dirty_kib
-                    pss_kib = metrics.get("Pss", 0)
-                    rss_kib = metrics.get("Rss", 0)
-                    print(
-                        f"omakade-sessiond idle baseline: dirty={dirty_kib} KiB "
-                        f"USS={uss_kib} KiB PSS={pss_kib} KiB RSS={rss_kib} KiB "
-                        f"idle_cpu={cpu_delta:.4f}s",
-                        flush=True,
-                    )
-                    self.assertLessEqual(
-                        dirty_kib,
-                        MAX_IDLE_PRIVATE_DIRTY_KIB,
-                        f"omakade-sessiond idle Private_Dirty {dirty_kib} KiB exceeded "
-                        f"{MAX_IDLE_PRIVATE_DIRTY_KIB} KiB",
-                    )
-                    self.assertLessEqual(
-                        uss_kib,
-                        MAX_IDLE_USS_KIB,
-                        f"omakade-sessiond idle USS {uss_kib} KiB exceeded {MAX_IDLE_USS_KIB} KiB",
-                    )
+                self.assertIsNotNone(metrics, "could not read /proc/<pid>/smaps_rollup")
+                assert metrics is not None
+                self.assertIn("Private_Dirty", metrics, "smaps_rollup missing Private_Dirty")
+                self.assertIn("Private_Clean", metrics, "smaps_rollup missing Private_Clean")
+
+                dirty_kib = metrics["Private_Dirty"]
+                uss_kib = metrics["Private_Clean"] + dirty_kib
+                pss_kib = metrics.get("Pss", 0)
+                rss_kib = metrics.get("Rss", 0)
+                print(
+                    f"omakade-sessiond idle baseline: dirty={dirty_kib} KiB "
+                    f"USS={uss_kib} KiB PSS={pss_kib} KiB RSS={rss_kib} KiB "
+                    f"idle_cpu={cpu_delta:.4f}s/{IDLE_SAMPLE_SECONDS:.1f}s",
+                    flush=True,
+                )
+                self.assertLessEqual(
+                    dirty_kib,
+                    MAX_IDLE_PRIVATE_DIRTY_KIB,
+                    f"omakade-sessiond idle Private_Dirty {dirty_kib} KiB exceeded "
+                    f"{MAX_IDLE_PRIVATE_DIRTY_KIB} KiB",
+                )
+                self.assertLessEqual(
+                    uss_kib,
+                    MAX_IDLE_USS_KIB,
+                    f"omakade-sessiond idle USS {uss_kib} KiB exceeded {MAX_IDLE_USS_KIB} KiB",
+                )
                 self.assertLess(
                     cpu_delta,
                     MAX_IDLE_CPU_SECONDS,
-                    f"omakade-sessiond burned {cpu_delta:.3f}s CPU in 0.25s while idle",
+                    f"omakade-sessiond burned {cpu_delta:.3f}s CPU in {IDLE_SAMPLE_SECONDS:.1f}s while idle",
                 )
 
                 proc.send_signal(signal.SIGTERM)
                 proc.wait(timeout=5)
-                # QCoreApplication exits cleanly on SIGTERM (0 or -SIGTERM depending on handler).
-                self.assertIn(proc.returncode, (0, -signal.SIGTERM))
+                self.assertEqual(
+                    proc.returncode,
+                    0,
+                    f"omakade-sessiond did not shut down cleanly on SIGTERM (rc={proc.returncode})",
+                )
+                self.assertFalse(instance_lock.exists(), "instance lock was left behind on SIGTERM")
+                self.assertFalse(db_lock.exists(), "database lock was left behind on SIGTERM")
             finally:
                 if proc.poll() is None:
                     proc.kill()

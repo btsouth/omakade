@@ -25,11 +25,14 @@
 #include <QJsonObject>
 #include <QLockFile>
 #include <QRegularExpression>
+#include <QSocketNotifier>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QTimer>
 #include <algorithm>
+#include <csignal>
+#include <fcntl.h>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -38,6 +41,45 @@
 #include <vector>
 
 namespace {
+int g_signalPipe[2] = {-1, -1};
+
+void handleTerminationSignal(int) {
+  const char byte = 1;
+  if (g_signalPipe[1] >= 0) {
+    const auto ignored = ::write(g_signalPipe[1], &byte, 1);
+    (void)ignored;
+  }
+}
+
+void installTerminationHandlers(QCoreApplication& app) {
+  if (::pipe2(g_signalPipe, O_NONBLOCK | O_CLOEXEC) != 0) return;
+  auto* notifier = new QSocketNotifier(g_signalPipe[0], QSocketNotifier::Read, &app);
+  QObject::connect(notifier, &QSocketNotifier::activated, &app, [&app, notifier] {
+    notifier->setEnabled(false);
+    char buf[32];
+    while (::read(g_signalPipe[0], buf, sizeof(buf)) > 0) {}
+    app.quit();
+  });
+  QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [] {
+    ::signal(SIGTERM, SIG_DFL);
+    ::signal(SIGINT, SIG_DFL);
+    if (g_signalPipe[0] >= 0) {
+      ::close(g_signalPipe[0]);
+      g_signalPipe[0] = -1;
+    }
+    if (g_signalPipe[1] >= 0) {
+      ::close(g_signalPipe[1]);
+      g_signalPipe[1] = -1;
+    }
+  });
+  struct sigaction sa{};
+  sa.sa_handler = handleTerminationSignal;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESTART;
+  ::sigaction(SIGTERM, &sa, nullptr);
+  ::sigaction(SIGINT, &sa, nullptr);
+}
+
 constexpr int kPollIntervalMs = 5000;
 // Retry delays for recording storage that is unavailable at startup.
 constexpr int kStorageRetryFirstMs = 2000;
@@ -122,6 +164,7 @@ private:
 int main(int argc, char* argv[]) {
   QCoreApplication app(argc, argv);
   QCoreApplication::setApplicationName(QStringLiteral("omakade-sessiond"));
+  installTerminationHandlers(app);
   // The daemon starts at login, often before the app, so it secures the folders too.
   PrivateStorage::secureDefaults();
 
