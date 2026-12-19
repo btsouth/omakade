@@ -175,8 +175,8 @@ QVariant FaugusGameModel::valueForRole(const Game& game, int role) const {
     return PlaySessionStore::displayedSeconds(m_playSessions, historyKey, importedSeconds) > 0 ||
            PlaySessionStore::displayedLastPlayed(m_playSessions, historyKey, 0) > 0;
   }
-  if (const QVariant tracked =
-          trackedPlaytimeRole(m_playSessions, historyKey, role, importedSeconds, 0, importedSeconds);
+  if (const QVariant tracked = GameModelUtils::trackedPlaytimeRole(
+          m_playSessions, historyKey, role, importedSeconds, 0, importedSeconds);
       tracked.isValid()) {
     return tracked;
   }

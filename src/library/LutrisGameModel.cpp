@@ -176,9 +176,9 @@ QVariant LutrisGameModel::valueForRole(const Game& game, int role) const {
   const QString historyKey = !game.lutris.installPath.isEmpty() ? game.lutris.installPath
                                                                 : game.lutris.winePrefix;
   const qint64 importedSeconds = qint64(game.lutris.playtimeMinutes) * 60;
-  if (const QVariant tracked = trackedPlaytimeRole(m_playSessions, historyKey, role,
-                                                   importedSeconds, game.lutris.lastPlayed,
-                                                   importedSeconds);
+  if (const QVariant tracked = GameModelUtils::trackedPlaytimeRole(
+          m_playSessions, historyKey, role, importedSeconds, game.lutris.lastPlayed,
+          importedSeconds);
       tracked.isValid()) {
     return tracked;
   }
