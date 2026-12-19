@@ -1,6 +1,7 @@
 #include "tracking/SteamInstalls.h"
 
 #include "tracking/EpicGames.h"
+#include "tracking/LauncherInstalls.h"
 #include "tracking/ProcessMatcher.h"
 #include "tracking/SessionDisplay.h"
 
@@ -43,7 +44,12 @@ QString sessionTitle(const QSqlDatabase& database, const QString& source,
     const QString title = EpicGames::title(database, gamePath);
     if (!title.isEmpty()) return title;
   }
-  if (source != ProcessMatcher::kSteamSource || gamePath.trimmed().isEmpty())
+  if (source != ProcessMatcher::kSteamSource) {
+    const QString launcherTitle = LauncherInstalls::title(database, source, gamePath);
+    if (!launcherTitle.isEmpty()) return launcherTitle;
+    return SessionDisplay::titleForGamePath(gamePath);
+  }
+  if (gamePath.trimmed().isEmpty())
     return SessionDisplay::titleForGamePath(gamePath);
   QSqlQuery query(database);
   if (query.exec(QStringLiteral("SELECT i.library_path, i.install_dir, g.title FROM installations i "

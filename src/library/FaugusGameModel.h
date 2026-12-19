@@ -13,6 +13,8 @@ public:
   explicit FaugusGameModel(const QString& omakadeDatabasePath, QObject* parent = nullptr);
   ~FaugusGameModel() override;
 
+  void setPlaySessions(PlaySessionStore* playSessions);
+
   [[nodiscard]] int rowCount(const QModelIndex& parent = QModelIndex()) const override;
   [[nodiscard]] QVariant data(const QModelIndex& index, int role) const override;
   [[nodiscard]] QHash<int, QByteArray> roleNames() const override;

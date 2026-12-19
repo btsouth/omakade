@@ -88,10 +88,12 @@ FaugusScanResult FaugusScanner::scan(const QStringList& roots) {
       if (cover.isEmpty()) {
         cover = artworkPath(root, QStringLiteral("icons"), gameId);
       }
+      const QString prefix = game.value(QStringLiteral("prefix")).toString().trimmed();
       result.games.append(
           {.gameId = gameId,
            .title = title,
            .executablePath = ScannerUtils::expandHomePath(path, true),
+           .winePrefix = prefix.isEmpty() ? QString{} : ScannerUtils::expandHomePath(prefix, true),
            .runner = game.value(QStringLiteral("runner")).toString(),
            .coverPath = cover,
            .heroPath = artworkPath(root, QStringLiteral("banners"), gameId),

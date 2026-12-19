@@ -5,6 +5,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+class PlaySessionStore;
+
 // User-owned native launch entries. No source launcher data is changed.
 class ManualGameModel final : public QAbstractListModel {
   Q_OBJECT
@@ -24,6 +26,7 @@ public:
   Q_INVOKABLE bool removeEntry(const QString& id);
   Q_INVOKABLE void toggleFavorite(int row);
   Q_INVOKABLE void toggleHidden(int row);
+  void setPlaySessions(PlaySessionStore* playSessions);
   static bool validateLaunch(const QString& target, const QString& id, QString* executable,
                              QStringList* arguments, QString* directory, QString* error);
 signals:
@@ -37,4 +40,5 @@ private:
   QString m_connection;
   QString m_error;
   QVector<QVariantMap> m_entries;
+  PlaySessionStore* m_playSessions = nullptr;
 };

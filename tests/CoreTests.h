@@ -325,4 +325,6 @@ private slots:
   void zarchiveReaderAndTgaDecodeSyntheticArchive();
   void liveSessionsDecoupledFromRecording();
   void gamingSetupInstallerValidationAndState();
+  void launcherPrefixExtractionAndMigration();
+  void launcherInstallsMatchingAndPrecedence();
 };

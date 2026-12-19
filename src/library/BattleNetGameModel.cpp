@@ -5,6 +5,7 @@
 #include "app/AppSettings.h"
 #include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
+#include "tracking/PlaySessionStore.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -399,17 +400,38 @@ void BattleNetGameModel::applyScan(const BattleNetScanResult& result) {
             result.warnings.join(QLatin1Char('\n')));
 }
 
+void BattleNetGameModel::setPlaySessions(PlaySessionStore* playSessions) {
+  m_playSessions = playSessions;
+  if (!m_playSessions) return;
+  connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
+    if (m_games.isEmpty()) return;
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  });
+}
+
 QVariant BattleNetGameModel::valueForRole(const Game& game, int role) const {
   switch (role) {
+  case GameRoles::PlaytimeProvenance:
+    return PlaySessionStore::provenance(m_playSessions, game.battlenet.installPath, -1);
+  case GameRoles::PlaytimeSeconds:
+    return PlaySessionStore::displayedSeconds(m_playSessions, game.battlenet.installPath, 0);
+  case GameRoles::Hours:
+    return static_cast<int>(
+        PlaySessionStore::displayedSeconds(m_playSessions, game.battlenet.installPath, 0) / 3600);
+  case GameRoles::Recent:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.battlenet.installPath,
+                                                 game.battlenet.lastPlayed) > 0;
+  case GameRoles::LastPlayed:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.battlenet.installPath,
+                                                 game.battlenet.lastPlayed);
   case GameRoles::Title:
     return game.battlenet.title;
   case GameRoles::Subtitle:
     return QStringLiteral("Battle.net · %1").arg(runnerLabel(game.battlenet.runner));
   case GameRoles::Description:
     return QStringLiteral("Installed locally through Battle.net.");
-  case GameRoles::PlaytimeSeconds:
-    return qint64(0);
-  case GameRoles::Hours:
   case GameRoles::Progress:
   case GameRoles::AchievementsUnlocked:
   case GameRoles::AchievementsTotal:
@@ -417,10 +439,6 @@ QVariant BattleNetGameModel::valueForRole(const Game& game, int role) const {
     return 0;
   case GameRoles::Favorite:
     return game.favorite;
-  case GameRoles::Recent:
-    return game.battlenet.lastPlayed > 0;
-  case GameRoles::LastPlayed:
-    return game.battlenet.lastPlayed;
   case GameRoles::AccentStart:
     return game.accentStart;
   case GameRoles::AccentEnd:

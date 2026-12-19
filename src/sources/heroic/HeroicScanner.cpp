@@ -208,6 +208,23 @@ QString cachedArtwork(const QString& root, const QString& appId, const QString& 
   return {};
 }
 
+QString readHeroicWinePrefix(const QString& root, const QString& appId) {
+  if (root.isEmpty() || appId.isEmpty() || appId.contains(QLatin1Char('/')) ||
+      appId.contains(QLatin1Char('\\')) || appId.contains(QStringLiteral(".."))) {
+    return {};
+  }
+  const QString path = root + QStringLiteral("/GamesConfig/") + appId + QStringLiteral(".json");
+  QFile file(path);
+  if (!file.exists() || !file.open(QIODevice::ReadOnly) || file.size() > 256 * 1024) return {};
+  const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+  if (!doc.isObject()) return {};
+  const QJsonObject top = doc.object();
+  QString prefix = top.value(appId).toObject().value(QStringLiteral("winePrefix")).toString().trimmed();
+  if (prefix.isEmpty()) prefix = top.value(QStringLiteral("winePrefix")).toString().trimmed();
+  if (prefix.startsWith(QStringLiteral("~/"))) prefix = QDir::homePath() + prefix.mid(1);
+  return prefix.isEmpty() ? QString{} : QDir::cleanPath(prefix);
+}
+
 void appendGame(HeroicScanResult* result, QHash<QString, int>* rowByKey, const QString& root,
                 const QString& runner, const QString& appId, const QString& fallbackTitle,
                 const QString& installPath, const Metadata& metadata, const Activity& activity,
@@ -217,6 +234,7 @@ void appendGame(HeroicScanResult* result, QHash<QString, int>* rowByKey, const Q
   if (appId.isEmpty() || title.trimmed().isEmpty()) {
     return;
   }
+  const QString winePrefix = installed ? readHeroicWinePrefix(root, appId) : QString{};
   const auto row = rowByKey->constFind(key);
   if (row != rowByKey->cend()) {
     // Prefer a real installation over an owned-only entry from another Heroic root.
@@ -224,6 +242,7 @@ void appendGame(HeroicScanResult* result, QHash<QString, int>* rowByKey, const Q
     if (!game.libraryRoots.contains(root)) game.libraryRoots.append(root);
     if (installed && !game.installed) {
       game.installPath = installPath;
+      game.winePrefix = winePrefix;
       game.flatpak = flatpak;
       game.installed = true;
       game.title = title.trimmed();
@@ -233,6 +252,8 @@ void appendGame(HeroicScanResult* result, QHash<QString, int>* rowByKey, const Q
       if (!hero.isEmpty()) game.heroPath = hero;
       game.playtimeMinutes = std::max(game.playtimeMinutes, activity.playtimeMinutes);
       game.lastPlayed = std::max(game.lastPlayed, activity.lastPlayed);
+    } else if (game.winePrefix.isEmpty() && !winePrefix.isEmpty()) {
+      game.winePrefix = winePrefix;
     }
     return;
   }
@@ -242,6 +263,7 @@ void appendGame(HeroicScanResult* result, QHash<QString, int>* rowByKey, const Q
                         .runner = runner,
                         .title = title.trimmed(),
                         .installPath = installPath,
+                        .winePrefix = winePrefix,
                         .coverPath = cachedArtwork(root, appId, metadata.coverUrl),
                         .heroPath = cachedArtwork(root, QString{}, metadata.heroUrl),
                         .playtimeMinutes = activity.playtimeMinutes,

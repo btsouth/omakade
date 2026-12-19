@@ -504,9 +504,11 @@ The same page shows whether the recorder is running, separately from whether
 recording is on.
 
 **What is recorded.** While a game runs in RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP,
-Ryujinx, Eden, Lichii, Cemu, shadPS4, melonDS, mGBA, xemu or Xenia, from Xodus Nexus, or from
-Steam, the recorder saves when it started, when it ended and how long it ran. It knows
-which game is running from the file the emulator was started with, so games started
+Ryujinx, Eden, Lichii, Cemu, shadPS4, melonDS, mGBA, xemu or Xenia, from Xodus Nexus,
+Epic Games, Heroic, Lutris, Faugus, Battle.net, direct GOG, Manual games, Native Ports,
+Kyty, or Steam, the recorder saves when it started, when it ended and how long it ran.
+It knows which game is running from the file the emulator was started with, the unique
+install folder, executable, or Wine prefix of the game, or Steam's app id, so games started
 from Omakade, another launcher or a terminal all count. On Hyprland it also recognizes a
 game you load from inside the emulator when the window title names a game in your
 library. Dolphin reports the game it is running, and so does PCSX2 with file logging on.
@@ -514,9 +516,9 @@ A Steam game counts from about ten seconds after Steam starts it, whether you st
 from Omakade or from Steam, as long as the Steam source is on and lists it as installed.
 
 **What is not recorded.** A game loaded from inside an emulator that none of those
-checks can identify, non-Steam shortcuts you added to Steam, and Steam games Omakade
-does not list as installed, or any Steam game while the Steam source is off. Heroic, Lutris, Faugus, Battle.net, direct GOG and manual
-games are not recorded; their time comes from the launcher, where it keeps one.
+checks can identify, non-Steam shortcuts you added to Steam, Steam games Omakade
+does not list as installed, Game Vibes browser sessions, and games whose install folder
+or Wine prefix is shared ambiguously across multiple library entries.
 
 **How time is counted.** Time keeps counting while the emulator is open, including on
 its own pause screen. On Hyprland, **Pause When Unfocused** stops counting while the

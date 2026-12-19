@@ -430,8 +430,10 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     playSessionStore->setEnabled(preferences.trackPlaySessions());
     games = std::move(steam);
     lutrisGames = std::make_unique<LutrisGameModel>(steamLibrary->databasePath());
+    lutrisGames->setPlaySessions(playSessionStore.get());
     lutrisLibrary = lutrisGames.get();
     heroicGames = std::make_unique<HeroicGameModel>(steamLibrary->databasePath());
+    heroicGames->setPlaySessions(playSessionStore.get());
     heroicLibrary = heroicGames.get();
     heroicLibrary->setGogLibraryPaths(preferences.gogLibraryPaths());
     QObject::connect(&preferences, &AppSettings::gogLibraryPathsChanged, heroicLibrary,
@@ -440,6 +442,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                        if (preferences.gogEnabled()) heroicLibrary->refresh();
                      });
     faugusGames = std::make_unique<FaugusGameModel>(steamLibrary->databasePath());
+    faugusGames->setPlaySessions(playSessionStore.get());
     faugusLibrary = faugusGames.get();
     retroArchGames = std::make_unique<RetroArchGameModel>(steamLibrary->databasePath(),
                                                           &preferences, playSessionStore.get());
@@ -508,6 +511,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     dolphinLibrary = dolphinGames.get();
     battleNetGames =
         std::make_unique<BattleNetGameModel>(steamLibrary->databasePath(), &preferences);
+    battleNetGames->setPlaySessions(playSessionStore.get());
     battleNetLibrary = battleNetGames.get();
     xodusGames = std::make_unique<XodusGameModel>(steamLibrary->databasePath(), &preferences,
                                                   playSessionStore.get());
@@ -558,6 +562,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     if (auto exit = harness->prepare(AppHarness::Stage::SourcesBuilt, app)) return *exit;
   }
   ManualGameModel manualGames(libraryDatabasePath.isEmpty() ? QStringLiteral(":memory:") : libraryDatabasePath);
+  manualGames.setPlaySessions(playSessionStore.get());
   UnifiedGameModel unifiedGames(libraryDatabasePath);
   app.manualGames = &manualGames;
   app.unifiedGames = &unifiedGames;

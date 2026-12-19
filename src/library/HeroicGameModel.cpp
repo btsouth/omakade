@@ -3,6 +3,7 @@
 #include "library/CachedGameModel.h"
 #include "library/DatabaseTuning.h"
 #include "library/GameRoles.h"
+#include "tracking/PlaySessionStore.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -232,15 +233,19 @@ bool HeroicGameModel::ensureSchema() {
     return false;
   bool hasInstalled = false;
   bool hasLibraryRoot = false;
+  bool hasWinePrefix = false;
   if (!query.exec(QStringLiteral("PRAGMA table_info(heroic_games)"))) return false;
   while (query.next()) {
     hasInstalled |= query.value(1).toString() == QStringLiteral("installed");
     hasLibraryRoot |= query.value(1).toString() == QStringLiteral("library_roots");
+    hasWinePrefix |= query.value(1).toString() == QStringLiteral("wine_prefix");
   }
   if (!hasInstalled && !query.exec(QStringLiteral(
       "ALTER TABLE heroic_games ADD COLUMN installed INTEGER NOT NULL DEFAULT 1"))) return false;
-  return hasLibraryRoot || query.exec(QStringLiteral(
-      "ALTER TABLE heroic_games ADD COLUMN library_roots TEXT NOT NULL DEFAULT '[]'"));
+  if (!hasLibraryRoot && !query.exec(QStringLiteral(
+      "ALTER TABLE heroic_games ADD COLUMN library_roots TEXT NOT NULL DEFAULT '[]'"))) return false;
+  return hasWinePrefix || query.exec(QStringLiteral(
+      "ALTER TABLE heroic_games ADD COLUMN wine_prefix TEXT NOT NULL DEFAULT ''"));
 }
 
 void HeroicGameModel::loadDatabase() {
@@ -248,7 +253,7 @@ void HeroicGameModel::loadDatabase() {
   QSqlQuery query(m_database);
   if (!query.exec(QStringLiteral(
           "SELECT game_key, app_id, runner, name, directory, cover_path, hero_path, flatpak, "
-          "favorite, hidden, playtime_minutes, last_played, installed, library_roots FROM heroic_games WHERE observed_at > 0 "
+          "favorite, hidden, playtime_minutes, last_played, installed, library_roots, wine_prefix FROM heroic_games WHERE observed_at > 0 "
           "ORDER BY name COLLATE NOCASE"))) {
     setStatus(QStringLiteral("Could not load cached Heroic games"), query.lastError().text());
     return;
@@ -262,6 +267,7 @@ void HeroicGameModel::loadDatabase() {
                             .runner = query.value(2).toString(),
                             .title = query.value(3).toString(),
                             .installPath = query.value(4).toString(),
+                            .winePrefix = query.value(14).toString(),
                             .coverPath = query.value(5).toString(),
                             .heroPath = query.value(6).toString(),
                             .playtimeMinutes = query.value(10).toInt(),
@@ -269,6 +275,10 @@ void HeroicGameModel::loadDatabase() {
                             .flatpak = query.value(7).toBool(),
                             .installed = query.value(12).toBool(),
                             .libraryRoots = libraryRoots};
+    if (m_playSessions != nullptr && !record.installPath.isEmpty()) {
+      m_playSessions->observeImportedPlaytime(record.installPath,
+                                              qint64(record.playtimeMinutes) * 60);
+    }
     loaded.append({.heroic = record,
                    .favorite = query.value(8).toBool(),
                    .hidden = query.value(9).toBool(),
@@ -412,12 +422,13 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
     }
     query.prepare(QStringLiteral(
         "INSERT INTO heroic_games(game_key, app_id, runner, name, directory, cover_path, "
-        "hero_path, flatpak, playtime_minutes, last_played, installed, library_roots, observed_at) VALUES(?, ?, ?, ?, ?, ?, "
-        "?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_key) DO UPDATE SET app_id = "
+        "hero_path, flatpak, playtime_minutes, last_played, installed, library_roots, wine_prefix, observed_at) VALUES(?, ?, ?, ?, ?, ?, "
+        "?, ?, ?, ?, ?, ?, ?, strftime('%s', 'now')) ON CONFLICT(game_key) DO UPDATE SET app_id = "
         "excluded.app_id, runner = excluded.runner, name = excluded.name, directory = "
         "excluded.directory, cover_path = excluded.cover_path, hero_path = excluded.hero_path, "
         "flatpak = excluded.flatpak, playtime_minutes = excluded.playtime_minutes, last_played = "
-        "excluded.last_played, installed = excluded.installed, library_roots = excluded.library_roots, observed_at = excluded.observed_at"));
+        "excluded.last_played, installed = excluded.installed, library_roots = excluded.library_roots, "
+        "wine_prefix = excluded.wine_prefix, observed_at = excluded.observed_at"));
     query.addBindValue(game.key);
     query.addBindValue(game.appId);
     query.addBindValue(game.runner);
@@ -436,6 +447,7 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
     }
     query.addBindValue(QString::fromUtf8(QJsonDocument(
         QJsonArray::fromStringList(libraryRoots)).toJson(QJsonDocument::Compact)));
+    query.addBindValue(game.winePrefix.isNull() ? QStringLiteral("") : game.winePrefix);
     okay = okay && query.exec();
   }
   query.prepare(QStringLiteral(
@@ -469,8 +481,47 @@ void HeroicGameModel::applyScan(const HeroicScanResult& result) {
             result.warnings.join(QLatin1Char('\n')));
 }
 
+void HeroicGameModel::setPlaySessions(PlaySessionStore* playSessions) {
+  m_playSessions = playSessions;
+  if (!m_playSessions) return;
+  for (const Game& game : m_games) {
+    if (!game.heroic.installPath.isEmpty()) {
+      m_playSessions->observeImportedPlaytime(game.heroic.installPath,
+                                              qint64(game.heroic.playtimeMinutes) * 60);
+    }
+  }
+  connect(m_playSessions, &PlaySessionStore::totalsChanged, this, [this] {
+    if (m_games.isEmpty()) return;
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  });
+  if (!m_games.isEmpty()) {
+    emit dataChanged(index(0), index(static_cast<int>(m_games.size()) - 1),
+                     {GameRoles::PlaytimeSeconds, GameRoles::Hours, GameRoles::Recent,
+                      GameRoles::LastPlayed, GameRoles::PlaytimeProvenance});
+  }
+}
+
 QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
+  const qint64 importedSeconds = qint64(game.heroic.playtimeMinutes) * 60;
   switch (role) {
+  case GameRoles::PlaytimeProvenance:
+    return PlaySessionStore::provenance(m_playSessions, game.heroic.installPath, importedSeconds);
+  case GameRoles::PlaytimeSeconds:
+    return PlaySessionStore::displayedSeconds(m_playSessions, game.heroic.installPath,
+                                              importedSeconds);
+  case GameRoles::Hours:
+    return static_cast<int>(
+        PlaySessionStore::displayedSeconds(m_playSessions, game.heroic.installPath,
+                                           importedSeconds) /
+        3600);
+  case GameRoles::Recent:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.heroic.installPath,
+                                                 game.heroic.lastPlayed) > 0;
+  case GameRoles::LastPlayed:
+    return PlaySessionStore::displayedLastPlayed(m_playSessions, game.heroic.installPath,
+                                                 game.heroic.lastPlayed);
   case GameRoles::Title:
     return game.heroic.title;
   case GameRoles::Subtitle:
@@ -484,10 +535,6 @@ QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
                ? QStringLiteral("Added manually to Heroic.")
                : game.heroic.installed ? QStringLiteral("Installed locally through Heroic.")
                                        : QStringLiteral("Owned in Heroic; open Heroic to install.");
-  case GameRoles::PlaytimeSeconds:
-    return qint64(game.heroic.playtimeMinutes) * 60;
-  case GameRoles::Hours:
-    return game.heroic.playtimeMinutes / 60;
   case GameRoles::Progress:
   case GameRoles::AchievementsUnlocked:
   case GameRoles::AchievementsTotal:
@@ -495,10 +542,6 @@ QVariant HeroicGameModel::valueForRole(const Game& game, int role) const {
     return 0;
   case GameRoles::Favorite:
     return game.favorite;
-  case GameRoles::Recent:
-    return game.heroic.lastPlayed > 0;
-  case GameRoles::LastPlayed:
-    return game.heroic.lastPlayed;
   case GameRoles::AccentStart:
     return game.accentStart;
   case GameRoles::AccentEnd:

@@ -12,6 +12,7 @@
 #include <QSqlDatabase>
 
 class AppSettings;
+class PlaySessionStore;
 class QNetworkReply;
 
 class BattleNetGameModel final : public QAbstractListModel {
@@ -43,6 +44,7 @@ public:
   Q_INVOKABLE void requestCover(const QString& appId);
   Q_INVOKABLE void refresh();
   void refreshFromPrefixes(const QStringList& prefixes);
+  void setPlaySessions(PlaySessionStore* playSessions);
 
 signals:
   void statusChanged();
@@ -94,4 +96,5 @@ private:
   QSet<QString> m_pendingCovers;
   QSet<QString> m_failedCovers;
   int m_activeCoverDownloads = 0;
+  PlaySessionStore* m_playSessions = nullptr;
 };
