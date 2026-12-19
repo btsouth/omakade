@@ -92,14 +92,25 @@ QVariantMap focusedSteam(qint64 pid) {
   const QVariantMap result{{"pid", pid}, {"procStart", start}, {"source", "Steam"}, {"path", id}};
   cache.insert(key, result); return result;
 }
+QJsonArray liveSessionKey(const QVector<LiveSessions::Entry>& entries) {
+  QJsonArray result;
+  for (const auto& entry : entries) {
+    result.append(QJsonObject{
+        {"pid", entry.pid}, {"procStart", entry.procStart}, {"path", entry.gamePath},
+        {"source", entry.source}, {"name", entry.name}, {"winePrefix", entry.winePrefix},
+        {"paused", entry.paused}, {"fromWindowTitle", entry.fromWindowTitle}});
+  }
+  return result;
+}
 Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJsonArray& monitors,
-                  const QJsonArray& published) {
+                  const QJsonArray& published, const QVector<LiveSessions::Entry>& liveEntries = {}) {
   static QMutex mutex; QMutexLocker lock(&mutex);
   static QByteArray previousKey;
   static Snapshot previous;
   const auto databasePath = SessionDatabase::defaultDatabasePath();
   const QFileInfo databaseFile(databasePath), wal(databasePath + "-wal");
-  const auto key = QJsonDocument(QJsonObject{{"active", active}, {"clients", clients}, {"monitors", monitors}, {"published", published},
+  const auto key = QJsonDocument(QJsonObject{{"active", active}, {"clients", clients}, {"monitors", monitors},
+    {"published", published}, {"live", liveSessionKey(liveEntries)},
     {"dbTime", QString::number(databaseFile.lastModified().toMSecsSinceEpoch())}, {"dbSize", QString::number(databaseFile.size())},
     {"walTime", QString::number(wal.lastModified().toMSecsSinceEpoch())}, {"walSize", QString::number(wal.size())}}).toJson(QJsonDocument::Compact);
   bool locked = false;
@@ -112,7 +123,21 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   // A window session lives as long as its window, and the clients are part of the key.
   if (key == previousKey && (previous.session.isEmpty() || WindowSession::isWindowSession(previous.session) ||
                              ProcFs::processAlive(previous.session.value("pid").toLongLong(), previous.session.value("procStart").toLongLong()))) {
-    previous.locked = locked; return previous;
+    previous.locked = locked;
+    if (!previous.session.isEmpty() && !WindowSession::isWindowSession(previous.session)) {
+      const qint64 pid = previous.session.value("pid").toLongLong();
+      const qint64 launcherPid = previous.session.value("launcherPid").toLongLong();
+      const QString source = previous.session.value("source").toString();
+      const QString path = previous.session.value("path").toString();
+      for (const auto& entry : liveEntries) {
+        if ((entry.pid == pid || (launcherPid > 0 && entry.pid == launcherPid)) &&
+            entry.source == source && entry.gamePath == path) {
+          previous.session.insert("elapsedSeconds", entry.elapsedSeconds);
+          break;
+        }
+      }
+    }
+    return previous;
   }
   Snapshot result; result.locked = locked;
   // Games followed by their window carry no pid and are matched by their window alone: the
@@ -127,6 +152,45 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   };
   // The focused window first, before any process.
   result.session = ResidentGuide::windowSession(published, clients, active, true);
+  QSet<QString> seenLive;
+  const auto candidateKey = [](qint64 pid, qint64 procStart, const QString& source, const QString& path) {
+    return QStringLiteral("%1|%2|%3|%4").arg(pid).arg(procStart).arg(source, path);
+  };
+  // Authoritative in-process live sessions from sessiond's poller work even when playtime
+  // history recording is off or the database is temporarily unavailable.
+  for (const auto& entry : liveEntries) {
+    qint64 resolvedStart = entry.procStart;
+    if (entry.fromWindowTitle || resolvedStart <= 0) {
+      if (!ProcFs::processRunning(entry.pid)) continue;
+      // Resolve live procStart for guide liveness tracking while marking fromWindowTitle so
+      // Stop stays refused for unverified title-matched identities.
+      if (QFileInfo(QStringLiteral("/proc/%1").arg(entry.pid)).ownerId() != static_cast<uint>(::geteuid())) {
+        continue;
+      }
+      QFile statFile(QStringLiteral("/proc/%1/stat").arg(entry.pid));
+      if (!statFile.open(QIODevice::ReadOnly)) continue;
+      const QByteArray raw = statFile.read(4096);
+      const qsizetype closeParen = raw.lastIndexOf(')');
+      const QList<QByteArray> fields =
+          closeParen >= 0 && closeParen + 2 < raw.size()
+              ? raw.mid(closeParen + 2).simplified().split(' ')
+              : QList<QByteArray>{};
+      bool ok = false;
+      resolvedStart = fields.size() >= 20 ? fields.at(19).toLongLong(&ok) : -1;
+      if (!ok || resolvedStart < 0 || !ProcFs::processAlive(entry.pid, resolvedStart)) continue;
+    } else if (!ProcFs::processAlive(entry.pid, resolvedStart)) {
+      continue;
+    }
+    const QString k = candidateKey(entry.pid, resolvedStart, entry.source, entry.gamePath);
+    if (seenLive.contains(k)) continue;
+    seenLive.insert(k);
+    QVariantMap candidate{{"pid", entry.pid}, {"procStart", resolvedStart}, {"path", entry.gamePath},
+                          {"source", entry.source}, {"name", entry.name},
+                          {"elapsedSeconds", entry.elapsedSeconds},
+                          {"fromWindowTitle", entry.fromWindowTitle || entry.procStart <= 0}};
+    if (!entry.winePrefix.isEmpty()) candidate.insert("winePrefix", entry.winePrefix);
+    candidates.append(candidate);
+  }
   const auto connection = "omakade-guide-snapshot-" + QUuid::createUuid().toString();
   {
     auto database = QSqlDatabase::addDatabase("QSQLITE", connection);
@@ -138,6 +202,9 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
       const auto epicGames = EpicGames::read(database).value_or(QHash<QString, QString>{});
       for (const auto& row : SessionDatabase::openSessions(database)) {
         if (!ProcFs::processAlive(row.pid, row.procStart)) continue;
+        const QString k = candidateKey(row.pid, row.procStart, row.source, row.gamePath);
+        if (seenLive.contains(k)) continue;
+        seenLive.insert(k);
         QVariantMap candidate{{"pid", row.pid}, {"procStart", row.procStart}, {"path", row.gamePath},
           {"source", row.source}, {"name", SteamInstalls::sessionTitle(database, row.source, row.gamePath)},
           {"elapsedSeconds", row.seconds + qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - (row.heartbeatAt > 0 ? row.heartbeatAt : row.startedAt))}};
@@ -167,6 +234,14 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
           result.metadata.insert("tags", values);
         }
       }
+    } else if (result.session.isEmpty() && !candidates.isEmpty()) {
+      // Live sessions remain usable even when the library database cannot be opened.
+      const auto focused = active.value("pid").toInteger();
+      const QHash<qint64, qint64> parents = readParentPids();
+      result.session = ResidentGuide::processSession(candidates, clients, focused,
+                                                     &ResidentGuide::readWindowProcess,
+                                                     &ProcFs::processAlive, &ResidentGuide::isLauncherPid,
+                                                     parents);
     }
   }
   QSqlDatabase::removeDatabase(connection);
@@ -237,7 +312,8 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   }
   previousKey = key; previous = result; return result;
 }
-bool calmDesktop(const QProcessEnvironment& environment, const QJsonArray& published) {
+bool calmDesktop(const QProcessEnvironment& environment, const QJsonArray& published,
+                 const QVector<LiveSessions::Entry>& liveEntries = {}) {
   QJsonObject active;
   QJsonArray clients;
   for (const auto& query : {QString("clients"), QString("activewindow")}) {
@@ -248,12 +324,14 @@ bool calmDesktop(const QProcessEnvironment& environment, const QJsonArray& publi
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0 || document.isNull()) return false;
     if (query == "clients") clients = document.array(); else active = document.object();
   }
-  const auto current = snapshot(active, clients, {}, published);
+  const auto current = snapshot(active, clients, {}, published, liveEntries);
   return current.session.isEmpty() && !current.locked;
 }
 }
 
-ResidentGuide::ResidentGuide(QObject* parent) : QObject(parent), m_guide(nullptr, InGameGuide::HostCallbacks{}, true) {
+ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, QObject* parent)
+    : QObject(parent), m_guide(nullptr, InGameGuide::HostCallbacks{}, true),
+      m_liveSessions(std::move(liveSessions)) {
   const auto paths = GuidePlugin::defaultPaths(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
       QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation), QCoreApplication::applicationDirPath());
   m_guide.setPluginPaths(paths);
@@ -400,6 +478,9 @@ QJsonObject ResidentGuide::command(const QJsonObject& data) {
     if (changed || !m_ready) refresh();
   }
   else if (action == "close") m_guide.close();
+  else if (action == "refresh-highlights") {
+    if (m_highlights) m_highlights->refreshRecorder();
+  }
   else if (action == "clip") {
     if (!m_highlights) return {{"result", "unavailable"}, {"reason", "The in-game guide is not available"}};
     const QString reason = m_highlights->unavailableReason();
@@ -489,13 +570,18 @@ void ResidentGuide::refresh() {
               if (ok || m_provisionRetry->attempts >= 3) m_provisioning = false;
               else QTimer::singleShot(5000, this, [this] { m_provisioning = false; refresh(); });
             }, m_provisionRetry, m_environment, [environment = m_environment, published = m_published,
+                liveSessions = m_liveSessions,
                 generation = m_desktopGeneration, observed = m_desktopGeneration->load()] {
               // A new GUI publication or window event invalidates the captured sessions.
-              return calmDesktop(environment, published) && generation->load() == observed;
+              const auto live = liveSessions ? liveSessions->entries() : QVector<LiveSessions::Entry>{};
+              return calmDesktop(environment, published, live) && generation->load() == observed;
             });
         }
       });
-      watcher->setFuture(QtConcurrent::run([queries, published = m_published] { return snapshot(queries->active, queries->clients, queries->monitors, published); }));
+      const auto live = m_liveSessions ? m_liveSessions->entries() : QVector<LiveSessions::Entry>{};
+      watcher->setFuture(QtConcurrent::run([queries, published = m_published, live] {
+        return snapshot(queries->active, queries->clients, queries->monitors, published, live);
+      }));
     };
     connect(process, &QProcess::finished, this, [complete] { complete(); });
     connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) { if (error == QProcess::FailedToStart) complete(); });

@@ -1,5 +1,7 @@
 #include "CoreTests.h"
 #include "CoreTestSupport.h"
+#include "app/OmarchyGamingSetup.h"
+#include "tracking/LiveSessions.h"
 
 using namespace CoreTestSupport;
 
@@ -3120,4 +3122,170 @@ void CoreTests::sessionInsertFailureWithABackwardClockStillRecordsPlaytime() {
     QCOMPARE(query.value(2).toLongLong(), 60);
   }
   QSqlDatabase::removeDatabase(connection);
+}
+
+void CoreTests::liveSessionsDecoupledFromRecording() {
+  QTemporaryDir temp;
+  const QString dbPath = temp.filePath("library.sqlite3");
+  const QString journalPath = dbPath + QStringLiteral(".journal");
+  const QString snapshotPath = temp.filePath("runtime/live-sessions.json");
+
+  // Capture our own live PID + procfs start time so ProcFs::processAlive succeeds cleanly.
+  const qint64 selfPid = QCoreApplication::applicationPid();
+  qint64 selfStart = -1;
+  {
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(selfPid));
+    QVERIFY(stat.open(QIODevice::ReadOnly));
+    const QByteArray raw = stat.readAll();
+    const QList<QByteArray> fields = raw.mid(raw.lastIndexOf(')') + 2).simplified().split(' ');
+    QVERIFY(fields.size() >= 20);
+    selfStart = fields.at(19).toLongLong();
+    QVERIFY(selfStart >= 0);
+  }
+
+  // Track a live game purely in memory + runtime snapshot without touching SQLite or the journal.
+  qint64 nowMs = 0;
+  LiveSessions::Tracker tracker([&nowMs] { return nowMs; });
+  LiveSessions::Store store(snapshotPath);
+  const SessionMatch match{.pid = selfPid,
+                           .procStart = selfStart,
+                           .emulator = QStringLiteral("RetroArch"),
+                           .gamePath = QStringLiteral("/roms/snes/SuperMetroid.sfc")};
+  const auto entries = tracker.sync(
+      {match}, 1000,
+      [](const QString&, const QString&) { return QStringLiteral("Super Metroid"); });
+  QCOMPARE(entries.size(), 1);
+  store.setEntries(entries, 1000);
+  QVERIFY(QFileInfo::exists(snapshotPath));
+
+  // With history recording off, zero rows exist in play_sessions and zero journal bytes exist,
+  // yet PlaySessionStore still surfaces Now Playing from the authoritative live snapshot.
+  PlaySessionStore uiStore(dbPath);
+  uiStore.setEnabled(false);
+  uiStore.setLiveSnapshotPath(snapshotPath, false);
+  QCOMPARE(uiStore.nowPlaying().size(), 1);
+  const QVariantMap active = uiStore.nowPlaying().first().toMap();
+  QCOMPARE(active.value(QStringLiteral("name")).toString(), QStringLiteral("Super Metroid"));
+  QCOMPARE(active.value(QStringLiteral("source")).toString(), QStringLiteral("RetroArch"));
+  QCOMPARE(active.value(QStringLiteral("stoppable")).toBool(), true);
+  QVERIFY(!QFileInfo::exists(journalPath));
+  QCOMPARE(uiStore.historyForPaths({match.gamePath}).size(), 0);
+
+  // Deleting recorded history never drops a live running game from Now Playing.
+  QCOMPARE(uiStore.deleteHistoryForPaths({match.gamePath}), 0);
+  uiStore.refreshNowPlaying();
+  QCOMPARE(uiStore.nowPlaying().size(), 1);
+
+  // When the game exits, clearing the live store removes the snapshot and clears Now Playing.
+  nowMs = 5000;
+  const auto empty = tracker.sync({}, 1005);
+  QVERIFY(empty.isEmpty());
+  store.setEntries(empty, 1005);
+  QVERIFY(!QFileInfo::exists(snapshotPath));
+  uiStore.refreshNowPlaying();
+  QCOMPARE(uiStore.nowPlaying().size(), 0);
+
+  // Title-matched entry promoted in place when a verified process start time arrives
+  // (e.g. Dolphin matching by window title then by heartbeat) keeps startedAt and elapsed
+  // time and never produces a duplicate entry.
+  nowMs = 10000;
+  const SessionMatch titleMatch{.pid = selfPid,
+                                .procStart = -1,
+                                .emulator = QStringLiteral("Dolphin"),
+                                .gamePath = QStringLiteral("/roms/gc/MetroidPrime.rvz")};
+  const auto t1 = tracker.sync(
+      {titleMatch}, 2000,
+      [](const QString&, const QString&) { return QStringLiteral("Metroid Prime"); });
+  QCOMPARE(t1.size(), 1);
+  QCOMPARE(t1.first().startedAt, 2000);
+  QCOMPARE(t1.first().fromWindowTitle, true);
+
+  nowMs = 25000;
+  const SessionMatch verifiedMatch{.pid = selfPid,
+                                   .procStart = selfStart,
+                                   .emulator = QStringLiteral("Dolphin"),
+                                   .gamePath = QStringLiteral("/roms/gc/MetroidPrime.rvz")};
+  const auto t2 = tracker.sync(
+      {verifiedMatch}, 2015,
+      [](const QString&, const QString&) { return QStringLiteral("Metroid Prime"); });
+  QCOMPARE(t2.size(), 1);
+  QCOMPARE(t2.first().startedAt, 2000);
+  QCOMPARE(t2.first().elapsedSeconds, 15);
+  QCOMPARE(t2.first().procStart, selfStart);
+  QCOMPARE(t2.first().fromWindowTitle, false);
+}
+
+void CoreTests::gamingSetupInstallerValidationAndState() {
+  QTemporaryDir temp;
+  const QString omarchyDir = temp.filePath("omarchy");
+  const QString binDir = omarchyDir + QStringLiteral("/bin");
+  const QString pacmanDir = temp.filePath("pacman-local");
+  const QString statePath = temp.filePath("state/omakade/gaming-setup.json");
+  QVERIFY(QDir().mkpath(binDir));
+  QVERIFY(QDir().mkpath(pacmanDir + QStringLiteral("/steam-1.0.0-1")));
+  QVERIFY(QDir().mkpath(pacmanDir + QStringLiteral("/xpadneo-dkms-0.9-1")));
+
+  auto makeExec = [&](const QString& name) {
+    const QString path = binDir + QLatin1Char('/') + name;
+    writeFile(path, "#!/bin/sh\nexit 0\n");
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                    QFileDevice::ExeOwner);
+  };
+  makeExec(QStringLiteral("omarchy-launch-floating-terminal-with-presentation"));
+  makeExec(QStringLiteral("omarchy-install-gaming-tools"));
+  makeExec(QStringLiteral("omarchy-install-gaming-xbox-controllers"));
+  makeExec(QStringLiteral("omarchy-install-gaming-steam"));
+  makeExec(QStringLiteral("omarchy-install-gaming-epic"));
+
+  QString launchedProgram;
+  QStringList launchedArgs;
+  QProcessEnvironment launchedEnv;
+  int highlightRefreshes = 0;
+
+  OmarchyGamingSetup::Environment env;
+  env.onOmarchy = true;
+  env.freshInstall = true;
+  env.allowBanner = true;
+  env.isX86 = false; // ARM64 should hide x86-only installers such as Epic.
+  env.statePath = statePath;
+  env.omarchyPath = omarchyDir;
+  env.pacmanLocalDir = pacmanDir;
+  env.homeDir = temp.path();
+  env.findExecutable = [](const QString&) { return QString{}; };
+  env.startDetached = [&](const QString& program, const QStringList& args,
+                          const QProcessEnvironment& childEnv) {
+    launchedProgram = program;
+    launchedArgs = args;
+    launchedEnv = childEnv;
+    return true;
+  };
+  env.onRefreshHighlights = [&] { ++highlightRefreshes; };
+
+  OmarchyGamingSetup setup(env);
+  QVERIFY(setup.showBanner());
+  QVERIFY(setup.xboxDriverInstalled());
+  QVERIFY(highlightRefreshes >= 1);
+
+  // Unknown and x86-only installers must be refused.
+  QVERIFY(!setup.launchInstaller(QStringLiteral("../evil")));
+  QVERIFY(!setup.launchInstaller(QStringLiteral("epic")));
+
+  // Valid installer launches via fixed argv and injects OMARCHY_PATH.
+  QVERIFY(setup.launchInstaller(QStringLiteral("gaming-tools")));
+  QVERIFY(launchedProgram.endsWith(QStringLiteral("omarchy-launch-floating-terminal-with-presentation")));
+  QCOMPARE(launchedArgs.size(), 1);
+  QVERIFY(launchedArgs.first().endsWith(QStringLiteral("omarchy-install-gaming-tools")));
+  QVERIFY(!launchedEnv.value(QStringLiteral("OMARCHY_PATH")).isEmpty());
+
+  // Dismissing persists machine-local state across restarts.
+  setup.dismissBanner();
+  QVERIFY(!setup.showBanner());
+  OmarchyGamingSetup reloaded(env);
+  QVERIFY(!reloaded.showBanner());
+
+  // Upgraders (freshInstall = false) never see the banner automatically.
+  env.freshInstall = false;
+  env.statePath = temp.filePath("state/omakade/other-setup.json");
+  OmarchyGamingSetup upgrader(env);
+  QVERIFY(!upgrader.showBanner());
 }

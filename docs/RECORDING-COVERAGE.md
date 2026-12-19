@@ -27,10 +27,11 @@ launcher, wrapper, or internal game change works. Recording does not inject code
 | Epic Games launcher | The game's own prefix under the launcher's data folder plus its `-epicapp=` value, the runner script, `steam.exe`, Wine helpers, another launcher's prefix and unknown apps refused, the oldest program standing for the game, the session recorded against the install folder and named by the library's title, and a login code in the game's arguments kept out of logs, the database, the journal and the stop plan | A long session and a game that restarts itself through its own launcher |
 | Discord Rich Presence | Frame encoding, handshake and command payloads, socket search including sandboxed clients, and a real round trip over a live socket covering the handshake, a command, connection reuse and clearing | A real Discord or Vesktop client showing the presence for a real game |
 
-New configurations default to recording off. Existing explicit choices persist;
-legacy configurations without the key retain the previous enabled default.
-The preference controls recording and whether recorded totals contribute to the
-display. Turning it off keeps the stored history. Daemon status is checked against
+New configurations default to local playtime recording on. Existing explicit
+choices persist; legacy configurations without the key also keep recording on.
+Turning recording off stops all writes to `play_sessions` and the session journal
+while keeping stored history locally and keeping live game detection active for
+the in-game guide, Now Playing, and Highlights. Daemon status is checked against
 the owner of this library's recorder lock and the live process executable. It
 reports a running process, not a guarantee that a particular game is recognized.
 

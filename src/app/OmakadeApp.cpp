@@ -5,6 +5,7 @@
 #include "app/AppHarness.h"
 #include "app/CommandLine.h"
 #include "app/OmakadeApp.h"
+#include "app/OmarchyGamingSetup.h"
 #include "app/RestoreStartup.h"
 #include "app/AppSettings.h"
 #include "app/CardExport.h"
@@ -346,6 +347,8 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   // SingleInstance claim above before any source database or service is opened.
   if (!syntheticLibrary &&
       !runRestoreStartup(application, theme, backupPaths, couchRequest)) return EXIT_FAILURE;
+  const bool freshInstall =
+      !isolatedTest && !QFileInfo::exists(configRoot + QStringLiteral("/omakade/config.toml"));
   AppSettings preferences(settingsPath);
   app.settingsPath = &settingsPath;
   app.preferences = &preferences;
@@ -1218,6 +1221,16 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   GameModeGuideButton gameModeGuideButton(!isolatedTest);
   GameModeOverlay gameModeOverlay;
   GuideClient inGameGuide(!isolatedTest && onOmarchy);
+  const QString stateRoot =
+      QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation));
+  OmarchyGamingSetup gamingSetup(OmarchyGamingSetup::defaultEnvironment(
+      onOmarchy, freshInstall, !isolatedTest && !demoMode, stateRoot, omarchyPath,
+      [&inGameGuide, &application] {
+        if (inGameGuide.available()) {
+          GuideClient::request({{QStringLiteral("action"), QStringLiteral("refresh-highlights")}},
+                               &application);
+        }
+      }));
   // While Home opens the guide, RetroArch launches leave that button to Omakade. Read at
   // launch: the Home button service is on when systemd has it linked into a target.
   launcher.setRetroArchHomeOwner([&preferences, onOmarchy, isolatedTest, configRoot] {
@@ -1382,6 +1395,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   engine.rootContext()->setContextProperty(QStringLiteral("ClipShortcut"), &clipShortcut);
   engine.rootContext()->setContextProperty(QStringLiteral("GameModeGuideButton"),
                                            &gameModeGuideButton);
+  engine.rootContext()->setContextProperty(QStringLiteral("GamingSetup"), &gamingSetup);
   engine.rootContext()->setContextProperty(QStringLiteral("DemoMode"), demoMode);
   engine.rootContext()->setContextProperty(QStringLiteral("StatsFixtureView"), QVariant(0));
   engine.rootContext()->setContextProperty(QStringLiteral("StartupMilliseconds"),

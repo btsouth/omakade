@@ -486,10 +486,11 @@ time, and Omakade shows it without any setup. Omakade can also record play
 sessions itself, for emulators that keep no time and for the dated history that
 Stats uses.
 
-To turn recording on:
+To configure recording:
 
-1. Open **Settings → Library & launching** and set **Record Playtime** to On.
-   It is off on new installations.
+1. Open **Settings → Library & launching** (or **Gaming Setup**) and check **Record Playtime**.
+   It defaults on for new installations and stores history only on this computer. Turning it off
+   stops recording new history while keeping live in-game guide and Now Playing detection working.
 2. Make sure the recorder, `omakade-sessiond`, is running. The first time Omakade opens
    it sets the recorder to start at login. It also starts it whenever it opens, on
    Omarchy always and elsewhere while Record Playtime or Highlights is on. To start it

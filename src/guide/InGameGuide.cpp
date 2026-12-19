@@ -632,6 +632,11 @@ void InGameGuide::message(const QJsonObject& data) {
     emit desktopRequested();
   } else if ((action == "quit-confirmed" || action == "force-quit") && m_opened) {
     stopGuard();
+    // Unverified title-matched identities must never authorize process signaling.
+    if (m_session.value("fromWindowTitle").toBool() || m_quitSession.value("fromWindowTitle").toBool()) {
+      toast("Quit this game from its own menu");
+      return;
+    }
     // A game shown in a window that may be the user's browser: closing its window is the
     // only way it ends, for force quit too.
     if (WindowSession::isWindowSession(m_session) || WindowSession::isWindowSession(m_quitSession)) {

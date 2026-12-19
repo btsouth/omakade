@@ -2306,13 +2306,13 @@ void CoreTests::recordingPreferenceMigration() {
   QTemporaryDir temp;
   const auto path = temp.filePath("config.toml");
   AppSettings fresh(path);
-  QVERIFY(!fresh.trackPlaySessions());
-  fresh.setTrackPlaySessions(true);
-  AppSettings enabled(path);
-  QVERIFY(enabled.trackPlaySessions());
-  enabled.setTrackPlaySessions(false);
+  QVERIFY(fresh.trackPlaySessions());
+  fresh.setTrackPlaySessions(false);
   AppSettings disabled(path);
   QVERIFY(!disabled.trackPlaySessions());
+  disabled.setTrackPlaySessions(true);
+  AppSettings enabled(path);
+  QVERIFY(enabled.trackPlaySessions());
   writeFile(path, "[general]\nclose_after_launch = false\n");
   AppSettings legacy(path);
   QVERIFY(legacy.trackPlaySessions());

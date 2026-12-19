@@ -72,6 +72,7 @@ public:
   // process so a closed game never lingers in the list.
   [[nodiscard]] QVariantList nowPlaying() const { return m_nowPlaying; }
   Q_INVOKABLE void refreshNowPlaying();
+  void setLiveSnapshotPath(const QString& path, bool verifyDaemonExe = true);
   // Asks the recorded process to exit, then reports it as stopping until the
   // session closes. forceStopSession is the escalation for a game that ignores
   // the polite request. Both verify the recorded process identity first.
@@ -132,6 +133,8 @@ private:
   QSqlDatabase m_database;
   QString m_connectionName;
   QString m_databasePath;
+  QString m_liveSnapshotPath;
+  bool m_verifyLiveDaemon = true;
   bool m_recorderRunning = false;
   bool m_enabled = true;
   bool m_valid = false;

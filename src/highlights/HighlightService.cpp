@@ -76,6 +76,7 @@ HighlightService::Environment HighlightService::defaultEnvironment() {
   environment.configPath = SessionDatabase::defaultConfigPath();
   environment.root = HighlightSettings::folder();
   environment.recorder = ReplayBuffer::findRecorder();
+  environment.findRecorder = [] { return ReplayBuffer::findRecorder(); };
   environment.alive = [](qint64 pid, qint64 procStart) { return ProcFs::processAlive(pid, procStart); };
   environment.notify = [](const QString& title, const QString& body, const QString& image) {
     // Omarchy's own sender styles it like the rest of the desktop; notify-send elsewhere.
@@ -170,9 +171,32 @@ QString HighlightService::libraryTitle(const QString& gamePath) {
   return m_titles.titleForPath(gamePath);
 }
 
+void HighlightService::refreshRecorder() {
+  if (m_environment.findRecorder) {
+    const QString found = m_environment.findRecorder();
+    if (found != m_environment.recorder) {
+      m_environment.recorder = found;
+      m_failures = 0;
+      m_failureReported = false;
+      m_retry.stop();
+      emit statusChanged();
+    }
+  }
+  reconcile();
+}
+
 void HighlightService::reconcile() {
   const int clipSeconds = m_settings.clipSeconds;
   m_settings = HighlightSettings::load(m_environment.configPath);
+  if (m_environment.recorder.isEmpty() && m_environment.findRecorder) {
+    const QString found = m_environment.findRecorder();
+    if (!found.isEmpty()) {
+      m_environment.recorder = found;
+      m_failures = 0;
+      m_failureReported = false;
+      emit statusChanged();
+    }
+  }
   // The guide card names the clip length.
   if (m_settings.clipSeconds != clipSeconds) emit statusChanged();
   if (m_game.pid > 0 && !(m_environment.alive && m_environment.alive(m_game.pid, m_game.procStart))) {

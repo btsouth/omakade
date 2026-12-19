@@ -1,6 +1,7 @@
 #include "tracking/PlaySessionStore.h"
 
 #include "tracking/EpicGames.h"
+#include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include "tracking/ProcessMatcher.h"
 #include "tracking/SessionDatabase.h"
@@ -48,7 +49,8 @@ QString stopKeyFor(qint64 pid, qint64 procStart, const QString& gamePath) {
 
 PlaySessionStore::PlaySessionStore(const QString& databasePath, QObject* parent)
     : QObject(parent),
-      m_connectionName(QStringLiteral("omakade-sessions-%1").arg(QUuid::createUuid().toString())) {
+      m_connectionName(QStringLiteral("omakade-sessions-%1").arg(QUuid::createUuid().toString())),
+      m_liveSnapshotPath(LiveSessions::defaultSnapshotPath()) {
   m_stopClock.start();
   m_databasePath = databasePath;
   m_valid = SessionDatabase::open(m_database, databasePath, m_connectionName);
@@ -191,68 +193,93 @@ int PlaySessionStore::deleteHistoryForPaths(const QStringList& gamePaths) {
   return removed;
 }
 
+void PlaySessionStore::setLiveSnapshotPath(const QString& path, bool verifyDaemonExe) {
+  m_liveSnapshotPath = path;
+  m_verifyLiveDaemon = verifyDaemonExe;
+  refreshNowPlaying();
+}
+
 void PlaySessionStore::refreshNowPlaying() {
   QVariantList rows;
-  QVector<SessionDatabase::SessionRow> open;
+  QSet<QString> seenKeys;
+
+  const auto appendEntry = [&](qint64 pid, qint64 procStart, const QString& gamePath,
+                               const QString& source, const QString& name, qint64 startedAt,
+                               qint64 elapsedSeconds, bool titled) {
+    const QString key = stopKeyFor(pid, procStart, gamePath);
+    if (seenKeys.contains(key)) return;
+    seenKeys.insert(key);
+    const auto pending = m_pendingStops.constFind(key);
+    const bool stopping = pending != m_pendingStops.cend();
+    rows.append(QVariantMap{
+        {QStringLiteral("path"), gamePath},
+        {QStringLiteral("name"), name},
+        {QStringLiteral("source"), source},
+        {QStringLiteral("pid"), pid},
+        {QStringLiteral("procStart"), procStart},
+        {QStringLiteral("startedAt"), startedAt},
+        {QStringLiteral("elapsedSeconds"), elapsedSeconds},
+        {QStringLiteral("stopping"), stopping},
+        // An Xodus Nexus or Epic session records one process of the game's prefix, which can
+        // be a bootstrap the game outlives, and a Steam session records Steam's reaper
+        // rather than the game under it. The library and the guide stop those whole.
+        {QStringLiteral("stoppable"),
+         !titled && source != QStringLiteral("Xodus Nexus") && source != EpicGames::kSource &&
+             source != ProcessMatcher::kSteamSource},
+        {QStringLiteral("fromWindowTitle"), titled},
+        {QStringLiteral("forceReady"),
+         stopping && pending->deadline > 0 && m_stopClock.elapsed() >= pending->deadline},
+    });
+  };
+
+  // Authoritative live snapshot from omakade-sessiond first: keeps Now Playing and Stop
+  // working even when playtime history recording is off or SQLite storage is unavailable.
+  QSet<QString> seenLiveIdentity;
+  const auto liveIdentityKey = [](qint64 pid, const QString& source, const QString& path) {
+    return QStringLiteral("%1|%2|%3").arg(pid).arg(source, path);
+  };
+  const QVector<LiveSessions::Entry> live =
+      LiveSessions::readSnapshot(m_liveSnapshotPath, m_verifyLiveDaemon);
+  for (const LiveSessions::Entry& entry : live) {
+    const bool titled = entry.fromWindowTitle || entry.procStart <= 0;
+    const QString title =
+        !entry.name.isEmpty()
+            ? entry.name
+            : (m_valid ? SteamInstalls::sessionTitle(m_database, entry.source, entry.gamePath)
+                       : QFileInfo(entry.gamePath).completeBaseName());
+    seenLiveIdentity.insert(liveIdentityKey(entry.pid, entry.source, entry.gamePath));
+    appendEntry(entry.pid, entry.procStart, entry.gamePath, entry.source, title, entry.startedAt,
+                entry.elapsedSeconds, titled);
+  }
+
   if (m_valid) {
-    open = SessionDatabase::openSessions(m_database);
+    const QVector<SessionDatabase::SessionRow> open = SessionDatabase::openSessions(m_database);
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     for (const SessionDatabase::SessionRow& session : open) {
-      // A session counts as running only while its recorded process is. That also
-      // keeps the list honest when the recorder itself stopped.
-      //
-      // A window-title session has no procfs start time to verify against, since
-      // a reused pid can never be told apart, so it is only checked for being
-      // alive. Its stop control is withheld for the same reason: an unverified
-      // process must never be signalled.
       const bool titled = session.procStart <= 0;
+      // When title attribution becomes verified, SessionRecorder keeps the DB row with
+      // procStart=-1 while LiveSessions publishes the positive procStart. Suppress the
+      // unverified DB duplicate when the live snapshot already represents the same play.
+      if (titled &&
+          seenLiveIdentity.contains(liveIdentityKey(session.pid, session.source, session.gamePath))) {
+        continue;
+      }
       const bool alive = titled ? ProcFs::processRunning(session.pid)
                                 : ProcFs::processAlive(session.pid, session.procStart);
       if (!alive) {
         continue;
       }
-      // A stop belongs to the recorded process identity, not to the pid alone: a
-      // relaunch can reuse a pid, and the new session must never inherit the old
-      // session's stop state or be force-killed for a signal it never received.
-      const auto pending =
-          m_pendingStops.constFind(stopKeyFor(session.pid, session.procStart, session.gamePath));
-      const bool stopping = pending != m_pendingStops.cend();
-      // Prefer the recorder's own clock, the accumulated seconds plus whatever has
-      // elapsed since the last flush, so the view agrees with what gets recorded.
       const qint64 sinceFlush =
           session.heartbeatAt > 0 ? qMax<qint64>(0, now - session.heartbeatAt)
                                   : qMax<qint64>(0, now - session.startedAt);
-      rows.append(QVariantMap{
-          {QStringLiteral("path"), session.gamePath},
-          {QStringLiteral("name"),
-           SteamInstalls::sessionTitle(m_database, session.source, session.gamePath)},
-          {QStringLiteral("source"), session.source},
-          {QStringLiteral("pid"), session.pid},
-          {QStringLiteral("procStart"), session.procStart},
-          {QStringLiteral("startedAt"), session.startedAt},
-          {QStringLiteral("elapsedSeconds"), session.seconds + sinceFlush},
-          {QStringLiteral("stopping"), stopping},
-          // An Xodus Nexus or Epic session records one process of the game's prefix, which can
-          // be a bootstrap the game outlives, and a Steam session records Steam's reaper
-          // rather than the game under it. The library and the guide stop those whole.
-          {QStringLiteral("stoppable"),
-           !titled && session.source != QStringLiteral("Xodus Nexus") &&
-               session.source != EpicGames::kSource &&
-               session.source != ProcessMatcher::kSteamSource},
-          {QStringLiteral("fromWindowTitle"), titled},
-          {QStringLiteral("forceReady"),
-           stopping && pending->deadline > 0 && m_stopClock.elapsed() >= pending->deadline},
-      });
+      appendEntry(session.pid, session.procStart, session.gamePath, session.source,
+                  SteamInstalls::sessionTitle(m_database, session.source, session.gamePath),
+                  session.startedAt, session.seconds + sinceFlush, titled);
     }
-    for (auto attempt = m_pendingStops.begin(); attempt != m_pendingStops.end();) {
-      const bool stillOpen = std::any_of(
-          open.cbegin(), open.cend(), [&attempt](const SessionDatabase::SessionRow& session) {
-            return stopKeyFor(session.pid, session.procStart, session.gamePath) == attempt.key();
-          });
-      attempt = stillOpen ? std::next(attempt) : m_pendingStops.erase(attempt);
-    }
-  } else {
-    m_pendingStops.clear();
+  }
+
+  for (auto attempt = m_pendingStops.begin(); attempt != m_pendingStops.end();) {
+    attempt = seenKeys.contains(attempt.key()) ? std::next(attempt) : m_pendingStops.erase(attempt);
   }
   if (m_nowPlayingTimer != nullptr) {
     m_nowPlayingTimer->setInterval(rows.isEmpty() ? kNowPlayingIdleIntervalMs
@@ -271,6 +298,14 @@ bool PlaySessionStore::trackedSessionOpen(qint64 pid, qint64 procStart) {
   if (pid <= 0 || procStart <= 0) {
     return false;
   }
+  const QVector<LiveSessions::Entry> live =
+      LiveSessions::readSnapshot(m_liveSnapshotPath, m_verifyLiveDaemon);
+  if (std::any_of(live.cbegin(), live.cend(), [pid, procStart](const LiveSessions::Entry& entry) {
+        return !entry.fromWindowTitle && entry.pid == pid && entry.procStart == procStart;
+      })) {
+    return true;
+  }
+  if (!m_valid) return false;
   const QVector<SessionDatabase::SessionRow> open = SessionDatabase::openSessions(m_database);
   return std::any_of(open.cbegin(), open.cend(), [pid, procStart](const SessionDatabase::SessionRow& session) {
     return session.pid == pid && session.procStart == procStart;
@@ -281,6 +316,14 @@ QString PlaySessionStore::gamePathFor(qint64 pid, qint64 procStart) {
   if (pid <= 0 || procStart <= 0) {
     return {};
   }
+  const QVector<LiveSessions::Entry> live =
+      LiveSessions::readSnapshot(m_liveSnapshotPath, m_verifyLiveDaemon);
+  for (const LiveSessions::Entry& entry : live) {
+    if (!entry.fromWindowTitle && entry.pid == pid && entry.procStart == procStart) {
+      return entry.gamePath;
+    }
+  }
+  if (!m_valid) return {};
   for (const SessionDatabase::SessionRow& session : SessionDatabase::openSessions(m_database)) {
     if (session.pid == pid && session.procStart == procStart) {
       return session.gamePath;
@@ -291,7 +334,7 @@ QString PlaySessionStore::gamePathFor(qint64 pid, qint64 procStart) {
 
 bool PlaySessionStore::stopSession(qint64 pid, qint64 procStart) {
   // Only a game the recorder is tracking right now can be stopped from here.
-  if (!m_valid || !trackedSessionOpen(pid, procStart)) {
+  if (!trackedSessionOpen(pid, procStart)) {
     return false;
   }
   const SessionStopper::Result result =
@@ -308,7 +351,7 @@ bool PlaySessionStore::stopSession(qint64 pid, qint64 procStart) {
 }
 
 bool PlaySessionStore::forceStopSession(qint64 pid, qint64 procStart) {
-  if (!m_valid || !trackedSessionOpen(pid, procStart)) {
+  if (!trackedSessionOpen(pid, procStart)) {
     return false;
   }
   const SessionStopper::Result result =

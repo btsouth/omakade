@@ -14,7 +14,7 @@ Proton, and Bottles prefixes, and the game list in Xodus Nexus's
 `launcher-state.json` (titles, install folders and saved covers; never its sign-in
 tokens), and from Epic's Linux launcher its `installations.jsonl` and the titles in its
 catalog and library caches and the box art already in its image cache (never its
-sign-in data). While recording is on, the recorder
+sign-in data). While `omakade-sessiond` runs, live game detection
 reads only the `-epicapp=` value from a running Epic game's command line; the login code
 the launcher passes beside it is never stored or logged. It also reads configured emulator paths and game metadata from PCSX2,
 Ryujinx, Lichii, Cemu, shadPS4, and Dolphin. From Lichii that is the game folders and
@@ -42,10 +42,14 @@ Omakade retains:
 - Owned Steam App IDs, titles, and account playtime after an explicit library
   sync in the same database
 - Play sessions recorded by `omakade-sessiond` in the same database: game
-  paths, start and end times, and accumulated seconds. Recording reads the local
-  process table, including the Steam app id on the command line Steam starts a game
-  with, and, on Hyprland, game window titles and focus. History stays
-  local unless you choose to export it. Optional Discord presence is described below.
+  paths, start and end times, and accumulated seconds. Live game detection in
+  `omakade-sessiond` reads the local process table, including the Steam app id on
+  the command line Steam starts a game with, and, on Hyprland, game window titles
+  and focus, publishing active games in memory and to an owner-only runtime file
+  (`$XDG_RUNTIME_DIR/omakade/live-sessions.json`) so the in-game guide, Now
+  Playing, and Highlights continue to work even when playtime history recording
+  is turned off. History stays local unless you choose to export it. Optional
+  Discord presence is described below.
 - Steam ID, RetroAchievements username, public IGDB client ID, cache limit, and
   reduced-motion preference, console-view overrides, and cover sizes in
   `$XDG_CONFIG_HOME/omakade/config.toml`
@@ -91,8 +95,10 @@ A SteamGridDB API key is stored through Secret Service under
 `io.github.tsouth89.Omakade.SteamGridDB`. It is never written to config,
 the database, logs, or process arguments.
 
-Recording is off for new configurations until enabled in Settings. Existing saved
-choices are preserved. Disabling recording retains recorded history locally.
+Local playtime recording defaults on for new configurations and writes only to
+your owner-only local database (`0600`). Existing saved choices are preserved.
+Disabling recording writes zero new rows or journal entries while keeping stored
+history locally and keeping live in-game guide and Now Playing detection active.
 
 ## Statistics and Discord presence
 

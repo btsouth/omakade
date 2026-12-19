@@ -323,4 +323,6 @@ private slots:
   void probeNowPlayingStore();
   void switchTitleReaderReadsSyntheticDump();
   void zarchiveReaderAndTgaDecodeSyntheticArchive();
+  void liveSessionsDecoupledFromRecording();
+  void gamingSetupInstallerValidationAndState();
 };
