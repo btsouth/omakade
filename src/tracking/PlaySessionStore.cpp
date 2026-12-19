@@ -234,6 +234,10 @@ void PlaySessionStore::refreshNowPlaying() {
 
   // Authoritative live snapshot from omakade-sessiond first: keeps Now Playing and Stop
   // working even when playtime history recording is off or SQLite storage is unavailable.
+  QSet<QString> seenLiveIdentity;
+  const auto liveIdentityKey = [](qint64 pid, const QString& source, const QString& path) {
+    return QStringLiteral("%1|%2|%3").arg(pid).arg(source, path);
+  };
   const QVector<LiveSessions::Entry> live =
       LiveSessions::readSnapshot(m_liveSnapshotPath, m_verifyLiveDaemon);
   for (const LiveSessions::Entry& entry : live) {
@@ -243,6 +247,7 @@ void PlaySessionStore::refreshNowPlaying() {
             ? entry.name
             : (m_valid ? SteamInstalls::sessionTitle(m_database, entry.source, entry.gamePath)
                        : QFileInfo(entry.gamePath).completeBaseName());
+    seenLiveIdentity.insert(liveIdentityKey(entry.pid, entry.source, entry.gamePath));
     appendEntry(entry.pid, entry.procStart, entry.gamePath, entry.source, title, entry.startedAt,
                 entry.elapsedSeconds, titled);
   }
@@ -252,6 +257,13 @@ void PlaySessionStore::refreshNowPlaying() {
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     for (const SessionDatabase::SessionRow& session : open) {
       const bool titled = session.procStart <= 0;
+      // When title attribution becomes verified, SessionRecorder keeps the DB row with
+      // procStart=-1 while LiveSessions publishes the positive procStart. Suppress the
+      // unverified DB duplicate when the live snapshot already represents the same play.
+      if (titled &&
+          seenLiveIdentity.contains(liveIdentityKey(session.pid, session.source, session.gamePath))) {
+        continue;
+      }
       const bool alive = titled ? ProcFs::processRunning(session.pid)
                                 : ProcFs::processAlive(session.pid, session.procStart);
       if (!alive) {

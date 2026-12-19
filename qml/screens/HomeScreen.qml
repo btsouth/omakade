@@ -263,8 +263,30 @@ FocusScope {
         }
         return false
     }
+    function focusSetupBanner() {
+        if (!homeGamingSetupBanner.visible) return false
+        homeOpenGamingSetupButton.forceActiveFocus(Qt.TabFocusReason)
+        reveal(homeOpenGamingSetupButton)
+        return true
+    }
     function navigate(current, key) {
+        if (current && homeGamingSetupBanner.visible &&
+            root.Window.window.isWithin(current, homeGamingSetupBanner)) {
+            if (key === Qt.Key_Up) {
+                focusHome()
+                return true
+            }
+            if (key === Qt.Key_Down) {
+                if (root.couchMode && root.focusNowPlayingStop(0)) return true
+                return root.focusContent()
+            }
+        }
         if (current && key === Qt.Key_Up && root.Window.window.isWithin(current, featureRow)) {
+            if (root.couchMode && root.nowPlayingStops.length > 0 &&
+                root.focusNowPlayingStop(root.nowPlayingStops.length - 1, -1, current)) {
+                return true
+            }
+            if (root.focusSetupBanner()) return true
             focusHome()
             return true
         }
@@ -300,6 +322,7 @@ FocusScope {
             // only thing above the panel. Down out of the last one moves into the
             // content, so the pad never lands on something that does nothing.
             if (key === Qt.Key_Up) {
+                if (root.focusSetupBanner()) return true
                 focusHome()
                 return true
             }
@@ -308,6 +331,7 @@ FocusScope {
         const inGameModeHeader = root.couchMode && current && root.Window.window.isWithin(current, gameModeHeader)
         if (key === Qt.Key_Down &&
             (inGameModeHeader || (!root.couchMode && current === homeAppHeader.homeButton))) {
+            if (root.focusSetupBanner()) return true
             if (root.couchMode && root.focusNowPlayingStop(0)) return true
             return root.focusContent()
         }
@@ -858,6 +882,7 @@ FocusScope {
                     font.family: Theme.fontFamily
                 }
                 Rectangle {
+                    id: homeGamingSetupBanner
                     objectName: "homeGamingSetupBanner"
                     Layout.fillWidth: true
                     visible: typeof GamingSetup !== "undefined" && GamingSetup !== null && GamingSetup.showBanner
@@ -893,6 +918,7 @@ FocusScope {
                             }
                         }
                         GlassButton {
+                            id: homeOpenGamingSetupButton
                             objectName: "homeOpenGamingSetupButton"
                             compact: true
                             primary: true

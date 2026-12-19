@@ -242,12 +242,12 @@ QVector<Entry> Tracker::sync(const QVector<SessionMatch>& matches, qint64 nowWal
                              const PrefixResolver& prefixFor) {
   const qint64 nowMs = m_elapsedMs();
   QHash<QString, SessionMatch> seen;
-  QSet<qint64> verifiedPids;
+  QSet<qint64> matchedPids;
   seen.reserve(matches.size());
   for (const SessionMatch& match : matches) {
     if (match.pid <= 0 || match.gamePath.isEmpty() || match.emulator.isEmpty()) continue;
     const QString key = keyFor(match);
-    if (match.procStart > 0) verifiedPids.insert(match.pid);
+    matchedPids.insert(match.pid);
     if (!seen.contains(key)) seen.insert(key, match);
   }
 
@@ -302,7 +302,7 @@ QVector<Entry> Tracker::sync(const QVector<SessionMatch>& matches, qint64 nowWal
       }
       ++it;
     } else if (it.value().fromWindowTitle && it.value().missedPolls < kTitleGracePolls &&
-               !verifiedPids.contains(it.value().pid) && ProcFs::processRunning(it.value().pid)) {
+               !matchedPids.contains(it.value().pid) && ProcFs::processRunning(it.value().pid)) {
       Active& session = it.value();
       ++session.missedPolls;
       const qint64 delta = qMax<qint64>(0, nowMs - session.markMs);
