@@ -5433,8 +5433,7 @@ private slots:
     QVERIFY(game.enter(settings, 100).ok);
     QCOMPARE(power.holds, 2);
     // Simulate crash recovery by creating a fresh controller whose ownerAlive reports owner gone.
-    m_ownerAlive = false;
-    GameModeController recovery = controller();
+    GameModeController recovery = controller(false);
     recovery.setPower(&power);
     recovery.setNightLight(&nightLight);
     recovery.setEffects(&effects);
