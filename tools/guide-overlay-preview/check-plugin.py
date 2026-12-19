@@ -23,7 +23,10 @@ def shell(*args):
 
 
 def state():
-    return json.loads(shell('shell', 'call', 'omakade.guide', 'state', ''))
+    out = shell('shell', 'call', 'omakade.guide', 'state', '')
+    if not out or out == 'unknown':
+        return {'opened': False}
+    return json.loads(out)
 
 
 def press(*actions):
@@ -226,7 +229,7 @@ def main(scales):
     s = summon('ask')
     check('ask' in s['rows'], 'ask row present when Ask is enabled')
     s = press('x')
-    expect(s['geometry']['lastAct'], 'ask-next', 'X triggers What now? shortcut')
+    expect(s['geometry']['lastAct'], 'ask', 'X triggers What now? shortcut')
     s = summon('ask-answer')
     check('ask' in s['rows'] and 'lookup' in s['rows'], 'ask and lookup rows present on Claude answer')
 

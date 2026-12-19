@@ -359,11 +359,18 @@ Item {
       && card.y >= 0 && card.y + card.height <= root.overlayHeight
   }
 
+  Timer {
+    id: fitTimer
+    interval: 40
+    repeat: false
+    onTriggered: root.fitZoom()
+  }
+
   function resetFitZoom() {
     var target = Math.max(10, Math.round(root.couchScale * 20))
     root.fitMaxSteps = target
     root.zoomSteps = target
-    Qt.callLater(root.fitZoom)
+    fitTimer.restart()
   }
 
   function setCouchScale(value) {
@@ -390,8 +397,8 @@ Item {
     var next = Math.max(10, Math.min(root.fitMaxSteps, est))
     if (next < root.zoomSteps) {
       root.zoomSteps = next
-      // Re-check even if a one-step drop leaves the rounded height unchanged.
-      Qt.callLater(root.fitZoom)
+      // Wait one frame so nested Columns/Rows polish their implicitHeight before re-checking.
+      fitTimer.restart()
     }
   }
 
@@ -1099,7 +1106,7 @@ Item {
         id: content
         g: root
         bleed: card.contentLeftInset
-        onImplicitHeightChanged: Qt.callLater(root.fitZoom)
+        onImplicitHeightChanged: fitTimer.restart()
         x: card.contentLeftInset
         y: card.contentTopInset
         width: card.width - card.contentLeftInset - card.contentRightInset

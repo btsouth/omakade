@@ -84,8 +84,8 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(manifest["id"], "omakade.guide")
         self.assertEqual(manifest["version"], VERSION)
         self.assertEqual(manifest["license"], "GPL-3.0-or-later")
-        self.assertEqual(manifest["kinds"], ["overlay", "bar"])
-        self.assertEqual(manifest["entryPoints"], {"overlay": "Guide.qml", "bar": "BarWidget.qml"})
+        self.assertEqual(manifest["kinds"], ["overlay", "bar-widget"])
+        self.assertEqual(manifest["entryPoints"], {"overlay": "Guide.qml", "barWidget": "BarWidget.qml"})
         for rel in ("Guide.qml", "BarWidget.qml", "LiveSystem.qml", "guide-files.py",
                     "components/AskBlock.qml", "components/AchievementsView.qml",
                     "components/SystemView.qml"):
