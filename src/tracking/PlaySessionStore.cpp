@@ -423,7 +423,7 @@ bool PlaySessionStore::forceStopSession(qint64 pid, qint64 procStart) {
 QString PlaySessionStore::provenance(const PlaySessionStore* store, const QString& path,
                                      qint64 importedSeconds) {
   const QString imported = importedSeconds < 0
-      ? QStringLiteral("No imported emulator playtime")
+      ? QStringLiteral("No imported playtime")
       : QStringLiteral("Imported from emulator: %1").arg(GameRoles::formatPlaytime(importedSeconds));
   if (!store || !store->m_valid) return imported;
   return imported + QStringLiteral(" · Recorded by Omakade: %1%2")

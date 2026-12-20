@@ -275,6 +275,7 @@ Item {
             GridView.onReused: requestVisibleCover()
 
             GameCard {
+                visible: delegateRoot.index >= 0
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8

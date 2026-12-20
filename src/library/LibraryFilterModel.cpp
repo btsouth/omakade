@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <utility>
 #include <QRandomGenerator>
 #include <QUuid>
@@ -127,14 +128,22 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
 
   clearSelection();
   m_searchCache.clear();
+  auto hadConsoleCardsBefore = std::make_shared<bool>(hasConsoleCards());
   if (source != nullptr) {
-    // Invalidate before Qt asks filterAcceptsRow about the changed or remapped rows.
-    const auto clearCache = [this] { m_searchCache.clear(); };
-    connect(source, &QAbstractItemModel::modelReset, this, clearCache);
-    connect(source, &QAbstractItemModel::rowsInserted, this, clearCache);
-    connect(source, &QAbstractItemModel::rowsRemoved, this, clearCache);
-    connect(source, &QAbstractItemModel::rowsMoved, this, clearCache);
-    connect(source, &QAbstractItemModel::layoutChanged, this, clearCache);
+    // Update cached search keys and system counts BEFORE QSortFilterProxyModel handles the
+    // source signal so filterAcceptsRow sees current counts during Qt's own modelReset /
+    // rowsInserted / rowsRemoved pass, without emitting a redundant layoutChanged() on top of
+    // modelReset (which leaves orphaned ghost delegates in Qt 6 GridView).
+    const auto prepareForSourceChange = [this, hadConsoleCardsBefore] {
+      *hadConsoleCardsBefore = hasConsoleCards();
+      m_searchCache.clear();
+      recountSystems();
+    };
+    connect(source, &QAbstractItemModel::modelReset, this, prepareForSourceChange);
+    connect(source, &QAbstractItemModel::rowsInserted, this, prepareForSourceChange);
+    connect(source, &QAbstractItemModel::rowsRemoved, this, prepareForSourceChange);
+    connect(source, &QAbstractItemModel::rowsMoved, this, prepareForSourceChange);
+    connect(source, &QAbstractItemModel::layoutChanged, this, prepareForSourceChange);
     connect(source, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex& first, const QModelIndex& last, const QList<int>& roles) {
       if (!roles.isEmpty() && !roles.contains(GameRoles::Title) &&
@@ -150,9 +159,31 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
   }
   QSortFilterProxyModel::setSourceModel(source);
   if (source != nullptr) {
-    connect(source, &QAbstractItemModel::modelReset, this, &LibraryFilterModel::rebuildProxy);
-    connect(source, &QAbstractItemModel::rowsInserted, this, &LibraryFilterModel::rebuildProxy);
-    connect(source, &QAbstractItemModel::rowsRemoved, this, &LibraryFilterModel::rebuildProxy);
+    const auto syncAfterSourceChange = [this, hadConsoleCardsBefore](bool rowsDelta) {
+      const bool hadConsoleCards = *hadConsoleCardsBefore;
+      refreshLibrarySources();
+      recountSystems();
+      emit metadataOptionsChanged();
+      if (rowsDelta && (!m_portalSystems.isEmpty() || hadConsoleCards != hasConsoleCards())) {
+        refreshFilteredRows();
+      }
+      if (m_sortMode == SortMode::Size) {
+        if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+          games->requestAllDiskUsage();
+        }
+      }
+      if (hadConsoleCards != hasConsoleCards())
+        emit consoleNavigationChanged();
+    };
+    connect(source, &QAbstractItemModel::modelReset, this, [syncAfterSourceChange] {
+      syncAfterSourceChange(false);
+    });
+    connect(source, &QAbstractItemModel::rowsInserted, this, [syncAfterSourceChange] {
+      syncAfterSourceChange(true);
+    });
+    connect(source, &QAbstractItemModel::rowsRemoved, this, [syncAfterSourceChange] {
+      syncAfterSourceChange(true);
+    });
     connect(source, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex&, const QModelIndex&, const QList<int>& roles) {
       if (roles.isEmpty() || roles.contains(GameRoles::System) ||
