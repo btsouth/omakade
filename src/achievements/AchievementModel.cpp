@@ -128,7 +128,8 @@ bool AchievementModel::acceptsIconUrl(const QUrl& url) {
           host.endsWith(QStringLiteral(".steamstatic.com")) ||
           host == QStringLiteral("media.retroachievements.org") ||
           host == QStringLiteral("images-eds-ssl.xboxlive.com") ||
-          host == QStringLiteral("images-eds.xboxlive.com"));
+          host == QStringLiteral("images-eds.xboxlive.com") ||
+          host == QStringLiteral("shared-static-prod.epicgames.com"));
 }
 
 QUrl AchievementModel::downloadUrl(const QUrl& url) {
@@ -229,7 +230,8 @@ void AchievementModel::load(const QString& appId) {
       confirmedEmpty = m_total == 0 &&
                        (summarySource == QStringLiteral("steam-web") ||
                         summarySource == QStringLiteral("retroachievements") ||
-                        summarySource == QStringLiteral("xbox"));
+                        summarySource == QStringLiteral("xbox") ||
+                        summarySource == QStringLiteral("epic"));
     }
 
     QSqlQuery query(m_database);
@@ -263,6 +265,8 @@ void AchievementModel::load(const QString& appId) {
                        ? QStringLiteral("This game has no RetroAchievements.")
                    : summarySource == QStringLiteral("xbox")
                        ? QStringLiteral("This game has no Xbox achievements.")
+                   : summarySource == QStringLiteral("epic")
+                       ? QStringLiteral("This game has no Epic achievements.")
                        : QStringLiteral("This game has no Steam achievements.");
   } else if (m_total == 0) {
     m_statusText = QStringLiteral("No achievement data is cached yet.");

@@ -410,6 +410,7 @@ artwork and launching work without any of them.
 | SteamGridDB Portrait Covers | Portrait covers for games without one | A SteamGridDB API key |
 | Steam Library Information | Uninstalled owned games, account playtime, and achievement rarity | Your Steam ID and a Steam Web API key |
 | RetroAchievements | Achievement progress for supported cartridge systems | Your RetroAchievements username and Web API key |
+| Epic Games Achievements | Achievements for games from Epic's Linux launcher | An Epic account; you sign in once on Epic's website |
 | Ratings and Game Information · IGDB | Critic scores, play time estimates and game matching | A Twitch developer client ID and secret |
 | RomM Library | Games from a RomM server; see [RomM](#romm) | A RomM Client API Token |
 
@@ -430,6 +431,15 @@ Achievements appear on a game's details page, on its card and in the
   the Microsoft account it is signed in to.
 - **RetroAchievements** match your ROMs by hash on this computer, then load your
   progress for the matched game. Disc-based systems are not matched yet.
+- **Epic** achievements for games from Epic's Linux launcher come from your Epic
+  account. Open **Settings → Connections → Epic Games Achievements**, select **Open Epic
+  Sign-In**, sign in on Epic's website, and paste the `authorizationCode` value the page
+  shows into the field, then select **Sign In**. The code works once and only for a few
+  minutes. Omakade keeps the sign-in in Secret Service and refreshes it on its own; it
+  never reads the Epic launcher's own sign-in. **Sign Out of Epic** deletes the stored
+  sign-in and the cached Epic achievements. This uses Epic's unofficial endpoints, the
+  same ones Legendary and Heroic use, so it can stop working if Epic changes them. Many
+  Epic games have no Epic achievements; their page says so.
 
 
 ## Back up your library

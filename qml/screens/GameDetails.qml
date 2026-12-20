@@ -165,9 +165,12 @@ Item {
     Component.onCompleted: Qt.callLater(loadIgdbInsights)
     readonly property bool achievementSourceIsRetroArch: selectedInstallation.source === "RetroArch"
     readonly property bool achievementSourceIsXbox: selectedInstallation.source === "Xodus Nexus"
+    readonly property bool achievementSourceIsEpic: selectedInstallation.source === "Epic Games"
     readonly property var achievementAccount: achievementSourceIsRetroArch ? RetroAchievements
                                               : achievementSourceIsXbox
                                                 ? (typeof XboxAchievements !== "undefined" ? XboxAchievements : null)
+                                              : achievementSourceIsEpic
+                                                ? (typeof EpicAchievements !== "undefined" ? EpicAchievements : null)
                                                 : SteamAccount
     readonly property int displayedAchievementTotal: Achievements.total > 0
                                                        ? Achievements.total
@@ -1633,6 +1636,7 @@ Item {
                     visible: root.selectedInstallation.source === "Steam"
                              || root.selectedInstallation.source === "RetroArch"
                              || root.achievementSourceIsXbox
+                             || (root.achievementSourceIsEpic && root.achievementAccount !== null)
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1681,6 +1685,7 @@ Item {
                     visible: root.selectedInstallation.source === "Steam"
                              || root.selectedInstallation.source === "RetroArch"
                              || root.achievementSourceIsXbox
+                             || (root.achievementSourceIsEpic && root.achievementAccount !== null)
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1730,8 +1735,10 @@ Item {
                                   ? (root.achievementAccount.busy ? "REFRESHING"
                                      : root.achievementSourceIsRetroArch ? "REFRESH RETROACHIEVEMENTS"
                                      : root.achievementSourceIsXbox ? "REFRESH XBOX"
+                                     : root.achievementSourceIsEpic ? "REFRESH EPIC"
                                      : "REFRESH STEAM")
                                   : root.achievementSourceIsRetroArch ? "CONNECT RETROACHIEVEMENTS"
+                                  : root.achievementSourceIsEpic ? "SIGN IN TO EPIC"
                                                                        : "CONNECT STEAM"
                             enabled: !root.achievementAccount || !root.achievementAccount.busy
                             onClicked: {
@@ -1793,7 +1800,8 @@ Item {
                                 Layout.fillWidth: true
                                 displayScale: root.uiScale
                                 sourceLabel: root.achievementSourceIsRetroArch ? "RETROACHIEVEMENTS"
-                                             : root.achievementSourceIsXbox ? "XBOX" : "STEAM"
+                                             : root.achievementSourceIsXbox ? "XBOX"
+                                             : root.achievementSourceIsEpic ? "EPIC" : "STEAM"
                             }
                         }
                     }

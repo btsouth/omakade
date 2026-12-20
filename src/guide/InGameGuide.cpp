@@ -3,6 +3,7 @@
 #include "guide/GuideAnr.h"
 #include "launch/RetroArchHome.h"
 #include "sources/steam/ValveKeyValues.h"
+#include "tracking/EpicGames.h"
 #include "tracking/HyprlandEval.h"
 #include "tracking/PlaySessionStore.h"
 #include "tracking/ProcFs.h"
@@ -72,7 +73,8 @@ bool acceptsAchievementIconUrl(const QUrl& url) {
           host.endsWith(QStringLiteral(".steamstatic.com")) ||
           host == QStringLiteral("media.retroachievements.org") ||
           host == QStringLiteral("images-eds-ssl.xboxlive.com") ||
-          host == QStringLiteral("images-eds.xboxlive.com"));
+          host == QStringLiteral("images-eds.xboxlive.com") ||
+          host == QStringLiteral("shared-static-prod.epicgames.com"));
 }
 
 QStringList discoverSteamRoots() {
@@ -369,13 +371,15 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& appId, co
 }
 
 // Where the running game's achievements are cached: Steam by app ID, RetroAchievements by
-// the library's game ID, and Xbox under the key XodusAchievementsService writes.
+// the library's game ID, and Xbox and Epic under the keys their services write.
 static QString achievementKey(const QString& source, const QVariantMap& metadata) {
   const auto id = metadata.value("appId").toString();
   if (source == QStringLiteral("Xodus Nexus")) {
     static const QRegularExpression validXodusId(QStringLiteral("^[a-f0-9]{16}$"));
     return validXodusId.match(id).hasMatch() ? QStringLiteral("xodus:") + id : QString{};
   }
+  if (source == EpicGames::kSource)
+    return EpicGames::validId(id) ? QStringLiteral("epic:") + id : QString{};
   if (source == QStringLiteral("RetroArch")) return id;
   return GuideArt::appId(source, metadata);
 }

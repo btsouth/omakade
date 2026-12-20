@@ -1558,6 +1558,96 @@ import "Counts.js" as Counts
                     wrapMode: Text.Wrap
                 }
                 }
+                ConnectionButton {
+                    objectName: "epicConnectionButton"
+                    text: settingsOverlay.connectionLabel("EPIC GAMES ACHIEVEMENTS",
+                                                          typeof EpicAchievements !== "undefined" && EpicAchievements !== null
+                                                          && EpicAchievements.hasApiKey,
+                                                          typeof EpicAchievements !== "undefined" && EpicAchievements !== null
+                                                          ? EpicAchievements.state : "")
+                    selected: settingsOverlay.connection === 4
+                    onClicked: { settingsOverlay.connection = settingsOverlay.connection === 4 ? -1 : 4; settingsOverlay.pageChanged() }
+                }
+                ColumnLayout { id: epicConnection; Layout.fillWidth: true; spacing: 12; visible: settingsOverlay.connection === 4
+                readonly property var epic: typeof EpicAchievements !== "undefined" ? EpicAchievements : null
+                Text {
+                    Layout.fillWidth: true
+                    text: epicConnection.epic ? epicConnection.epic.statusText : "Epic achievements are unavailable in demo mode."
+                    color: epicConnection.epic && (epicConnection.epic.state === "invalid-key"
+                                           || epicConnection.epic.state === "secret-service"
+                                           || epicConnection.epic.state === "rate-limited")
+                           ? Theme.yellow : Theme.mutedText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: "Shows achievements for games from Epic's Linux launcher. Select Open Epic Sign-In, sign in on Epic's website, then paste the authorizationCode the page shows. Omakade keeps the sign-in in Secret Service and never reads the Epic launcher's own. This uses the same unofficial Epic endpoints as Legendary and Heroic, so it can stop working if Epic changes them."
+                    color: Theme.mutedText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                    wrapMode: Text.Wrap
+                }
+                GlassButton {
+                    compact: true
+                    visible: epicConnection.epic !== null && !epicConnection.epic.hasApiKey
+                    text: "OPEN EPIC SIGN-IN"
+                    onClicked: Qt.openUrlExternally(EpicAchievements.loginUrl)
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: epicConnection.epic !== null && !epicConnection.epic.hasApiKey
+                    enabled: epicConnection.epic !== null && !epicConnection.epic.busy
+                    TextField {
+                        id: epicCodeField
+                        property bool controllerNavigation: host.couchMode || (Controller !== null && Controller.driving)
+                        Layout.fillWidth: true
+                        placeholderText: "Epic authorization code"
+                        Accessible.name: "Epic authorization code"
+                        color: Theme.foreground
+                        placeholderTextColor: Theme.mutedText
+                        echoMode: TextInput.Password
+                        font.family: Theme.fontFamily
+
+                        function acceptInput(event) {
+                            host.handleCouchTextEntry(event, epicCodeField, "EPIC AUTHORIZATION CODE", true,
+                                                      epicCodeField.placeholderText)
+                        }
+                        function controllerAccept() { acceptInput({ modifiers: Qt.NoModifier, accepted: false }) }
+                        Keys.onReturnPressed: event => acceptInput(event)
+                        Keys.onEnterPressed: event => acceptInput(event)
+                        background: Rectangle {
+                            radius: Math.max(5, Theme.cornerRadius)
+                            color: Qt.alpha(Theme.foreground, 0.045)
+                            border.width: 1
+                            border.color: Qt.alpha(Theme.foreground, 0.15)
+
+                            FocusRing { shown: epicCodeField.activeFocus }
+                        }
+
+                        rightPadding: epicCodeFieldClear.visible ? epicCodeFieldClear.reservedWidth : 12
+                        property Item controllerRightTarget: epicCodeFieldClear.visible ? epicCodeFieldClear : null
+                        FieldClearButton { id: epicCodeFieldClear; field: epicCodeField }
+                    }
+                    GlassButton {
+                        compact: true
+                        text: "SIGN IN"
+                        enabled: epicCodeField.text.length > 0
+                        onClicked: {
+                            EpicAchievements.signIn(epicCodeField.text)
+                            epicCodeField.clear()
+                        }
+                    }
+                }
+                GlassButton {
+                    compact: true
+                    visible: epicConnection.epic !== null && epicConnection.epic.hasApiKey
+                    enabled: epicConnection.epic !== null && !epicConnection.epic.busy
+                    text: "SIGN OUT OF EPIC"
+                    onClicked: EpicAchievements.signOut()
+                }
+                }
                 ConnectionButton { text: settingsOverlay.connectionLabel("RATINGS AND GAME INFORMATION · IGDB", Insights && Insights.configured, ""); selected: settingsOverlay.connection === 2; onClicked: { settingsOverlay.connection = settingsOverlay.connection === 2 ? -1 : 2; settingsOverlay.pageChanged() } }
                 ColumnLayout { Layout.fillWidth: true; spacing: 12; visible: settingsOverlay.connection === 2
                 Text {

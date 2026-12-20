@@ -1026,6 +1026,14 @@ ApplicationWindow {
             if (Insights) {
                 Insights.loadSteam("")
             }
+        } else if (!DemoMode && selectedInstallation.source === "Epic Games") {
+            Achievements.load("epic:" + selectedInstallation.appId)
+            if (EpicAchievements) {
+                EpicAchievements.refreshAchievementsIfStale(selectedInstallation.appId)
+            }
+            if (Insights) {
+                Insights.loadSteam("")
+            }
         } else {
             Achievements.load("")
             if (Insights) {
@@ -2065,6 +2073,14 @@ ApplicationWindow {
             Achievements.load("xodus:" + installation.appId)
             if (XboxAchievements) {
                 XboxAchievements.refreshAchievementsIfStale(installation.appId)
+            }
+            if (Insights) {
+                Insights.loadSteam("")
+            }
+        } else if (!DemoMode && installation.source === "Epic Games") {
+            Achievements.load("epic:" + installation.appId)
+            if (EpicAchievements) {
+                EpicAchievements.refreshAchievementsIfStale(installation.appId)
             }
             if (Insights) {
                 Insights.loadSteam("")
@@ -3271,7 +3287,13 @@ ApplicationWindow {
                     root.showToast("Original cover restored")
                 }
             }
-            onConnectRequested: { root.loadSettingsPanel().section = 2; root.diagnosticsOpen = true }
+            onConnectRequested: {
+                const settings = root.loadSettingsPanel()
+                settings.section = 2
+                // Epic's sign-in steps are in its own connection, so open it.
+                if (root.selectedInstallation.source === "Epic Games") settings.connection = 4
+                root.diagnosticsOpen = true
+            }
             onHiddenRequested: {
                 Library.toggleHidden(root.selectedIndex)
                 root.closeDetails()
