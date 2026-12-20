@@ -27,11 +27,54 @@ struct Choices {
   QString gamemode;
   QString mangohud;
   QString gamescope;
+  int gamescopeWidth = 0;
+  int gamescopeHeight = 0;
+  QString gamescopeScaler;
+  QString gamescopeFilter;
+  int gamescopeSharpness = -1;
+  int gamescopeFpsLimit = 0;
+  bool gamescopeVrr = false;
+  bool gamescopeHdr = false;
+  QStringList customArgs;
+  QList<QPair<QString, QString>> customEnv;
+  QString protonRunner;
+
+  [[nodiscard]] bool hasAdvancedGamescope() const {
+    return gamescopeWidth > 0 || gamescopeHeight > 0 || !gamescopeScaler.isEmpty() ||
+           !gamescopeFilter.isEmpty() || gamescopeSharpness >= 0 || gamescopeFpsLimit > 0 ||
+           gamescopeVrr || gamescopeHdr;
+  }
+  [[nodiscard]] bool hasLaunchOverrides() const {
+    return !customArgs.isEmpty() || !customEnv.isEmpty() || !protonRunner.isEmpty();
+  }
   [[nodiscard]] bool isDefault() const {
-    return gamemode.isEmpty() && mangohud.isEmpty() && gamescope.isEmpty();
+    return gamemode.isEmpty() && mangohud.isEmpty() && gamescope.isEmpty() &&
+           !hasAdvancedGamescope() && !hasLaunchOverrides();
   }
 };
 [[nodiscard]] bool validChoice(const QString& value);
+[[nodiscard]] bool validScaler(const QString& value);
+[[nodiscard]] bool validFilter(const QString& value);
+[[nodiscard]] bool validEnvKey(const QString& key);
+[[nodiscard]] bool validProtonRunnerName(const QString& name);
+[[nodiscard]] bool isDangerousEnvKey(const QString& key);
+[[nodiscard]] bool isSensitiveEnvKey(const QString& key);
+
+[[nodiscard]] QStringList parseCustomArgsJson(const QString& json, bool* ok = nullptr);
+[[nodiscard]] QString serializeCustomArgsJson(const QStringList& args);
+[[nodiscard]] QList<QPair<QString, QString>> parseCustomEnvJson(const QString& json,
+                                                                bool* ok = nullptr);
+[[nodiscard]] QString serializeCustomEnvJson(const QList<QPair<QString, QString>>& env,
+                                             bool redactSensitive = false,
+                                             int* redactedCount = nullptr);
+
+struct ProtonRunner {
+  QString name;
+  QString path;
+};
+[[nodiscard]] QVector<ProtonRunner> discoveredProtonRunners(const QStringList& searchRoots = {});
+[[nodiscard]] QString resolveProtonRunner(const QString& name,
+                                          const QStringList& searchRoots = {});
 
 struct Installed {
   bool gamemode = false;
@@ -46,6 +89,17 @@ struct Plan {
   bool gamemode = false;
   bool overlay = false;
   bool gamescope = false;
+  int gamescopeWidth = 0;
+  int gamescopeHeight = 0;
+  QString gamescopeScaler;
+  QString gamescopeFilter;
+  int gamescopeSharpness = -1;
+  int gamescopeFpsLimit = 0;
+  bool gamescopeVrr = false;
+  bool gamescopeHdr = false;
+  QStringList customArgs;
+  QList<QPair<QString, QString>> customEnv;
+  QString protonRunner;
 };
 // A game's own choice wins over the default. Gamescope has no default: it is only used for
 // a game set to use it. A tool that is not installed is never used.
@@ -57,6 +111,7 @@ struct Display {
   int width = 0;
   int height = 0;
   int refresh = 0;
+  bool hdrCapable = false;
   [[nodiscard]] bool valid() const { return width > 0 && height > 0; }
 };
 // From `hyprctl -j monitors`: the named output, or the focused one when no name is given.
@@ -75,9 +130,11 @@ struct Wrapped {
                            const Plan& plan, const QList<QPair<QString, QString>>& mango,
                            const Display& display = {}, const QString& statsPath = {});
 
-// The line for Steam's launch options with the installed tools, or empty when neither
-// GameMode nor MangoHud is installed.
-[[nodiscard]] QString steamLaunchOptions(const Installed& tools);
+// The line for Steam's launch options. When choices are default, emits installed tools
+// (`gamemoderun mangohud %command%`); otherwise reflects the game's custom tools, Gamescope
+// flags, environment variables, and extra arguments.
+[[nodiscard]] QString steamLaunchOptions(const Installed& tools, const Choices& choices = {},
+                                         const Display& display = {});
 
 // Where Gamescope writes the frame rate the guide reads, one file per launch.
 [[nodiscard]] QString statsDirectory();

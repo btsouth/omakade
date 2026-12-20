@@ -2603,7 +2603,7 @@ private slots:
   // A newer Omakade's record is valid there, so an older build keeps it and says why.
   void newerStateIsKeptForTheVersionThatWroteIt() {
     deskAndTv(true);
-    const QByteArray newer = R"({"version": 3, "phase": "active"})";
+    const QByteArray newer = R"({"version": 4, "phase": "active"})";
     QFile file(statePath());
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write(newer);
@@ -5305,6 +5305,196 @@ private slots:
     QCOMPARE(fixture->requests.at(0), QByteArrayLiteral("j/monitors all"));
     QCOMPARE(fixture->requests.at(1), QByteArrayLiteral("/eval return 1"));
     QCOMPARE(fixture->requests.at(2), QByteArrayLiteral("/dispatch noop"));
+  }
+
+  void systemGameModePowerNightLightEffectsAndRecovery() {
+    struct FakePower final : public GameModePower {
+      bool isAvailable = true;
+      bool onAc = true;
+      int holds = 0;
+      int releases = 0;
+      GameModePowerHold activeHold;
+      bool available() override { return isAvailable; }
+      bool onAcPower(bool* ac, QString*) override {
+        *ac = onAc;
+        return true;
+      }
+      bool holdPerformance(GameModePowerHold* hold, QString*) override {
+        ++holds;
+        activeHold = {99123, 55500};
+        *hold = activeHold;
+        return true;
+      }
+      bool releaseHold(const GameModePowerHold& hold, QString*) override {
+        if (hold.pid == activeHold.pid && hold.procStart == activeHold.procStart) {
+          ++releases;
+          activeHold = {};
+          return true;
+        }
+        return false;
+      }
+    };
+    struct FakeNightLight final : public GameModeNightLight {
+      bool isAvailable = true;
+      bool enabled = true;
+      int temp = 4200;
+      int disables = 0;
+      int restores = 0;
+      int restoredTemp = 0;
+      bool available() override { return isAvailable; }
+      GameModeNightLightState state(QString*) override { return {true, enabled, temp}; }
+      bool disable(QString*) override {
+        ++disables;
+        enabled = false;
+        return true;
+      }
+      bool restoreTemperature(int t, QString*) override {
+        ++restores;
+        restoredTemp = t;
+        enabled = true;
+        temp = t;
+        return true;
+      }
+    };
+    struct FakeEffects final : public GameModeEffects {
+      bool isAvailable = true;
+      QHash<QString, int> opts{
+          {QStringLiteral("misc:vrr"), 0},
+          {QStringLiteral("decoration:blur:enabled"), 1},
+          {QStringLiteral("animations:enabled"), 1},
+      };
+      int setCalls = 0;
+      bool available() override { return isAvailable; }
+      bool readOption(const QString& option, int* value, QString*) override {
+        if (!opts.contains(option)) return false;
+        *value = opts.value(option);
+        return true;
+      }
+      bool setOption(const QString& option, int value, QString*) override {
+        ++setCalls;
+        opts.insert(option, value);
+        return true;
+      }
+    };
+
+    // 1. AC power: holds performance, pauses night light, enables VRR + disables blur/animations,
+    // writes journal v3, and restores cleanly on exit while respecting user mid-session overrides.
+    deskAndTv(true);
+    FakePower power;
+    FakeNightLight nightLight;
+    FakeEffects effects;
+    GameModeController game = controller();
+    game.setPower(&power);
+    game.setNightLight(&nightLight);
+    game.setEffects(&effects);
+
+    GameModeSettings settings = tvSettings();
+    settings.performanceProfile = true;
+    settings.performanceProfileOnBattery = false;
+    settings.pauseNightLight = true;
+    settings.enableVrr = true;
+    settings.disableEffects = true;
+
+    QVERIFY(game.enter(settings, 100).ok);
+    QCOMPARE(power.holds, 1);
+    QCOMPARE(nightLight.disables, 1);
+    QCOMPARE(effects.opts.value(QStringLiteral("misc:vrr")), 2);
+    QCOMPARE(effects.opts.value(QStringLiteral("decoration:blur:enabled")), 0);
+    QCOMPARE(effects.opts.value(QStringLiteral("animations:enabled")), 0);
+
+    // Simulate user re-enabling blur mid-session: exit must NOT overwrite user's choice back to 1
+    // (or rather, if user set misc:vrr to 1 mid-session, exit must keep 1, not restore 0).
+    effects.opts.insert(QStringLiteral("misc:vrr"), 1);
+    // Simulate scheduled hyprsunset re-enabling night light mid-session: exit must leave it alone.
+    nightLight.enabled = true;
+    nightLight.temp = 3500;
+
+    QVERIFY(game.exit(100).ok);
+    QCOMPARE(power.releases, 1);
+    QCOMPARE(nightLight.restores, 0);
+    QCOMPARE(nightLight.temp, 3500);
+    QCOMPARE(effects.opts.value(QStringLiteral("misc:vrr")), 1);
+    QCOMPARE(effects.opts.value(QStringLiteral("decoration:blur:enabled")), 1);
+    QCOMPARE(effects.opts.value(QStringLiteral("animations:enabled")), 1);
+
+    // 2. Battery power without opt-in skips performance hold; night light unchanged restores cleanly.
+    power.onAc = false;
+    nightLight.enabled = true;
+    nightLight.temp = 4500;
+    QVERIFY(game.enter(settings, 100).ok);
+    QCOMPARE(power.holds, 1); // unchanged: no hold on battery by default
+    QCOMPARE(nightLight.disables, 2);
+    QVERIFY(game.exit(100).ok);
+    QCOMPARE(nightLight.restores, 1);
+    QCOMPARE(nightLight.restoredTemp, 4500);
+
+    // 3. Battery power WITH opt-in acquires performance hold and crash recovery releases it.
+    settings.performanceProfileOnBattery = true;
+    QVERIFY(game.enter(settings, 100).ok);
+    QCOMPARE(power.holds, 2);
+    // Simulate crash recovery by creating a fresh controller whose ownerAlive reports owner gone.
+    GameModeController recovery = controller(false);
+    recovery.setPower(&power);
+    recovery.setNightLight(&nightLight);
+    recovery.setEffects(&effects);
+    QVERIFY(recovery.recover().ok);
+    QCOMPARE(power.releases, 2);
+    QCOMPARE(nightLight.restores, 2);
+
+    // 3b. Mid-session AC unplug releases an AC-only hold, and plugging back in re-acquires it.
+    GameModeController livePower = controller();
+    livePower.setPower(&power);
+    livePower.setNightLight(&nightLight);
+    livePower.setEffects(&effects);
+    settings.performanceProfileOnBattery = false;
+    power.onAc = true;
+    QVERIFY(livePower.enter(settings, 100).ok);
+    QCOMPARE(power.holds, 3);
+    power.onAc = false;
+    livePower.syncPowerHold(settings);
+    QCOMPARE(power.releases, 3);
+    power.onAc = true;
+    livePower.syncPowerHold(settings);
+    QCOMPARE(power.holds, 4);
+    QVERIFY(livePower.exit(100).ok);
+    QCOMPARE(power.releases, 4);
+
+    // 4. Static parser checks for sysfs AC, nightlight JSON, and Hyprland getoption JSON.
+    QTemporaryDir sysfs;
+    QVERIFY(QDir().mkpath(sysfs.filePath("BAT0")));
+    QVERIFY(QDir().mkpath(sysfs.filePath("AC0")));
+    {
+      QFile f(sysfs.filePath("BAT0/type"));
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("Battery\n");
+    }
+    {
+      QFile f(sysfs.filePath("AC0/type"));
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("Mains\n");
+    }
+    {
+      QFile f(sysfs.filePath("AC0/online"));
+      QVERIFY(f.open(QIODevice::WriteOnly));
+      f.write("0\n");
+    }
+    QCOMPARE(PowerProfilesGameModePower::parseOnAcFromSysfs(sysfs.path()), false);
+    {
+      QFile f(sysfs.filePath("AC0/online"));
+      QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      f.write("1\n");
+    }
+    QCOMPARE(PowerProfilesGameModePower::parseOnAcFromSysfs(sysfs.path()), true);
+
+    const auto nl = OmarchyGameModeNightLight::parseStatus(
+        R"({"enabled":true,"temperature":4000})");
+    QVERIFY(nl.known);
+    QVERIFY(nl.enabled);
+    QCOMPARE(nl.temperature, 4000);
+
+    int parsedInt = -1;
+    QVERIFY(HyprlandGameModeEffects::parseOptionInt(R"({"option":"misc:vrr","int":2})", &parsedInt));
+    QCOMPARE(parsedInt, 2);
   }
 };
 

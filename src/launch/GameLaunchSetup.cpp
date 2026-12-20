@@ -156,14 +156,47 @@ void GameLauncher::setSetupDatabase(const QString& path) {
     setError("Could not initialize launch settings.");
     return;
   }
-  // Each game's own GameMode, MangoHud overlay and Gamescope choices. The same table is in
-  // library backups (BackupDatabase), so its columns must stay in step with that schema.
+  // Each game's own GameMode, MangoHud overlay, Gamescope, and launch override choices.
+  // The same table is in library backups (BackupDatabase), so its columns must stay in step.
   if (!q.exec("CREATE TABLE IF NOT EXISTS launch_tools (source TEXT NOT NULL, runner TEXT NOT "
               "NULL, app_id TEXT NOT NULL, gamemode TEXT NOT NULL DEFAULT '', mangohud TEXT NOT "
-              "NULL DEFAULT '', gamescope TEXT NOT NULL DEFAULT '', PRIMARY "
-              "KEY(source,runner,app_id))")) {
+              "NULL DEFAULT '', gamescope TEXT NOT NULL DEFAULT '', "
+              "gamescope_width INTEGER NOT NULL DEFAULT 0, "
+              "gamescope_height INTEGER NOT NULL DEFAULT 0, "
+              "gamescope_scaler TEXT NOT NULL DEFAULT '', "
+              "gamescope_filter TEXT NOT NULL DEFAULT '', "
+              "gamescope_sharpness INTEGER NOT NULL DEFAULT -1, "
+              "gamescope_fps_limit INTEGER NOT NULL DEFAULT 0, "
+              "gamescope_vrr INTEGER NOT NULL DEFAULT 0, "
+              "gamescope_hdr INTEGER NOT NULL DEFAULT 0, "
+              "custom_args_json TEXT NOT NULL DEFAULT '', "
+              "custom_env_json TEXT NOT NULL DEFAULT '', "
+              "proton_runner TEXT NOT NULL DEFAULT '', "
+              "PRIMARY KEY(source,runner,app_id))")) {
     setError("Could not initialize launch settings.");
     return;
+  }
+  const QList<QPair<QString, QString>> launchToolMigrations{
+      {QStringLiteral("gamescope_width"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_height"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_scaler"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("gamescope_filter"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("gamescope_sharpness"), QStringLiteral("INTEGER NOT NULL DEFAULT -1")},
+      {QStringLiteral("gamescope_fps_limit"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_vrr"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("gamescope_hdr"), QStringLiteral("INTEGER NOT NULL DEFAULT 0")},
+      {QStringLiteral("custom_args_json"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("custom_env_json"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+      {QStringLiteral("proton_runner"), QStringLiteral("TEXT NOT NULL DEFAULT ''")},
+  };
+  QSet<QString> existingCols;
+  if (q.exec(QStringLiteral("PRAGMA table_info(launch_tools)"))) {
+    while (q.next()) existingCols.insert(q.value(1).toString());
+  }
+  for (const auto& [col, spec] : launchToolMigrations) {
+    if (!existingCols.contains(col)) {
+      q.exec(QStringLiteral("ALTER TABLE launch_tools ADD COLUMN %1 %2").arg(col, spec));
+    }
   }
   if (!q.exec("SELECT game_key,mode,core,flatpak,path FROM launch_setups"))
     return;
@@ -552,24 +585,70 @@ GamingTools::Choices GameLauncher::toolChoices(const QString& key) const {
   if (parts.size() != 3 || !m_setupDatabase.isOpen())
     return {};
   QSqlQuery q(m_setupDatabase);
-  q.prepare("SELECT gamemode,mangohud,gamescope FROM launch_tools WHERE source=? AND runner=? "
-            "AND app_id=?");
+  q.prepare("SELECT gamemode,mangohud,gamescope,gamescope_width,gamescope_height,"
+            "gamescope_scaler,gamescope_filter,gamescope_sharpness,gamescope_fps_limit,"
+            "gamescope_vrr,gamescope_hdr,custom_args_json,custom_env_json,proton_runner "
+            "FROM launch_tools WHERE source=? AND runner=? AND app_id=?");
   for (const auto& part : parts)
     q.addBindValue(part.isNull() ? QString("") : part);
   if (!q.exec() || !q.next())
     return {};
-  GamingTools::Choices choices{q.value(0).toString(), q.value(1).toString(), q.value(2).toString()};
+  GamingTools::Choices choices;
+  choices.gamemode = q.value(0).toString();
+  choices.mangohud = q.value(1).toString();
+  choices.gamescope = q.value(2).toString();
+  choices.gamescopeWidth = q.value(3).toInt();
+  choices.gamescopeHeight = q.value(4).toInt();
+  choices.gamescopeScaler = q.value(5).toString();
+  choices.gamescopeFilter = q.value(6).toString();
+  choices.gamescopeSharpness = q.value(7).toInt();
+  choices.gamescopeFpsLimit = q.value(8).toInt();
+  choices.gamescopeVrr = q.value(9).toInt() != 0;
+  choices.gamescopeHdr = q.value(10).toInt() != 0;
+  choices.customArgs = GamingTools::parseCustomArgsJson(q.value(11).toString());
+  choices.customEnv = GamingTools::parseCustomEnvJson(q.value(12).toString());
+  choices.protonRunner = q.value(13).toString();
   // A value this version does not know follows the default.
   for (QString* value : {&choices.gamemode, &choices.mangohud, &choices.gamescope})
     if (!GamingTools::validChoice(*value))
       value->clear();
+  if (!GamingTools::validScaler(choices.gamescopeScaler)) choices.gamescopeScaler.clear();
+  if (!GamingTools::validFilter(choices.gamescopeFilter)) choices.gamescopeFilter.clear();
+  if (choices.gamescopeSharpness < 0 || choices.gamescopeSharpness > 20)
+    choices.gamescopeSharpness = -1;
+  if (choices.gamescopeFpsLimit < 0 || choices.gamescopeFpsLimit > 1000)
+    choices.gamescopeFpsLimit = 0;
+  if (!GamingTools::validProtonRunnerName(choices.protonRunner)) choices.protonRunner.clear();
   return choices;
 }
 QVariantMap GameLauncher::gamingTools(const QVariantMap& i) const {
   const auto source = i.value("source").toString();
+  const auto runner = i.value("runner").toString();
   const auto scope = GamingTools::scope(source);
   const auto tools = GamingTools::installed();
   const auto choices = toolChoices(setupKey(i));
+  const QString output = m_displayOutput ? m_displayOutput() : QString();
+  const GamingTools::Display display =
+      m_monitorsReader ? GamingTools::display(m_monitorsReader(), output) : GamingTools::Display{};
+
+  QVariantList envList;
+  QStringList dangerousEnvKeys;
+  for (const auto& [key, val] : choices.customEnv) {
+    envList.append(QVariantMap{{"key", key},
+                               {"value", val},
+                               {"dangerous", GamingTools::isDangerousEnvKey(key)},
+                               {"sensitive", GamingTools::isSensitiveEnvKey(key)}});
+    if (GamingTools::isDangerousEnvKey(key)) dangerousEnvKeys.append(key);
+  }
+
+  const bool supportsProtonPicker =
+      source == QLatin1String("GOG") ||
+      (source == QLatin1String("Battle.net") && runner == QLatin1String("proton"));
+  QStringList protonRunners;
+  if (supportsProtonPicker) {
+    for (const auto& pr : GamingTools::discoveredProtonRunners()) protonRunners.append(pr.name);
+  }
+
   return {{"scope", scope == GamingTools::Scope::Omakade  ? "omakade"
                     : scope == GamingTools::Scope::Steam  ? "steam"
                     : scope == GamingTools::Scope::None   ? "none"
@@ -579,30 +658,158 @@ QVariantMap GameLauncher::gamingTools(const QVariantMap& i) const {
           {"gamemode", choices.gamemode},
           {"mangohud", choices.mangohud},
           {"gamescope", choices.gamescope},
+          {"gamescopeWidth", choices.gamescopeWidth},
+          {"gamescopeHeight", choices.gamescopeHeight},
+          {"gamescopeScaler", choices.gamescopeScaler},
+          {"gamescopeFilter", choices.gamescopeFilter},
+          {"gamescopeSharpness", choices.gamescopeSharpness},
+          {"gamescopeFpsLimit", choices.gamescopeFpsLimit},
+          {"gamescopeVrr", choices.gamescopeVrr},
+          {"gamescopeHdr", choices.gamescopeHdr},
+          {"hdrCapable", display.hdrCapable},
+          {"customArgs", choices.customArgs},
+          {"customEnv", envList},
+          {"dangerousEnvKeys", dangerousEnvKeys},
+          {"protonRunner", choices.protonRunner},
+          {"supportsProtonPicker", supportsProtonPicker},
+          {"protonRunners", protonRunners},
           {"gamemodeInstalled", tools.gamemode},
           {"mangohudInstalled", tools.mangohud},
           {"gamescopeInstalled", tools.gamescope},
-          {"steamLaunchOptions", GamingTools::steamLaunchOptions(tools)}};
+          {"steamLaunchOptions", GamingTools::steamLaunchOptions(tools, choices, display)}};
 }
 bool GameLauncher::saveGamingTools(const QVariantMap& i, const QString& gamemode,
                                    const QString& mangohud, const QString& gamescope) {
-  // Gamescope has no default to follow, so "off" and no choice are the same.
-  const GamingTools::Choices choices{gamemode, mangohud,
-                                     gamescope == "on" ? QStringLiteral("on") : QString()};
+  // Keep existing advanced fields untouched when saving the 3 core toggles.
+  const GamingTools::Choices current = toolChoices(setupKey(i));
+  QVariantMap options{
+      {"gamemode", gamemode},
+      {"mangohud", mangohud},
+      {"gamescope", gamescope},
+      {"gamescopeWidth", current.gamescopeWidth},
+      {"gamescopeHeight", current.gamescopeHeight},
+      {"gamescopeScaler", current.gamescopeScaler},
+      {"gamescopeFilter", current.gamescopeFilter},
+      {"gamescopeSharpness", current.gamescopeSharpness},
+      {"gamescopeFpsLimit", current.gamescopeFpsLimit},
+      {"gamescopeVrr", current.gamescopeVrr},
+      {"gamescopeHdr", current.gamescopeHdr},
+      {"customArgs", current.customArgs},
+      {"customEnvJson", GamingTools::serializeCustomEnvJson(current.customEnv)},
+      {"protonRunner", current.protonRunner},
+  };
+  return saveGamingToolsAdvanced(i, options);
+}
+bool GameLauncher::saveGamingToolsAdvanced(const QVariantMap& i, const QVariantMap& options) {
+  const auto scope = GamingTools::scope(i.value("source").toString());
   if (i.value("appId").toString().isEmpty() ||
-      GamingTools::scope(i.value("source").toString()) != GamingTools::Scope::Omakade ||
-      !GamingTools::validChoice(gamemode) || !GamingTools::validChoice(mangohud) ||
+      (scope != GamingTools::Scope::Omakade && scope != GamingTools::Scope::Steam)) {
+    setError("Gaming tools cannot be configured for this source.");
+    return false;
+  }
+  const QString gamemode = options.value("gamemode").toString();
+  const QString mangohud = options.value("mangohud").toString();
+  const QString gamescope = options.value("gamescope").toString();
+  if (!GamingTools::validChoice(gamemode) || !GamingTools::validChoice(mangohud) ||
       !GamingTools::validChoice(gamescope)) {
     setError("Choose Default, On or Off for each tool.");
     return false;
   }
+
+  GamingTools::Choices choices;
+  choices.gamemode = gamemode;
+  choices.mangohud = mangohud;
+  choices.gamescope = gamescope == "on" ? QStringLiteral("on") : QString();
+  choices.gamescopeWidth = qBound(0, options.value("gamescopeWidth").toInt(), 7680);
+  choices.gamescopeHeight = qBound(0, options.value("gamescopeHeight").toInt(), 4320);
+  choices.gamescopeScaler = options.value("gamescopeScaler").toString();
+  choices.gamescopeFilter = options.value("gamescopeFilter").toString();
+  choices.gamescopeSharpness = options.contains("gamescopeSharpness")
+                                   ? options.value("gamescopeSharpness").toInt()
+                                   : -1;
+  choices.gamescopeFpsLimit = qBound(0, options.value("gamescopeFpsLimit").toInt(), 1000);
+  choices.gamescopeVrr = options.value("gamescopeVrr").toBool();
+  choices.gamescopeHdr = options.value("gamescopeHdr").toBool();
+  choices.protonRunner = options.value("protonRunner").toString().trimmed();
+
+  if (!GamingTools::validScaler(choices.gamescopeScaler) ||
+      !GamingTools::validFilter(choices.gamescopeFilter) ||
+      !GamingTools::validProtonRunnerName(choices.protonRunner)) {
+    setError("Invalid Gamescope or Proton runner setting.");
+    return false;
+  }
+  if (choices.gamescopeSharpness < -1 || choices.gamescopeSharpness > 20) {
+    choices.gamescopeSharpness = -1;
+  }
+
+  const QVariant argsVar = options.value("customArgs");
+  if (argsVar.typeId() == QMetaType::QStringList || argsVar.typeId() == QMetaType::QVariantList) {
+    for (const QVariant& item : argsVar.toList()) {
+      const QString arg = item.toString();
+      if (arg.contains(QChar::Null) || arg.size() > 4096) {
+        setError("Custom launch arguments contain an invalid entry.");
+        return false;
+      }
+      choices.customArgs.append(arg);
+    }
+  } else if (argsVar.typeId() == QMetaType::QString && !argsVar.toString().trimmed().isEmpty()) {
+    choices.customArgs = QProcess::splitCommand(argsVar.toString().trimmed());
+  }
+  if (choices.customArgs.size() > 64) {
+    setError("At most 64 custom launch arguments are allowed.");
+    return false;
+  }
+
+  if (options.contains("customEnvJson")) {
+    bool ok = false;
+    choices.customEnv =
+        GamingTools::parseCustomEnvJson(options.value("customEnvJson").toString(), &ok);
+    if (!ok) {
+      setError("Custom environment variables are invalid.");
+      return false;
+    }
+  } else if (options.contains("customEnv")) {
+    const QVariant envVar = options.value("customEnv");
+    if (envVar.typeId() == QMetaType::QVariantList) {
+      for (const QVariant& item : envVar.toList()) {
+        const QVariantMap pair = item.toMap();
+        const QString key = pair.value("key").toString().trimmed();
+        const QString value = pair.value("value").toString();
+        if (key.isEmpty()) continue;
+        if (!GamingTools::validEnvKey(key) || value.contains(QChar::Null) || value.size() > 4096) {
+          setError("Environment variable names must match [A-Za-z_][A-Za-z0-9_]*.");
+          return false;
+        }
+        choices.customEnv.append({key, value});
+      }
+    } else if (envVar.typeId() == QMetaType::QVariantMap) {
+      const QVariantMap map = envVar.toMap();
+      for (auto it = map.cbegin(); it != map.cend(); ++it) {
+        const QString key = it.key().trimmed();
+        const QString value = it.value().toString();
+        if (!GamingTools::validEnvKey(key) || value.contains(QChar::Null) || value.size() > 4096) {
+          setError("Environment variable names must match [A-Za-z_][A-Za-z0-9_]*.");
+          return false;
+        }
+        choices.customEnv.append({key, value});
+      }
+    }
+  }
+  if (choices.customEnv.size() > 64) {
+    setError("At most 64 custom environment variables are allowed.");
+    return false;
+  }
+
   QSqlQuery q(m_setupDatabase);
-  if (choices.isDefault())
+  if (choices.isDefault()) {
     q.prepare("DELETE FROM launch_tools WHERE source=? AND runner=? AND app_id=?");
-  else
+  } else {
     q.prepare("INSERT OR REPLACE INTO launch_tools(source,runner,app_id,gamemode,mangohud,"
-              "gamescope) VALUES(?,?,?,?,?,?)");
-  // A null string would bind as NULL, which the columns refuse.
+              "gamescope,gamescope_width,gamescope_height,gamescope_scaler,gamescope_filter,"
+              "gamescope_sharpness,gamescope_fps_limit,gamescope_vrr,gamescope_hdr,"
+              "custom_args_json,custom_env_json,proton_runner) "
+              "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  }
   const auto text = [](const QString& value) { return value.isNull() ? QString("") : value; };
   q.addBindValue(text(i.value("source").toString()));
   q.addBindValue(text(i.value("runner").toString()));
@@ -611,6 +818,17 @@ bool GameLauncher::saveGamingTools(const QVariantMap& i, const QString& gamemode
     q.addBindValue(text(choices.gamemode));
     q.addBindValue(text(choices.mangohud));
     q.addBindValue(text(choices.gamescope));
+    q.addBindValue(choices.gamescopeWidth);
+    q.addBindValue(choices.gamescopeHeight);
+    q.addBindValue(text(choices.gamescopeScaler));
+    q.addBindValue(text(choices.gamescopeFilter));
+    q.addBindValue(choices.gamescopeSharpness);
+    q.addBindValue(choices.gamescopeFpsLimit);
+    q.addBindValue(choices.gamescopeVrr ? 1 : 0);
+    q.addBindValue(choices.gamescopeHdr ? 1 : 0);
+    q.addBindValue(text(GamingTools::serializeCustomArgsJson(choices.customArgs)));
+    q.addBindValue(text(GamingTools::serializeCustomEnvJson(choices.customEnv)));
+    q.addBindValue(text(choices.protonRunner));
   }
   if (!m_setupDatabase.isOpen() || !q.exec()) {
     setError("Could not save this game's gaming tools.");
@@ -620,8 +838,13 @@ bool GameLauncher::saveGamingTools(const QVariantMap& i, const QString& gamemode
   emit gamingToolsChanged();
   return true;
 }
-void GameLauncher::copySteamLaunchOptions() const {
-  const auto line = GamingTools::steamLaunchOptions(GamingTools::installed());
+void GameLauncher::copySteamLaunchOptions(const QVariantMap& installation) const {
+  const auto choices = installation.isEmpty() ? GamingTools::Choices{}
+                                              : toolChoices(setupKey(installation));
+  const QString output = m_displayOutput ? m_displayOutput() : QString();
+  const GamingTools::Display display =
+      m_monitorsReader ? GamingTools::display(m_monitorsReader(), output) : GamingTools::Display{};
+  const auto line = GamingTools::steamLaunchOptions(GamingTools::installed(), choices, display);
   if (!line.isEmpty())
     QGuiApplication::clipboard()->setText(line);
 }

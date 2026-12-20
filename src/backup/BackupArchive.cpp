@@ -1,5 +1,6 @@
 #include "backup/BackupArchive.h"
 
+#include "launch/GamingTools.h"
 #include "library/ConsoleCatalog.h"
 #include "library/PersonalDataRules.h"
 #include "library/SavedFilterRules.h"
@@ -32,7 +33,7 @@ QJsonObject manifestFor(const BackupPayload& payload) {
   names.sort();
   for (const auto& name : names)
     artworks.append(name);
-  return {{"format", "omakade-backup"},     {"version", 2},
+  return {{"format", "omakade-backup"},     {"version", 3},
           {"createdAt", payload.createdAt}, {"library", payload.library},
           {"settings", payload.settings},   {"artwork", artworks}};
 }
@@ -119,7 +120,11 @@ QMap<QString, QStringList> BackupArchive::tableColumns() {
           {"game_link_members", {"group_id", "source", "runner", "app_id", "is_primary"}},
           {"launch_preferences", {"group_id", "source", "runner", "app_id"}},
           {"launch_activity", {"source", "runner", "app_id", "last_launched", "launch_count"}},
-          {"launch_tools", {"source", "runner", "app_id", "gamemode", "mangohud", "gamescope"}},
+          {"launch_tools",
+           {"source", "runner", "app_id", "gamemode", "mangohud", "gamescope", "gamescope_width",
+            "gamescope_height", "gamescope_scaler", "gamescope_filter", "gamescope_sharpness",
+            "gamescope_fps_limit", "gamescope_vrr", "gamescope_hdr", "custom_args_json",
+            "custom_env_json", "proton_runner"}},
           {"manual_games", {"id", "entry", "favorite", "hidden", "active"}},
           {"saved_filters", {"id", "name", "name_key", "state_json"}},
           {"artwork_overrides",
@@ -237,15 +242,27 @@ bool BackupArchive::validate(const BackupPayload& payload, QString* error) {
       // for a baseline. Its rows are still valid: the watermark is regenerated from
       // the baseline when the restored database is opened.
       const bool legacyBaseline = table.key() == "play_baselines" && !row.contains("imported_seconds");
-      const int legacyFields = (legacyOrganization ? 1 : 0) + (legacyBaseline ? 2 : 0);
+      const bool legacyLaunchTools =
+          table.key() == "launch_tools" && !row.contains("gamescope_width");
+      const int legacyFields = (legacyOrganization ? 1 : 0) + (legacyBaseline ? 2 : 0) +
+                               (legacyLaunchTools ? 11 : 0);
       if (row.size() != columns.value(table.key()).size() - legacyFields)
         return fail(error, "A personal record has missing or extra fields.");
+      static const QSet<QString> launchToolsV3Columns{
+          QStringLiteral("gamescope_width"),     QStringLiteral("gamescope_height"),
+          QStringLiteral("gamescope_scaler"),    QStringLiteral("gamescope_filter"),
+          QStringLiteral("gamescope_sharpness"), QStringLiteral("gamescope_fps_limit"),
+          QStringLiteral("gamescope_vrr"),       QStringLiteral("gamescope_hdr"),
+          QStringLiteral("custom_args_json"),    QStringLiteral("custom_env_json"),
+          QStringLiteral("proton_runner")};
       for (const auto& column : columns.value(table.key())) {
         const auto field = row.value(column);
         if (legacyOrganization && column == "pinned")
           continue;
         if (legacyBaseline &&
             (column == "imported_seconds" || column == "observed_seconds"))
+          continue;
+        if (legacyLaunchTools && launchToolsV3Columns.contains(column))
           continue;
         if (field.isUndefined())
           return fail(error, "A personal record is missing a required field.");
@@ -315,6 +332,44 @@ bool BackupArchive::validate(const BackupPayload& payload, QString* error) {
           const QString choice = field.toString();
           if (!field.isString() || !(choice.isEmpty() || choice == "on" || choice == "off"))
             return fail(error, "A game's gaming tools choice is invalid.");
+        } else if (column == "gamescope_width") {
+          if (!integer(field, 0, 7680))
+            return fail(error, "A Gamescope render width is invalid.");
+        } else if (column == "gamescope_height") {
+          if (!integer(field, 0, 4320))
+            return fail(error, "A Gamescope render height is invalid.");
+        } else if (column == "gamescope_scaler") {
+          if (!field.isString() || !GamingTools::validScaler(field.toString()))
+            return fail(error, "A Gamescope scaler choice is invalid.");
+        } else if (column == "gamescope_filter") {
+          if (!field.isString() || !GamingTools::validFilter(field.toString()))
+            return fail(error, "A Gamescope filter choice is invalid.");
+        } else if (column == "gamescope_sharpness") {
+          if (!integer(field, -1, 20))
+            return fail(error, "A Gamescope sharpness value is invalid.");
+        } else if (column == "gamescope_fps_limit") {
+          if (!integer(field, 0, 1000))
+            return fail(error, "A Gamescope framerate limit is invalid.");
+        } else if (column == "gamescope_vrr" || column == "gamescope_hdr") {
+          if (!flag(field))
+            return fail(error, "A Gamescope option flag is invalid.");
+        } else if (column == "custom_args_json") {
+          bool ok = false;
+          if (!text(field, 65536))
+            return fail(error, "A game's custom launch arguments are invalid.");
+          (void)GamingTools::parseCustomArgsJson(field.toString(), &ok);
+          if (!ok)
+            return fail(error, "A game's custom launch arguments are invalid.");
+        } else if (column == "custom_env_json") {
+          bool ok = false;
+          if (!text(field, 65536))
+            return fail(error, "A game's custom environment variables are invalid.");
+          (void)GamingTools::parseCustomEnvJson(field.toString(), &ok);
+          if (!ok)
+            return fail(error, "A game's custom environment variables are invalid.");
+        } else if (column == "proton_runner") {
+          if (!text(field, 128) || !GamingTools::validProtonRunnerName(field.toString()))
+            return fail(error, "A game's Proton runner name is invalid.");
         } else if (column == "is_primary" || column == "active" || column == "pinned") {
           if (!flag(field))
             return fail(error, "A personal flag is invalid.");
@@ -634,7 +689,7 @@ bool BackupArchive::read(const QString& path, BackupPayload* output, QString* er
     return fail(error, "The backup manifest is invalid.");
   const auto manifest = document.object();
   if (manifest.size() != 6 || manifest.value("format").toString() != "omakade-backup" ||
-      !integer(manifest.value("version"), 1, 2) || !manifest.value("createdAt").isString() ||
+      !integer(manifest.value("version"), 1, 3) || !manifest.value("createdAt").isString() ||
       !manifest.value("library").isObject() || !manifest.value("settings").isObject() ||
       !manifest.value("artwork").isArray())
     return fail(error, "This backup format or version is unsupported.");

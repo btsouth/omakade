@@ -2,8 +2,15 @@
 #include <QHash>
 #include "tracking/HyprlandEval.h"
 #include "tracking/ProcFs.h"
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QThread>
+#include <csignal>
+#include <fcntl.h>
 #include <limits>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -896,4 +903,297 @@ bool PactlGameModeAudio::setStreamMuted(const GameModeStream& stream, bool muted
   }
   setError(error, QStringLiteral("The game audio stream changed before muting."));
   return false;
+}
+
+namespace {
+qint64 procStartForPid(qint64 pid) {
+  if (pid <= 0) return -1;
+  QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+  if (!stat.open(QIODevice::ReadOnly)) return -1;
+  const QByteArray raw = stat.read(4096);
+  const qsizetype closeParen = raw.lastIndexOf(')');
+  if (closeParen < 0 || closeParen + 2 >= raw.size()) return -1;
+  const QList<QByteArray> fields = raw.mid(closeParen + 2).simplified().split(' ');
+  if (fields.size() < 20) return -1;
+  bool ok = false;
+  const qint64 start = fields.at(19).toLongLong(&ok);
+  return ok && start >= 0 ? start : -1;
+}
+
+bool isOwnedPowerHoldProcess(qint64 pid) {
+  const QFileInfo procInfo(QStringLiteral("/proc/%1").arg(pid));
+  if (!procInfo.exists() || procInfo.ownerId() != static_cast<uint>(::geteuid())) return false;
+  QFile cmd(QStringLiteral("/proc/%1/cmdline").arg(pid));
+  if (!cmd.open(QIODevice::ReadOnly)) return false;
+  const QByteArray raw = cmd.read(4096);
+  return raw.contains("powerprofilesctl") || raw.contains("Omakade Game Mode");
+}
+} // namespace
+
+bool PowerProfilesGameModePower::available() {
+  if (QStandardPaths::findExecutable(QStringLiteral("powerprofilesctl")).isEmpty()) return false;
+  QByteArray output;
+  if (!run(QStringLiteral("powerprofilesctl"), {QStringLiteral("list")}, &output)) return false;
+  return output.contains("performance:");
+}
+
+bool PowerProfilesGameModePower::parseOnAcFromSysfs(const QString& powerSupplyDir) {
+  QDir dir(powerSupplyDir);
+  if (!dir.exists()) return true;
+  bool hasBattery = false;
+  bool anyMainsOnline = false;
+  const QStringList entries = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+  for (const QString& entry : entries) {
+    QFile typeFile(dir.filePath(entry + QStringLiteral("/type")));
+    if (!typeFile.open(QIODevice::ReadOnly)) continue;
+    const QByteArray type = typeFile.read(64).trimmed();
+    if (type == "Battery") {
+      hasBattery = true;
+    } else if (type == "Mains" || type == "USB") {
+      QFile onlineFile(dir.filePath(entry + QStringLiteral("/online")));
+      if (onlineFile.open(QIODevice::ReadOnly) && onlineFile.read(16).trimmed() == "1") {
+        anyMainsOnline = true;
+      }
+    }
+  }
+  return !hasBattery || anyMainsOnline;
+}
+
+bool PowerProfilesGameModePower::onAcPower(bool* onAc, QString* error) {
+  if (!onAc) {
+    setError(error, QStringLiteral("Invalid AC power query."));
+    return false;
+  }
+  *onAc = parseOnAcFromSysfs(QStringLiteral("/sys/class/power_supply"));
+  return true;
+}
+
+bool PowerProfilesGameModePower::holdPerformance(GameModePowerHold* hold, QString* error) {
+  return holdPerformanceWithHandshake(hold, {}, error);
+}
+
+bool PowerProfilesGameModePower::holdPerformanceWithHandshake(
+    GameModePowerHold* hold, const std::function<bool(const GameModePowerHold&)>& beforeAcquire,
+    QString* error) {
+  if (!hold) {
+    setError(error, QStringLiteral("Invalid power hold destination."));
+    return false;
+  }
+  *hold = {};
+  const QString ctl = QStandardPaths::findExecutable(QStringLiteral("powerprofilesctl"));
+  const QString sleepBin = QStandardPaths::findExecutable(QStringLiteral("sleep"));
+  if (ctl.isEmpty() || sleepBin.isEmpty()) {
+    setError(error, QStringLiteral("powerprofilesctl or sleep is unavailable."));
+    return false;
+  }
+  const QByteArray ctlBytes = QFile::encodeName(ctl);
+  const QByteArray sleepBytes = QFile::encodeName(sleepBin);
+  int gatePipe[2]{-1, -1};
+  if (::pipe2(gatePipe, O_CLOEXEC) != 0) {
+    setError(error, QStringLiteral("Could not create power hold handshake pipe."));
+    return false;
+  }
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    ::close(gatePipe[0]);
+    ::close(gatePipe[1]);
+    setError(error, QStringLiteral("Could not fork power profile hold helper."));
+    return false;
+  }
+  if (pid == 0) {
+    // Child waits for parent to persist `(pid, procStart)` in the journal before exec'ing
+    // `powerprofilesctl launch`. If parent aborts or crashes, EOF exits cleanly without
+    // ever acquiring the profile.
+    ::close(gatePipe[1]);
+    (void)::setsid();
+    const int devNull = ::open("/dev/null", O_RDWR);
+    if (devNull >= 0) {
+      ::dup2(devNull, STDIN_FILENO);
+      ::dup2(devNull, STDOUT_FILENO);
+      ::dup2(devNull, STDERR_FILENO);
+      if (devNull > STDERR_FILENO) ::close(devNull);
+    }
+    char token = 0;
+    const ssize_t n = ::read(gatePipe[0], &token, 1);
+    ::close(gatePipe[0]);
+    if (n != 1 || token != 'G') ::_exit(0);
+    char* const argv[] = {
+        const_cast<char*>(ctlBytes.constData()),
+        const_cast<char*>("launch"),
+        const_cast<char*>("--profile"),
+        const_cast<char*>("performance"),
+        const_cast<char*>("--reason"),
+        const_cast<char*>("Omakade Game Mode"),
+        const_cast<char*>("--appid"),
+        const_cast<char*>("omakade"),
+        const_cast<char*>(sleepBytes.constData()),
+        const_cast<char*>("infinity"),
+        nullptr,
+    };
+    ::execv(ctlBytes.constData(), argv);
+    ::_exit(127);
+  }
+
+  ::close(gatePipe[0]);
+  qint64 start = -1;
+  for (int attempt = 0; attempt < 10 && start < 0; ++attempt) {
+    start = procStartForPid(pid);
+    if (start < 0) QThread::msleep(5);
+  }
+  if (start < 0 || !ProcFs::processAlive(pid, start)) {
+    ::close(gatePipe[1]);
+    int status = 0;
+    (void)::waitpid(pid, &status, WNOHANG);
+    setError(error, QStringLiteral("Power profile hold exited before starting."));
+    return false;
+  }
+  const GameModePowerHold candidate{static_cast<qint64>(pid), start};
+  if (beforeAcquire && !beforeAcquire(candidate)) {
+    ::close(gatePipe[1]);
+    int status = 0;
+    (void)::waitpid(pid, &status, 0);
+    setError(error, QStringLiteral("Recovery state could not be saved before acquiring hold."));
+    return false;
+  }
+  const char go = 'G';
+  const ssize_t wrote = ::write(gatePipe[1], &go, 1);
+  ::close(gatePipe[1]);
+  if (wrote != 1) {
+    (void)::kill(pid, SIGTERM);
+    int status = 0;
+    (void)::waitpid(pid, &status, 0);
+    setError(error, QStringLiteral("Could not release power hold handshake."));
+    return false;
+  }
+  *hold = candidate;
+  return true;
+}
+
+bool PowerProfilesGameModePower::releaseHold(const GameModePowerHold& hold, QString* error) {
+  if (!hold.valid()) return true;
+  if (!ProcFs::processAlive(hold.pid, hold.procStart)) return true;
+  if (!isOwnedPowerHoldProcess(hold.pid)) {
+    setError(error, QStringLiteral("Recorded power hold process no longer matches."));
+    return false;
+  }
+  ::kill(static_cast<pid_t>(hold.pid), SIGTERM);
+  for (int i = 0; i < 20; ++i) {
+    if (!ProcFs::processAlive(hold.pid, hold.procStart)) return true;
+    QThread::msleep(25);
+  }
+  if (ProcFs::processAlive(hold.pid, hold.procStart) && isOwnedPowerHoldProcess(hold.pid)) {
+    ::kill(static_cast<pid_t>(hold.pid), SIGKILL);
+  }
+  return true;
+}
+
+bool OmarchyGameModeNightLight::available() {
+  return !QStandardPaths::findExecutable(QStringLiteral("omarchy-toggle-nightlight")).isEmpty() &&
+         !QStandardPaths::findExecutable(QStringLiteral("hyprctl")).isEmpty();
+}
+
+GameModeNightLightState OmarchyGameModeNightLight::parseStatus(const QByteArray& json) {
+  GameModeNightLightState result;
+  const QJsonDocument doc = QJsonDocument::fromJson(json);
+  if (!doc.isObject()) return result;
+  const QJsonObject obj = doc.object();
+  if (!obj.contains(QStringLiteral("enabled"))) return result;
+  result.known = true;
+  result.enabled = obj.value(QStringLiteral("enabled")).toBool();
+  result.temperature = obj.value(QStringLiteral("temperature")).toInt(0);
+  return result;
+}
+
+GameModeNightLightState OmarchyGameModeNightLight::state(QString* error) {
+  QByteArray output;
+  if (!run(QStringLiteral("omarchy-toggle-nightlight"), {QStringLiteral("--status")}, &output)) {
+    setError(error, QStringLiteral("Could not query night light status."));
+    return {};
+  }
+  const GameModeNightLightState st = parseStatus(output);
+  if (!st.known) setError(error, QStringLiteral("Night light status output was invalid."));
+  return st;
+}
+
+bool OmarchyGameModeNightLight::disable(QString* error) {
+  if (!HyprlandEval::command({QStringLiteral("hyprsunset"), QStringLiteral("identity")})) {
+    setError(error, QStringLiteral("Could not pause night light through hyprsunset."));
+    return false;
+  }
+  if (!QStandardPaths::findExecutable(QStringLiteral("omarchy-shell")).isEmpty()) {
+    run(QStringLiteral("omarchy-shell"),
+        {QStringLiteral("-q"), QStringLiteral("nightlight"), QStringLiteral("refresh")});
+  }
+  return true;
+}
+
+bool OmarchyGameModeNightLight::restoreTemperature(int temperature, QString* error) {
+  if (temperature < 1000 || temperature > 20000) {
+    setError(error, QStringLiteral("Refusing out-of-range night light temperature."));
+    return false;
+  }
+  if (!HyprlandEval::command(
+          {QStringLiteral("hyprsunset"), QStringLiteral("temperature"),
+           QString::number(temperature)})) {
+    setError(error, QStringLiteral("Could not restore night light temperature."));
+    return false;
+  }
+  if (!QStandardPaths::findExecutable(QStringLiteral("omarchy-shell")).isEmpty()) {
+    run(QStringLiteral("omarchy-shell"),
+        {QStringLiteral("-q"), QStringLiteral("nightlight"), QStringLiteral("refresh")});
+  }
+  return true;
+}
+
+bool HyprlandGameModeEffects::allowedOption(const QString& option) {
+  return option == QLatin1String("misc:vrr") ||
+         option == QLatin1String("decoration:blur:enabled") ||
+         option == QLatin1String("animations:enabled");
+}
+
+bool HyprlandGameModeEffects::parseOptionInt(const QByteArray& json, int* value) {
+  if (!value) return false;
+  const QJsonDocument doc = QJsonDocument::fromJson(json);
+  if (!doc.isObject()) return false;
+  const QJsonObject obj = doc.object();
+  if (!obj.contains(QStringLiteral("int")) || !obj.value(QStringLiteral("int")).isDouble()) {
+    return false;
+  }
+  *value = obj.value(QStringLiteral("int")).toInt();
+  return true;
+}
+
+bool HyprlandGameModeEffects::available() {
+  return !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE") &&
+         !QStandardPaths::findExecutable(QStringLiteral("hyprctl")).isEmpty();
+}
+
+bool HyprlandGameModeEffects::readOption(const QString& option, int* value, QString* error) {
+  if (!allowedOption(option) || !value) {
+    setError(error, QStringLiteral("Unsupported Hyprland option."));
+    return false;
+  }
+  QByteArray json;
+  if (!HyprlandEval::command({QStringLiteral("-j"), QStringLiteral("getoption"), option}, &json)) {
+    setError(error, QStringLiteral("Could not read Hyprland option %1.").arg(option));
+    return false;
+  }
+  if (!parseOptionInt(json, value)) {
+    setError(error, QStringLiteral("Could not parse Hyprland option %1.").arg(option));
+    return false;
+  }
+  return true;
+}
+
+bool HyprlandGameModeEffects::setOption(const QString& option, int value, QString* error) {
+  if (!allowedOption(option) || value < 0 || value > 3) {
+    setError(error, QStringLiteral("Unsupported Hyprland option or value."));
+    return false;
+  }
+  if (!HyprlandEval::command(
+          {QStringLiteral("keyword"), option, QString::number(value)})) {
+    setError(error, QStringLiteral("Could not set Hyprland option %1.").arg(option));
+    return false;
+  }
+  return true;
 }

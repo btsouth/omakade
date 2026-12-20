@@ -304,7 +304,13 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     HyprlandGameModeCompositor compositor;
     PactlGameModeAudio audio;
     OmarchyGameModeNotifications notifications;
+    PowerProfilesGameModePower power;
+    OmarchyGameModeNightLight nightLight;
+    HyprlandGameModeEffects effects;
     GameModeController recovery(&compositor, &audio, &notifications, gameModeStatePath);
+    recovery.setPower(&power);
+    recovery.setNightLight(&nightLight);
+    recovery.setEffects(&effects);
     const GameModeController::Result result = recovery.recover();
     for (const QString& note : result.notes) {
       qWarning().noquote() << note;
@@ -1154,6 +1160,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   HyprlandGameModeCompositor gameModeCompositor;
   PactlGameModeAudio gameModeAudio;
   OmarchyGameModeNotifications gameModeNotifications;
+  PowerProfilesGameModePower gameModePower;
+  OmarchyGameModeNightLight gameModeNightLight;
+  HyprlandGameModeEffects gameModeEffects;
   QTemporaryDir gameModeFixture;
   GameModeSession gameMode(
       gameModeTest   ? modes.gameModeCompositor
@@ -1164,6 +1173,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                    : configRoot + QStringLiteral("/omakade/game-mode.json"),
       isolatedTest ? gameModeFixture.filePath(QStringLiteral("game-mode-state.json"))
                    : gameModeStatePath);
+  if (!isolatedTest) {
+    gameMode.setSystemPorts(&gameModePower, &gameModeNightLight, &gameModeEffects);
+  }
   app.gameMode = &gameMode;
   // Gamescope opens at the size of the display Game Mode shows games on.
   launcher.setDisplayOutput(

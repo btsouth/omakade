@@ -1,6 +1,7 @@
 #include "backup/BackupManager.h"
 #include "app/AppSettings.h"
 #include "backup/BackupSnapshot.h"
+#include "launch/GamingTools.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -117,12 +118,12 @@ bool runsInlineCode(const QString& executable, const QStringList& arguments, int
   }
   return false;
 }
-struct LaunchCommand {
+struct ManualLaunchCommand {
   QString executable;
   QStringList arguments;
   QString directory;
 };
-LaunchCommand launchCommand(const QJsonObject& row, QString* title = nullptr) {
+ManualLaunchCommand launchCommand(const QJsonObject& row, QString* title = nullptr) {
   const auto entry = QJsonDocument::fromJson(row.value("entry").toString().toUtf8()).object();
   if (title)
     *title = entry.value("title").toString();
@@ -345,7 +346,7 @@ QVariantMap BackupManager::describe(const BackupPayload& incoming, const BackupP
   }
   // Every manual entry that is new or runs differently becomes runnable from Play
   // after the restore, so the preview lists each command in full.
-  QHash<QString, LaunchCommand> currentCommands;
+  QHash<QString, ManualLaunchCommand> currentCommands;
   for (const auto& value : current.library.value("manual_games").toArray())
     currentCommands.insert(value.toObject().value("id").toString(),
                            launchCommand(value.toObject()));
@@ -371,6 +372,49 @@ QVariantMap BackupManager::describe(const BackupPayload& incoming, const BackupP
                                       {"directory", command.directory},
                                       {"isNew", existing == currentCommands.constEnd()},
                                       {"inlineCode", inlineCode}});
+  }
+  // Custom launch environment variables, arguments, and Proton runners can redirect execution
+  // just like manual commands, so flag new or changed launch_tools overrides in the preview.
+  QHash<QString, QJsonObject> currentTools;
+  for (const auto& value : current.library.value("launch_tools").toArray()) {
+    const auto row = value.toObject();
+    currentTools.insert(recordKey(QStringLiteral("launch_tools"), row), row);
+  }
+  for (const auto& value : incoming.library.value("launch_tools").toArray()) {
+    const auto row = value.toObject();
+    const QString argsJson = row.value("custom_args_json").toString();
+    const QString envJson = row.value("custom_env_json").toString();
+    const QString protonRunner = row.value("proton_runner").toString();
+    if (argsJson.isEmpty() && envJson.isEmpty() && protonRunner.isEmpty()) continue;
+    const QString key = recordKey(QStringLiteral("launch_tools"), row);
+    const auto existing = currentTools.constFind(key);
+    if (existing != currentTools.constEnd() &&
+        existing->value("custom_args_json").toString() == argsJson &&
+        existing->value("custom_env_json").toString() == envJson &&
+        existing->value("proton_runner").toString() == protonRunner) {
+      continue;
+    }
+    const auto parsedArgs = GamingTools::parseCustomArgsJson(argsJson);
+    const auto parsedEnv = GamingTools::parseCustomEnvJson(envJson);
+    bool dangerous = false;
+    QStringList summaryArgs;
+    for (const auto& [k, v] : parsedEnv) {
+      if (GamingTools::isDangerousEnvKey(k)) dangerous = true;
+      summaryArgs.append(k + QLatin1Char('=') + v);
+    }
+    if (!protonRunner.isEmpty()) {
+      summaryArgs.append(QStringLiteral("PROTON_RUNNER=") + protonRunner);
+    }
+    summaryArgs.append(parsedArgs);
+    inlineCodeCount += dangerous ? 1 : 0;
+    launchCommands.append(QVariantMap{
+        {"title", QStringLiteral("%1 (%2) launch override")
+                      .arg(row.value("source").toString(), row.value("app_id").toString())},
+        {"executable", QStringLiteral("launch-override")},
+        {"arguments", summaryArgs},
+        {"directory", QString{}},
+        {"isNew", existing == currentTools.constEnd()},
+        {"inlineCode", dangerous}});
   }
   QString launchCommandWarning;
   if (!launchCommands.isEmpty()) {

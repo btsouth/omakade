@@ -629,7 +629,47 @@ bool GameLauncher::startCommand(const LaunchCommand& command, bool track,
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
   }
-  const auto wrapped = GamingTools::wrap(command, launchEnvironment, tools, mango, display, statsPath);
+  // Re-validate and apply per-game Proton runner for umu-run launches (GOG / Battle.net).
+  LaunchCommand effectiveCommand = command;
+  if (effectiveCommand.program == QLatin1String("env")) {
+    const int umuIdx = effectiveCommand.arguments.indexOf(QStringLiteral("umu-run"));
+    if (umuIdx >= 0) {
+      QString resolvedProton;
+      if (!tools.protonRunner.isEmpty()) {
+        resolvedProton = GamingTools::resolveProtonRunner(tools.protonRunner);
+        if (resolvedProton.isEmpty()) {
+          setError(QStringLiteral("Selected Proton runner '%1' is no longer installed. Choose "
+                                  "another runner in Launch Setup.")
+                       .arg(tools.protonRunner));
+          return false;
+        }
+      } else {
+        // Resolve Battle.net's placeholder PROTONPATH=GE-Proton to an installed runner when present.
+        const int existingIdx = effectiveCommand.arguments.indexOf(QStringLiteral("PROTONPATH=GE-Proton"));
+        if (existingIdx >= 0 && existingIdx < umuIdx) {
+          const auto discovered = GamingTools::discoveredProtonRunners();
+          if (!discovered.isEmpty()) resolvedProton = discovered.first().path;
+        }
+      }
+      if (!resolvedProton.isEmpty()) {
+        int protonIdx = -1;
+        for (int idx = 0; idx < umuIdx; ++idx) {
+          if (effectiveCommand.arguments.at(idx).startsWith(QStringLiteral("PROTONPATH="))) {
+            protonIdx = idx;
+            break;
+          }
+        }
+        const QString assignment = QStringLiteral("PROTONPATH=") + resolvedProton;
+        if (protonIdx >= 0) {
+          effectiveCommand.arguments[protonIdx] = assignment;
+        } else {
+          effectiveCommand.arguments.insert(umuIdx, assignment);
+        }
+      }
+    }
+  }
+  const auto wrapped =
+      GamingTools::wrap(effectiveCommand, launchEnvironment, tools, mango, display, statsPath);
   process.setProgram(wrapped.command.program);
   process.setArguments(wrapped.command.arguments);
   process.setProcessEnvironment(wrapped.environment);

@@ -194,7 +194,9 @@ public:
   Q_INVOKABLE QVariantMap gamingTools(const QVariantMap& installation) const;
   Q_INVOKABLE bool saveGamingTools(const QVariantMap& installation, const QString& gamemode,
                                    const QString& mangohud, const QString& gamescope);
-  Q_INVOKABLE void copySteamLaunchOptions() const;
+  Q_INVOKABLE bool saveGamingToolsAdvanced(const QVariantMap& installation,
+                                           const QVariantMap& options);
+  Q_INVOKABLE void copySteamLaunchOptions(const QVariantMap& installation = {}) const;
 
 signals:
   void lastErrorChanged();
