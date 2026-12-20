@@ -53,6 +53,7 @@ BarWidget {
   FileView {
     id: sessionsFile
     path: root.sessionsPath
+    printErrors: false
     watchChanges: root.sessionsPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
     onLoaded: root.applySessionsJson(text())
     onFileChanged: reload()

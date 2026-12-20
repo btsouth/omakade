@@ -559,19 +559,37 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
 
   const QString snapDir = snapsPath + QLatin1Char('/') + snapId;
   // Fast equality path: when latest.json points to our last synced snapshot, there is only
-  // one DAG head, and hashes already match, skip re-hashing every remote payload byte.
+  // one DAG head, and hashes already match, verify manifest + O(1) file sizes without
+  // re-hashing every remote payload byte on disk.
   if (allowFastEqual && heads.size() == 1 && heads.first() == snapId &&
       snapId == lastKnownSnapshotId && !expectedEqualLocalHash.isEmpty() &&
       latestContentHash == expectedEqualLocalHash) {
     QFile mf(snapDir + QStringLiteral("/manifest.json"));
     if (mf.open(QIODevice::ReadOnly) && mf.size() <= 4 * 1024 * 1024) {
       const QJsonDocument mdoc = QJsonDocument::fromJson(mf.readAll());
-      if (mdoc.isObject() && mdoc.object().value(QStringLiteral("portableId")).toString() == portableId &&
-          mdoc.object().value(QStringLiteral("contentHash")).toString() == latestContentHash) {
-        if (manifestOut) *manifestOut = mdoc.object();
-        *snapshotIdOut = snapId;
-        *snapshotDirOut = snapDir;
-        return RemoteReadStatus::Valid;
+      const QJsonObject mobj = mdoc.object();
+      if (mdoc.isObject() && mobj.value(QStringLiteral("portableId")).toString() == portableId &&
+          mobj.value(QStringLiteral("contentHash")).toString() == latestContentHash) {
+        bool statOk = true;
+        for (const QJsonValue& val : mobj.value(QStringLiteral("files")).toArray()) {
+          const QJsonObject entry = val.toObject();
+          const QString role = entry.value(QStringLiteral("role")).toString();
+          const QString relPath = entry.value(QStringLiteral("relPath")).toString();
+          const qint64 expectedSize = entry.value(QStringLiteral("size")).toInteger(-1);
+          const QString fp = snapDir + QStringLiteral("/files/") + role + QLatin1Char('/') + relPath;
+          const QFileInfo fi(fp);
+          if (!validRoleName(role) || !validRelPath(relPath) || !noSymlinkComponents(fp) ||
+              !fi.isFile() || fi.size() != expectedSize) {
+            statOk = false;
+            break;
+          }
+        }
+        if (statOk) {
+          if (manifestOut) *manifestOut = mobj;
+          *snapshotIdOut = snapId;
+          *snapshotDirOut = snapDir;
+          return RemoteReadStatus::Valid;
+        }
       }
     }
   }
