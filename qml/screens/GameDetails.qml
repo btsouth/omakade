@@ -201,14 +201,14 @@ Item {
     Connections { target: typeof Launcher !== "undefined" ? Launcher : null; function onSetupChanged() { root.setupRevision++ } }
     readonly property bool saveSourceSupported: launchPlan.supported === true
     readonly property string saveGamePath: saveSourceSupported ? (launchPlan.gamePath || selectedInstallation.installPath || selectedInstallation.launchTarget || "") : ""
-    // Highlight clips omakade-sessiond saved for any of this game's installations.
+    // Highlight clips and screenshots indexed for any of this game's installations.
     readonly property var highlightClips: {
         if (typeof HighlightClips === "undefined" || !HighlightClips) return []
         const revision = HighlightClips.revision
-        return HighlightClips.clipsFor([root.selectedInstallation].concat(root.installations || []))
+        return HighlightClips.mediaFor([root.selectedInstallation].concat(root.installations || []))
     }
-    // The clip whose trash button was pressed once and now asks to confirm.
-    property int trashArmedClip: -1
+    // The media item ("clip:<id>" or "screenshot:<id>") whose trash button was pressed once.
+    property string trashArmedClip: ""
     property int historyPage: 0
     readonly property string historyIdentity: JSON.stringify(sessionHistoryPaths.slice().sort())
     onHistoryIdentityChanged: historyPage = 0
@@ -273,6 +273,8 @@ Item {
     signal unlinkRequested()
     signal completionStatusRequested(string status)
     signal tagsRequested(string tags)
+    signal noteRequested(string note)
+    signal openInstallFolderRequested(string path)
     signal collectionToggled(string name, bool included)
     signal collectionCreateRequested(string name)
     signal textEntryRequested(var target, string title, bool password, string placeholder)
@@ -708,6 +710,7 @@ Item {
                     Layout.fillWidth: true
                     text: "Launch with " + (root.selectedInstallation.source || "local installation")
                           + (root.selectedInstallation.runner ? " · " + root.selectedInstallation.runner : "")
+                          + (root.game.installSizeText ? " · " + root.game.installSizeText : "")
                           + (root.installations.length > 1 && root.selectedInstallation.installPath
                              ? "\nSelected file: " + root.selectedInstallation.installPath : "")
                     color: Theme.mutedText
@@ -1276,6 +1279,59 @@ Item {
                         Layout.fillWidth: true
                         spacing: 8
                         Text {
+                            text: "NOTES"
+                            color: Theme.mutedText
+                            font.family: Theme.fontFamily
+                            font.pixelSize: root.sectionLabelSize
+                            Layout.preferredWidth: root.sectionLabelWidth
+                        }
+                        TextField {
+                            id: noteField
+                            objectName: "gameNoteField"
+                            property bool controllerNavigation: root.couchMode || (Controller !== null && Controller.driving)
+                            Layout.fillWidth: true
+                            placeholderText: "Build notes, controls, boss tips..."
+                            Accessible.name: "Personal game notes"
+                            Binding { target: noteField; property: "font.pixelSize"; when: root.couchMode; value: 16 * root.uiScale }
+                            readonly property string savedNote: root.game.note || ""
+                            onSavedNoteChanged: if (!activeFocus) text = savedNote
+                            Component.onCompleted: text = savedNote
+                            color: Theme.foreground
+                            placeholderTextColor: Theme.mutedText
+                            font.family: Theme.fontFamily
+                            selectByMouse: true
+                            background: Rectangle {
+                                radius: Math.max(5, Theme.cornerRadius)
+                                color: Qt.alpha(Theme.foreground, 0.045)
+                                border.color: noteField.activeFocus
+                                              ? Theme.accent
+                                              : Qt.alpha(Theme.foreground, 0.15)
+                            }
+                            function acceptInput(event) {
+                                if (TextEntry.keyboardNeeded) {
+                                    root.textEntryRequested(noteField, "GAME NOTES", false,
+                                                            noteField.placeholderText)
+                                    event.accepted = true
+                                } else {
+                                    root.noteRequested(text)
+                                }
+                            }
+                            function controllerAccept() { acceptInput({ modifiers: Qt.NoModifier, accepted: false }) }
+                            Keys.onReturnPressed: event => acceptInput(event)
+                            Keys.onEnterPressed: event => acceptInput(event)
+                        }
+                        GlassButton {
+                            objectName: "saveNoteButton"
+                            compact: true
+                            text: "SAVE"
+                            onClicked: root.noteRequested(noteField.text)
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
                             text: "COLLECTIONS"
                             color: Theme.mutedText
                             font.family: Theme.fontFamily
@@ -1754,7 +1810,7 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Text {
-                            text: "CLIPS"
+                            text: "MEDIA"
                             color: Theme.brightForeground
                             font.family: Theme.fontFamily
                             font.pixelSize: (root.couchMode ? 18 : UiMetrics.body) * root.uiScale
@@ -1799,7 +1855,9 @@ Item {
                                 id: clipCard
                                 required property int index
                                 required property var modelData
-                                readonly property bool armed: root.trashArmedClip === modelData.id
+                                readonly property bool isScreenshot: modelData.kind === "screenshot"
+                                readonly property string mediaKey: (modelData.kind || "clip") + ":" + modelData.id
+                                readonly property bool armed: root.trashArmedClip === mediaKey
                                 objectName: "clipCard" + index
                                 Layout.preferredWidth: clipGrid.cardWidth
                                 Layout.preferredHeight: clipColumn.implicitHeight + 16 * root.uiScale
@@ -1852,7 +1910,7 @@ Item {
                                             Text {
                                                 id: lengthText
                                                 anchors.centerIn: parent
-                                                text: clipCard.modelData.seconds + " s"
+                                                text: clipCard.isScreenshot ? "PNG" : (clipCard.modelData.seconds + " s")
                                                 color: Theme.brightForeground
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: (root.couchMode ? 13 : UiMetrics.caption) * root.uiScale
@@ -1888,24 +1946,25 @@ Item {
                                             objectName: "playClip" + clipCard.index
                                             Layout.fillWidth: true
                                             compact: true
-                                            text: "PLAY"
+                                            text: clipCard.isScreenshot ? "VIEW" : "PLAY"
                                             onClicked: HighlightClips.play(clipCard.modelData.path)
-                                            onActiveFocusChanged: if (!activeFocus && clipCard.armed && !trashClip.activeFocus) root.trashArmedClip = -1
+                                            onActiveFocusChanged: if (!activeFocus && clipCard.armed && !trashClip.activeFocus) root.trashArmedClip = ""
                                         }
                                         GlassButton {
                                             id: trashClip
                                             objectName: "trashClip" + clipCard.index
                                             Layout.fillWidth: true
                                             compact: true
-                                            // A second press confirms, so one stray press cannot lose a clip.
+                                            // A second press confirms, so one stray press cannot lose a clip or screenshot.
                                             text: clipCard.armed ? "CONFIRM TRASH" : "TRASH"
                                             selected: clipCard.armed
                                             onClicked: {
-                                                if (!clipCard.armed) { root.trashArmedClip = clipCard.modelData.id; return }
-                                                root.trashArmedClip = -1
-                                                HighlightClips.moveToTrash(clipCard.modelData.id)
+                                                if (!clipCard.armed) { root.trashArmedClip = clipCard.mediaKey; return }
+                                                root.trashArmedClip = ""
+                                                if (clipCard.isScreenshot) HighlightClips.moveScreenshotToTrash(clipCard.modelData.id)
+                                                else HighlightClips.moveToTrash(clipCard.modelData.id)
                                             }
-                                            onActiveFocusChanged: if (!activeFocus && clipCard.armed) root.trashArmedClip = -1
+                                            onActiveFocusChanged: if (!activeFocus && clipCard.armed) root.trashArmedClip = ""
                                         }
                                     }
                                 }
@@ -2065,6 +2124,16 @@ Item {
             visible: root.selectedInstallation.source === "Steam" || root.selectedInstallation.source === "Epic Games" || root.selectedInstallation.source === "Lutris" || root.selectedInstallation.source === "Heroic" || root.selectedInstallation.source === "GOG" || root.selectedInstallation.source === "Faugus" || root.selectedInstallation.source === "RetroArch" || root.selectedInstallation.source === "PCSX2" || root.selectedInstallation.source === "Ryujinx" || root.selectedInstallation.source === "shadPS4" || root.selectedInstallation.source === "Cemu" || root.selectedInstallation.source === "Dolphin" || root.selectedInstallation.source === "Battle.net" || root.selectedInstallation.source === "Xodus Nexus"
             text: "MANAGE IN " + (root.selectedInstallation.source || "LAUNCHER").toUpperCase()
             onClicked: detailManage.invoke(root.manageRequested)
+        }
+        MenuAction {
+            Layout.fillWidth: true
+            compact: true
+            objectName: "openInstallFolderButton"
+            visible: !root.couchMode && (root.selectedInstallation.installPath || root.selectedInstallation.launchTarget || "") !== ""
+            text: "OPEN INSTALL FOLDER"
+            onClicked: detailManage.invoke(function() {
+                root.openInstallFolderRequested(root.selectedInstallation.installPath || root.selectedInstallation.launchTarget || "")
+            })
         }
         MenuAction {
             Layout.fillWidth: true

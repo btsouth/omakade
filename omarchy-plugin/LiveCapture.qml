@@ -74,9 +74,10 @@ Item {
     })
   }
 
-  // `done(ok)` runs once the file exists, or once it is known not to.
+  // `done(ok, path)` runs once the file exists, or once it is known not to.
   function screenshot(done) {
-    run(["python3", "-I", root.helper, "screenshot", root.output], function(ok) { if (done) done(ok) })
+    run(["python3", "-I", root.helper, "screenshot", root.output],
+        function(ok, text) { if (done) done(ok && !!text, ok ? text : "") })
   }
 
   // `done(ok, path)` saves a private downscaled frame of `root.output` for Ask.

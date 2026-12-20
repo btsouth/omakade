@@ -38,6 +38,12 @@ Column {
     width: parent.width
   }
 
+  NotesView {
+    visible: card.g.view === "notes"
+    g: card.g
+    width: parent.width
+  }
+
   SystemView {
     visible: card.g.view === "system"
     g: card.g
@@ -113,10 +119,12 @@ Column {
     }
   }
 
-  // Achievements and System sub-views share one compact row to keep the main card short.
+  // Achievements, Notes, and System sub-views share one compact row to keep the main card short.
   Row {
     id: subviews
-    readonly property var keys: [].concat(card.g.showAchievements ? ["achievements"] : [], card.g.showSystem ? ["system"] : [])
+    readonly property var keys: [].concat(card.g.showAchievements ? ["achievements"] : [],
+                                          card.g.showNotes ? ["notes"] : [],
+                                          card.g.showSystem ? ["system"] : [])
     visible: card.g.onMain && subviews.keys.length > 0
     width: parent.width
     spacing: card.gap

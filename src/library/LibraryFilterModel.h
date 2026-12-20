@@ -61,7 +61,7 @@ class LibraryFilterModel final : public QSortFilterProxyModel {
 public:
   enum class Mode { All = 0, Favorites, Recent, Hidden };
   Q_ENUM(Mode)
-  enum class SortMode { Title = 0, RecentlyPlayed, Playtime, Rating, Popularity, Installed };
+  enum class SortMode { Title = 0, RecentlyPlayed, Playtime, Rating, Popularity, Installed, Size };
   Q_ENUM(SortMode)
   enum class Availability { Installed = 0, AllGames, ReadyToInstall };
   Q_ENUM(Availability)
@@ -169,6 +169,10 @@ public:
   Q_INVOKABLE bool unlinkGames(int row);
   Q_INVOKABLE bool setCompletionStatus(int row, const QString& status);
   Q_INVOKABLE bool setTags(int row, const QString& tags);
+  Q_INVOKABLE QString gameNote(int row) const;
+  Q_INVOKABLE bool setGameNote(int row, const QString& note);
+  Q_INVOKABLE void requestDiskUsage(int row);
+  Q_INVOKABLE bool openInstallFolder(const QString& path) const;
   Q_INVOKABLE bool createCollection(const QString& name);
   Q_INVOKABLE bool deleteCollection(const QString& name);
   Q_INVOKABLE bool setCollectionMembership(int row, const QString& name, bool included);

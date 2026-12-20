@@ -16,17 +16,20 @@ inline bool text(const QJsonValue& value, int limit) {
          !value.toString().contains(QChar::Null);
 }
 inline bool valid(const QJsonObject& state) {
-  if (!integer(state.value("version"), 1, 3) ||
-      state.size() != (state.value("version").toInt() == 1 ? 10 : state.value("version").toInt() == 2 ? 14 : 15) ||
-      !integer(state.value("mode"), 0, 3) ||
-      !integer(state.value("sort"), 0, PersonalDataRules::kSortModeCount - 1) ||
-      !integer(state.value("availability"), 0, 2) || !state.value("showHidden").isBool())
+  if (!integer(state.value("version"), 1, 4))
+    return false;
+  const int version = state.value("version").toInt();
+  const int expectedSize = version == 1 ? 10 : version == 2 ? 14 : 15;
+  const int maxSort = version >= 4 ? PersonalDataRules::kSortModeCount - 1 : 5;
+  if (state.size() != expectedSize || !integer(state.value("mode"), 0, 3) ||
+      !integer(state.value("sort"), 0, maxSort) || !integer(state.value("availability"), 0, 2) ||
+      !state.value("showHidden").isBool())
     return false;
   for (const QString& key : {QStringLiteral("search"), QStringLiteral("status"),
                              QStringLiteral("collection"), QStringLiteral("tag")})
     if (!text(state.value(key), 4096))
       return false;
-  if (state.value("version").toInt() >= 2) {
+  if (version >= 2) {
     if (!text(state.value("genre"), 4096) || !text(state.value("platform"), 4096) ||
         !text(state.value("decade"), 4096))
       return false;
@@ -39,7 +42,7 @@ inline bool valid(const QJsonObject& state) {
     if (!decade.isEmpty() && !QRegularExpression("^[12][0-9]{2}0s$").match(decade).hasMatch())
       return false;
   }
-  if (state.value("version").toInt() == 3 &&
+  if (version >= 3 &&
       (!state.value("review").isString() ||
        !QStringList{"", "identification", "artwork", "either", "unavailable", "missing-file",
                     "missing-storage", "runtime", "source-error", "duplicates"}

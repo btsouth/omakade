@@ -1095,8 +1095,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   SaveBackups& saveBackups = *saveBackupsOwner;
   app.saveBackups = &saveBackups;
   saveBackups.setEnabled(preferences.protectRetroArchSaves());
+  saveBackups.setSyncConfig(preferences.saveSyncEnabled(), preferences.saveSyncFolder());
   QObject::connect(&preferences, &AppSettings::protectRetroArchSavesChanged, &saveBackups, [&] {
     saveBackups.setEnabled(preferences.protectRetroArchSaves());
+  });
+  QObject::connect(&preferences, &AppSettings::saveSyncChanged, &saveBackups, [&] {
+    saveBackups.setSyncConfig(preferences.saveSyncEnabled(), preferences.saveSyncFolder());
   });
   GameLauncher launcher;
   app.launcher = &launcher;

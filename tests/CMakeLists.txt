@@ -1276,6 +1276,11 @@ target_link_libraries(omakade_save_set_tests PRIVATE omakade_core Qt6::Test)
 add_test(NAME omakade_save_set_tests COMMAND omakade_save_set_tests)
 set_tests_properties(omakade_save_set_tests PROPERTIES TIMEOUT 60)
 
+qt_add_executable(omakade_save_sync_tests SaveSyncTests.cpp)
+target_link_libraries(omakade_save_sync_tests PRIVATE omakade_core Qt6::Test)
+add_test(NAME omakade_save_sync_tests COMMAND omakade_save_sync_tests)
+set_tests_properties(omakade_save_sync_tests PROPERTIES TIMEOUT 60)
+
 qt_add_executable(omakade_save_coverage_audit EXCLUDE_FROM_ALL ../tools/SaveCoverageAudit.cpp)
 target_link_libraries(omakade_save_coverage_audit PRIVATE omakade_core)
 

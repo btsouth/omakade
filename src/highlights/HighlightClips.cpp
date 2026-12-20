@@ -2,6 +2,7 @@
 
 #include "highlights/ClipLibrary.h"
 #include "highlights/HighlightSettings.h"
+#include "highlights/MediaLibrary.h"
 #include "tracking/SessionDatabase.h"
 
 #include <QDateTime>
@@ -13,6 +14,7 @@
 #include <QMetaObject>
 #include <QUrl>
 #include <QUuid>
+#include <algorithm>
 
 HighlightClips::HighlightClips(const QString& databasePath, QObject* parent)
     : QObject(parent), m_databasePath(databasePath) {}
@@ -61,6 +63,7 @@ QVariantList HighlightClips::clipsFor(const QVariantList& installations) {
     }
     const QDateTime when = QDateTime::fromSecsSinceEpoch(clip.createdAt);
     result.append(QVariantMap{
+        {QStringLiteral("kind"), QStringLiteral("clip")},
         {QStringLiteral("id"), clip.id},
         {QStringLiteral("path"), clip.path},
         {QStringLiteral("url"), QUrl::fromLocalFile(clip.path).toString()},
@@ -68,12 +71,61 @@ QVariantList HighlightClips::clipsFor(const QVariantList& installations) {
         {QStringLiteral("seconds"), clip.seconds},
         {QStringLiteral("trigger"), clip.trigger},
         {QStringLiteral("label"), clip.label},
+        {QStringLiteral("createdAt"), clip.createdAt},
         {QStringLiteral("when"), locale.toString(when.date(), QLocale::ShortFormat) + QStringLiteral(" · ") +
                                      locale.toString(when.time(), QLocale::ShortFormat)},
     });
   }
   startPendingThumbnails();
   return result;
+}
+
+QVariantList HighlightClips::screenshotsFor(const QVariantList& installations) {
+  QVariantList result;
+  if (!open()) return result;
+  QList<QPair<QString, QString>> keys;
+  for (const QVariant& value : installations) {
+    const QVariantMap installation = value.toMap();
+    const QString source = installation.value(QStringLiteral("source")).toString();
+    for (const QString& field : {QStringLiteral("appId"), QStringLiteral("installPath"), QStringLiteral("launchTarget")}) {
+      const QString key = installation.value(field).toString();
+      if (!key.isEmpty() && !keys.contains(qMakePair(source, key))) keys.append({source, key});
+    }
+  }
+  const QLocale locale;
+  for (const MediaLibrary::Screenshot& shot : MediaLibrary::screenshotsForGames(m_database, keys)) {
+    const QDateTime when = QDateTime::fromSecsSinceEpoch(shot.createdAt);
+    const QString fileUrl = QUrl::fromLocalFile(shot.path).toString();
+    result.append(QVariantMap{
+        {QStringLiteral("kind"), QStringLiteral("screenshot")},
+        {QStringLiteral("id"), shot.id},
+        {QStringLiteral("path"), shot.path},
+        {QStringLiteral("url"), fileUrl},
+        {QStringLiteral("image"), fileUrl},
+        {QStringLiteral("seconds"), 0},
+        {QStringLiteral("trigger"), QStringLiteral("screenshot")},
+        {QStringLiteral("label"), QStringLiteral("Screenshot")},
+        {QStringLiteral("createdAt"), shot.createdAt},
+        {QStringLiteral("when"), locale.toString(when.date(), QLocale::ShortFormat) + QStringLiteral(" · ") +
+                                     locale.toString(when.time(), QLocale::ShortFormat)},
+    });
+  }
+  return result;
+}
+
+QVariantList HighlightClips::mediaFor(const QVariantList& installations) {
+  QVariantList combined = clipsFor(installations);
+  const QVariantList shots = screenshotsFor(installations);
+  combined.append(shots);
+  std::sort(combined.begin(), combined.end(), [](const QVariant& a, const QVariant& b) {
+    const QVariantMap ma = a.toMap();
+    const QVariantMap mb = b.toMap();
+    const qint64 ta = ma.value(QStringLiteral("createdAt")).toLongLong();
+    const qint64 tb = mb.value(QStringLiteral("createdAt")).toLongLong();
+    if (ta != tb) return ta > tb;
+    return ma.value(QStringLiteral("id")).toLongLong() > mb.value(QStringLiteral("id")).toLongLong();
+  });
+  return combined;
 }
 
 void HighlightClips::startPendingThumbnails() {
@@ -114,16 +166,41 @@ void HighlightClips::openFolder() {
   QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
 }
 
+void HighlightClips::openScreenshotsFolder() {
+  const QString folder = MediaLibrary::defaultScreenshotsRoot();
+  QDir().mkpath(folder);
+  QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+
 bool HighlightClips::moveToTrash(qint64 id) {
   if (!open()) return false;
   const ClipLibrary::Clip clip = ClipLibrary::byId(m_database, id);
   if (clip.id == 0) return false;
   // Named from the file's path and time, so it has to be found before the file moves.
   const QString image = ClipLibrary::thumbnailPath(clip.path, m_thumbnailRoot);
-  // A file already gone is forgotten as well; one that will not move stays listed.
-  if (QFileInfo::exists(clip.path) && !QFile::moveToTrash(clip.path)) return false;
+  const QStringList roots =
+      m_approvedRoots.isEmpty() ? MediaLibrary::approvedMediaRoots() : m_approvedRoots;
+  // A file already gone is forgotten as well; any existing file must be verified owned media.
+  if (QFileInfo::exists(clip.path) && !MediaLibrary::trashOwnedMedia(clip.path, roots)) {
+    return false;
+  }
   QFile::remove(image);
   const bool forgotten = ClipLibrary::forget(m_database, id);
+  ++m_revision;
+  emit changed();
+  return forgotten;
+}
+
+bool HighlightClips::moveScreenshotToTrash(qint64 id) {
+  if (!open()) return false;
+  const MediaLibrary::Screenshot shot = MediaLibrary::screenshotById(m_database, id);
+  if (shot.id == 0) return false;
+  const QStringList roots =
+      m_approvedRoots.isEmpty() ? MediaLibrary::approvedMediaRoots() : m_approvedRoots;
+  if (QFileInfo::exists(shot.path) && !MediaLibrary::trashOwnedMedia(shot.path, roots)) {
+    return false;
+  }
+  const bool forgotten = MediaLibrary::forgetScreenshot(m_database, id);
   ++m_revision;
   emit changed();
   return forgotten;

@@ -137,6 +137,10 @@ class AppSettings final : public QObject {
                  sunshineChanged)
   Q_PROPERTY(bool sunshineGameApps READ sunshineGameApps WRITE setSunshineGameApps NOTIFY
                  sunshineChanged)
+  Q_PROPERTY(bool saveSyncEnabled READ saveSyncEnabled WRITE setSaveSyncEnabled NOTIFY
+                 saveSyncChanged)
+  Q_PROPERTY(QString saveSyncFolder READ saveSyncFolder WRITE setSaveSyncFolder NOTIFY
+                 saveSyncChanged)
 
   Q_PROPERTY(QStringList gogLibraryPaths READ gogLibraryPaths NOTIFY gogLibraryPathsChanged)
 
@@ -375,13 +379,17 @@ public:
   [[nodiscard]] QString couchLibraryView() const;
   void setCouchLibraryView(const QString& value);
   // Mirrors LibraryFilterModel::SortMode: 0 title, 1 recently played, 2 playtime, 3 rating,
-  // 4 popularity, 5 installed.
+  // 4 popularity, 5 installed, 6 size.
   int coverSize() const { return m_coverSize; }
   void setCoverSize(int value);
   int couchCoverSize() const { return m_couchCoverSize; }
   void setCouchCoverSize(int value);
   [[nodiscard]] int librarySortMode() const;
   void setLibrarySortMode(int value);
+  [[nodiscard]] bool saveSyncEnabled() const { return m_saveSyncEnabled; }
+  void setSaveSyncEnabled(bool value);
+  [[nodiscard]] QString saveSyncFolder() const { return m_saveSyncFolder; }
+  void setSaveSyncFolder(const QString& value);
   [[nodiscard]] bool sunshineOmakadeApp() const;
   void setSunshineOmakadeApp(bool value);
   [[nodiscard]] bool sunshineGameApps() const;
@@ -416,6 +424,7 @@ signals:
   void askChanged();
   void barWidgetChanged();
   void protectRetroArchSavesChanged();
+  void saveSyncChanged();
   void couchModeEnabledChanged();
   void couchLibraryViewChanged();
   void librarySortModeChanged();
@@ -529,4 +538,6 @@ private:
   int m_couchCoverSize = 100;
   bool m_sunshineOmakadeApp = false;
   bool m_sunshineGameApps = false;
+  bool m_saveSyncEnabled = false;
+  QString m_saveSyncFolder;
 };

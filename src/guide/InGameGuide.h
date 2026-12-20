@@ -86,6 +86,8 @@ signals:
   void highlightRequested(qint64 openMs);
   // "What now?" or "Look it up" in the guide card.
   void askRequested(const QString& mode, const QString& image);
+  // A screenshot taken from the guide card was saved to path.
+  void screenshotSaved(const QString& path, const QVariantMap& session, const QVariantMap& metadata);
   // The pinned game exited while the guide was open.
   void gameExited();
 private:
@@ -138,6 +140,7 @@ private:
   };
   QString m_achievementDatabase;
   static AchievementSnapshot achievementSnapshot(const QString& appId, const QString& path);
+  static QString gameNoteFor(const QString& source, const QString& appId, const QString& path);
   static QJsonArray achievementItems(const QString& appId, const QString& path);
   GameModeWindow gameWindow(const QVariantMap& session) const;
   int m_testPadWriter = -1;
@@ -150,6 +153,8 @@ private:
   QJsonArray m_achievements;
   int m_achievementsTotal = 0;
   int m_achievementsUnlocked = 0;
+  QString m_note;
+  QString m_noteKey;
   QString m_achievementStamp;
   QJsonObject m_highlights;
   QJsonObject m_ask;

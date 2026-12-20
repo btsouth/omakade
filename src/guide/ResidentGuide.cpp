@@ -1,4 +1,5 @@
 #include "guide/ResidentGuide.h"
+#include "highlights/MediaLibrary.h"
 #include "tracking/AppNotify.h"
 #include "guide/GuideClient.h"
 #include "guide/GuideEnvironment.h"
@@ -400,6 +401,32 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
   connect(&m_guide, &InGameGuide::askRequested, this, [this](const QString& mode, const QString& image) {
     if (m_ask) m_ask->ask(mode, image);
   });
+  connect(&m_guide, &InGameGuide::screenshotSaved, this,
+          [](const QString& path, const QVariantMap& session, const QVariantMap& metadata) {
+            const QString source = session.value(QStringLiteral("source")).toString();
+            const QString gameKey = !session.value(QStringLiteral("path")).toString().isEmpty()
+                                        ? session.value(QStringLiteral("path")).toString()
+                                        : metadata.value(QStringLiteral("appId")).toString();
+            const QString title = !metadata.value(QStringLiteral("title")).toString().isEmpty()
+                                      ? metadata.value(QStringLiteral("title")).toString()
+                                      : session.value(QStringLiteral("name")).toString();
+            if (gameKey.isEmpty()) return;
+            (void)QtConcurrent::run([path, source, gameKey, title] {
+              const QString conn = QStringLiteral("omakade-guide-shot-") +
+                                   QUuid::createUuid().toString(QUuid::WithoutBraces);
+              bool recorded = false;
+              {
+                QSqlDatabase db;
+                if (SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) {
+                  const auto shot = MediaLibrary::recordScreenshot(db, path, source, gameKey, title);
+                  recorded = shot.id > 0;
+                  db.close();
+                }
+              }
+              QSqlDatabase::removeDatabase(conn);
+              if (recorded) AppNotify::send("clips-changed");
+            });
+          });
   connect(&m_guide, &InGameGuide::gameExited, this, [this] {
     if (m_ask) m_ask->follow({});
     if (m_highlights) m_highlights->follow({});

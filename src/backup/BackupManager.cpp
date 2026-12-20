@@ -300,6 +300,7 @@ QVariantMap BackupManager::describe(const BackupPayload& incoming, const BackupP
                                      {"play_baselines", "Imported playtime baselines"},
                                      {"user_game_flags", "Favorites and hidden choices"},
                                      {"game_organization", "Completion states and tags"},
+                                     {"game_notes", "Personal game notes"},
                                      {"collections", "Collections"},
                                      {"collection_games", "Collection memberships"},
                                      {"game_link_members", "Linked installations"},

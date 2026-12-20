@@ -22,15 +22,20 @@ public:
   [[nodiscard]] int revision() const { return m_revision; }
   // Where still images are kept. Render fixtures point it at their own folder.
   void setThumbnailRoot(const QString& root) { m_thumbnailRoot = root; }
+  void setApprovedMediaRoots(const QStringList& roots) { m_approvedRoots = roots; }
 
   // The clips of a game's installations, newest first, as maps with id, path, url, image
   // (empty until its still is ready), seconds, trigger, label and when, a readable date.
   Q_INVOKABLE QVariantList clipsFor(const QVariantList& installations);
+  Q_INVOKABLE QVariantList screenshotsFor(const QVariantList& installations);
+  Q_INVOKABLE QVariantList mediaFor(const QVariantList& installations);
   Q_INVOKABLE void play(const QString& path);
   Q_INVOKABLE void showInFolder(const QString& path);
   Q_INVOKABLE void openFolder();
-  // Moves the video to the trash, where it can still be restored, and forgets it.
+  Q_INVOKABLE void openScreenshotsFolder();
+  // Moves the verified owned video/screenshot to the trash and forgets it.
   Q_INVOKABLE bool moveToTrash(qint64 id);
+  Q_INVOKABLE bool moveScreenshotToTrash(qint64 id);
 
 public slots:
   // Another process saved or removed a clip.
@@ -57,5 +62,6 @@ private:
   // Clips whose still could not be made. They show without one instead of retrying.
   QSet<QString> m_thumbnailsFailed;
   QString m_thumbnailRoot;
+  QStringList m_approvedRoots;
   int m_revision = 0;
 };

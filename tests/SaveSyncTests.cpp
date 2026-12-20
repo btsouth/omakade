@@ -1,0 +1,575 @@
+#include "backup/BackupArchive.h"
+#include "backup/BackupDatabase.h"
+#include "backup/BackupSnapshot.h"
+#include "highlights/HighlightClips.h"
+#include "highlights/MediaLibrary.h"
+#include "library/DiskUsageScanner.h"
+#include "library/GameRoles.h"
+#include "library/LibraryFilterModel.h"
+#include "library/SavedFilterRules.h"
+#include "library/UnifiedGameModel.h"
+#include "saves/SaveSetStore.h"
+#include "saves/SaveSync.h"
+#include "tracking/SessionDatabase.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QStandardItem>
+#include <QStandardItemModel>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <unistd.h>
+
+namespace {
+
+void writeBytes(const QString& path, const QByteArray& bytes) {
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  QFile f(path);
+  QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  QCOMPARE(f.write(bytes), bytes.size());
+  f.close();
+}
+
+QByteArray readBytes(const QString& path) {
+  QFile f(path);
+  if (!f.open(QIODevice::ReadOnly)) return {};
+  return f.readAll();
+}
+
+} // namespace
+
+class SaveSyncTests final : public QObject {
+  Q_OBJECT
+
+private slots:
+  void portableIdentityIsPathIndependent();
+  void threeWaySyncHandlesClockSkewAndDifferentLocalPaths();
+  void simultaneousEditsTriggerConflictWithoutOverwriting();
+  void sharedContainersRefusedUnlessExplicit();
+  void missingMountAndInterruptedTransfersFailSafely();
+  void symlinksRefusedOnLocalAndRemote();
+  void pullRollsBackOnWriteFailure();
+  void pendingJobsStabilizeAndSurviveOfflineMount();
+  void ludusaviArgumentsAreStrict();
+  void diskUsageSteamAcfSheetHardlinksSymlinkLoopAndBounds();
+  void mediaLibraryIndexesOwnedScreenshotsAndRefusesForeignTrash();
+  void gameNotesAndSortBySizeRoundTripBackupV3();
+};
+
+void SaveSyncTests::portableIdentityIsPathIndependent() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QByteArray romData = QByteArray(1024 * 64, 'M') + "SUPER-METROID-HEADER";
+  const QString romA = dir.filePath(QStringLiteral("machineA/ROMs/SNES/Super Metroid.sfc"));
+  const QString romB = dir.filePath(QStringLiteral("machineB/sd/games/snes/metroid.sfc"));
+  writeBytes(romA, romData);
+  writeBytes(romB, romData);
+
+  SaveSync::GameContext ctxA{QStringLiteral("RetroArch"), {}, QStringLiteral("Super Metroid"), romA,
+                             {}, QStringLiteral("snes9x_libretro.so"), false};
+  SaveSync::GameContext ctxB{QStringLiteral("RetroArch"), {}, QStringLiteral("Super Metroid"), romB,
+                             {}, QStringLiteral("snes9x_libretro.so"), true};
+
+  const QString idA = SaveSync::portableIdentity(ctxA);
+  const QString idB = SaveSync::portableIdentity(ctxB);
+  QVERIFY(!idA.isEmpty());
+  QCOMPARE(idA, idB);
+  QVERIFY(idA.startsWith(QStringLiteral("retroarch:rom-")));
+
+  // Absolute path appId without ROM file must never produce a machine-local path hash.
+  SaveSync::GameContext unportable{QStringLiteral("RetroArch"),
+                                   QStringLiteral("/home/user/ROMs/missing.sfc"),
+                                   QStringLiteral("Missing"), {}, {}, {}, false};
+  QVERIFY(SaveSync::portableIdentity(unportable).isEmpty());
+
+  // Serial/title ID takes precedence when present.
+  SaveSync::GameContext ps2{QStringLiteral("PCSX2"), {}, QStringLiteral("FFX"), romA,
+                            QStringLiteral("SLUS-20312"), {}, false};
+  QCOMPARE(SaveSync::portableIdentity(ps2), QStringLiteral("pcsx2:slus-20312"));
+}
+
+void SaveSyncTests::threeWaySyncHandlesClockSkewAndDifferentLocalPaths() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString stateA = dir.filePath(QStringLiteral("stateA"));
+  const QString stateB = dir.filePath(QStringLiteral("stateB"));
+  QVERIFY(QDir().mkpath(syncRoot));
+
+  const QString romA = dir.filePath(QStringLiteral("a/roms/zelda.sfc"));
+  const QString romB = dir.filePath(QStringLiteral("b/flatpak/roms/zelda.sfc"));
+  writeBytes(romA, "ZELDA-ALTTP-ROM");
+  writeBytes(romB, "ZELDA-ALTTP-ROM");
+
+  const QString saveA = dir.filePath(QStringLiteral("a/.config/retroarch/saves/zelda.srm"));
+  const QString saveB = dir.filePath(QStringLiteral("b/.var/app/org.libretro.RetroArch/saves/zelda.srm"));
+  writeBytes(saveA, "PROGRESS-DUNGEON-1");
+
+  SaveLayout layoutA;
+  layoutA.files = {saveA};
+  layoutA.relocationFiles.insert(QStringLiteral("sram"), saveA);
+  SaveLayout layoutB;
+  layoutB.files = {saveB};
+  layoutB.relocationFiles.insert(QStringLiteral("sram"), saveB);
+
+  const auto targetsA = SaveSync::buildTargetSet(
+      {QStringLiteral("RetroArch"), {}, QStringLiteral("Zelda"), romA, {}, {}, false}, layoutA);
+  const auto targetsB = SaveSync::buildTargetSet(
+      {QStringLiteral("RetroArch"), {}, QStringLiteral("Zelda"), romB, {}, {}, true}, layoutB);
+  QCOMPARE(targetsA.portableId, targetsB.portableId);
+
+  const auto notRunning = [] { return false; };
+
+  // Machine A pushes initial save.
+  const auto push1 = SaveSync::sync(targetsA, syncRoot, stateA, notRunning);
+  QCOMPARE(push1.outcome, SaveSync::Outcome::Pushed);
+
+  // Machine B (Flatpak, no local save yet) pulls cleanly.
+  const auto pull1 = SaveSync::sync(targetsB, syncRoot, stateB, notRunning);
+  QCOMPARE(pull1.outcome, SaveSync::Outcome::Pulled);
+  QCOMPARE(readBytes(saveB), QByteArray("PROGRESS-DUNGEON-1"));
+
+  // Machine B edits save AND gets an intentionally OLDER mtime (simulated clock skew of -24h).
+  writeBytes(saveB, "PROGRESS-DUNGEON-2");
+  {
+    QFile f(saveB);
+    QVERIFY(f.open(QIODevice::ReadWrite));
+    QVERIFY(f.setFileTime(QDateTime::currentDateTimeUtc().addDays(-1), QFileDevice::FileModificationTime));
+  }
+  const auto push2 = SaveSync::sync(targetsB, syncRoot, stateB, notRunning);
+  QCOMPARE(push2.outcome, SaveSync::Outcome::Pushed);
+
+  // Machine A fast-forwards to Machine B's newer hash despite older mtime!
+  const auto pull2 = SaveSync::sync(targetsA, syncRoot, stateA, notRunning);
+  QCOMPARE(pull2.outcome, SaveSync::Outcome::Pulled);
+  QCOMPARE(readBytes(saveA), QByteArray("PROGRESS-DUNGEON-2"));
+}
+
+void SaveSyncTests::simultaneousEditsTriggerConflictWithoutOverwriting() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString stateA = dir.filePath(QStringLiteral("stateA"));
+  const QString stateB = dir.filePath(QStringLiteral("stateB"));
+  QVERIFY(QDir().mkpath(syncRoot));
+
+  const QString saveA = dir.filePath(QStringLiteral("a/save.srm"));
+  const QString saveB = dir.filePath(QStringLiteral("b/save.srm"));
+  writeBytes(saveA, "COMMON-ANCESTOR");
+
+  const SaveSync::TargetSet targetsA{QStringLiteral("retroarch:testgame"), QStringLiteral("Test"),
+                                     false, {{QStringLiteral("sram"), saveA, false, {}, {}}}};
+  const SaveSync::TargetSet targetsB{QStringLiteral("retroarch:testgame"), QStringLiteral("Test"),
+                                     false, {{QStringLiteral("sram"), saveB, false, {}, {}}}};
+  const auto notRunning = [] { return false; };
+
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::Pushed);
+  QCOMPARE(SaveSync::sync(targetsB, syncRoot, stateB, notRunning).outcome, SaveSync::Outcome::Pulled);
+
+  // Both machines edit offline from the same common ancestor.
+  writeBytes(saveA, "MACHINE-A-BRANCH");
+  writeBytes(saveB, "MACHINE-B-BRANCH");
+
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::Pushed);
+
+  // Machine B sync detects conflict and refuses to overwrite either side.
+  const auto conflictRes = SaveSync::sync(targetsB, syncRoot, stateB, notRunning);
+  QCOMPARE(conflictRes.outcome, SaveSync::Outcome::Conflict);
+  QCOMPARE(readBytes(saveB), QByteArray("MACHINE-B-BRANCH"));
+  QCOMPARE(SaveSync::loadConflicts(stateB).size(), 1);
+
+  // Resolving Keep Remote restores Machine A's save and clears the conflict.
+  const auto resolved = SaveSync::resolveConflictKeepRemote(targetsB, syncRoot, stateB, notRunning);
+  QCOMPARE(resolved.outcome, SaveSync::Outcome::Pulled);
+  QCOMPARE(readBytes(saveB), QByteArray("MACHINE-A-BRANCH"));
+  QVERIFY(SaveSync::loadConflicts(stateB).isEmpty());
+}
+
+void SaveSyncTests::sharedContainersRefusedUnlessExplicit() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString state = dir.filePath(QStringLiteral("state"));
+  QVERIFY(QDir().mkpath(syncRoot));
+
+  const QString card = dir.filePath(QStringLiteral("pcsx2/Mcd001.ps2"));
+  writeBytes(card, "SHARED-PS2-MEMCARD");
+
+  SaveLayout sharedLayout;
+  sharedLayout.shared = true;
+  sharedLayout.files = {card};
+  sharedLayout.relocationFiles.insert(QStringLiteral("card"), card);
+
+  const auto targets = SaveSync::buildTargetSet(
+      {QStringLiteral("PCSX2"), {}, QStringLiteral("Game"), {}, QStringLiteral("SLUS-00001"), {}, false},
+      sharedLayout);
+  const auto notRunning = [] { return false; };
+
+  QCOMPARE(SaveSync::sync(targets, syncRoot, state, notRunning).outcome,
+           SaveSync::Outcome::SharedRefused);
+
+  SaveSync::Options explicitShared;
+  explicitShared.allowSharedContainer = true;
+  QCOMPARE(SaveSync::sync(targets, syncRoot, state, notRunning, explicitShared).outcome,
+           SaveSync::Outcome::Pushed);
+}
+
+void SaveSyncTests::missingMountAndInterruptedTransfersFailSafely() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString state = dir.filePath(QStringLiteral("state"));
+  const QString save = dir.filePath(QStringLiteral("save.srm"));
+  writeBytes(save, "LOCAL-GOOD");
+
+  const SaveSync::TargetSet targets{QStringLiteral("retroarch:offline"), QStringLiteral("Offline"),
+                                    false, {{QStringLiteral("sram"), save, false, {}, {}}}};
+  const auto notRunning = [] { return false; };
+
+  // Unmounted / missing sync root.
+  QCOMPARE(SaveSync::sync(targets, dir.filePath(QStringLiteral("unmounted-nas")), state, notRunning).outcome,
+           SaveSync::Outcome::SyncRootUnavailable);
+
+  // Push once, then corrupt remote file bytes -> RemoteIncomplete, local untouched!
+  QVERIFY(QDir().mkpath(syncRoot));
+  const auto pushed = SaveSync::sync(targets, syncRoot, state, notRunning);
+  QCOMPARE(pushed.outcome, SaveSync::Outcome::Pushed);
+
+  const QString remoteFile =
+      syncRoot + QStringLiteral("/games/retroarch_offline/snapshots/") + pushed.snapshotId +
+      QStringLiteral("/files/sram/save.srm");
+  writeBytes(remoteFile, "CORRUPTED-PARTIAL-BYTES");
+
+  const auto corruptRes = SaveSync::sync(targets, syncRoot, state, notRunning);
+  QCOMPARE(corruptRes.outcome, SaveSync::Outcome::RemoteIncomplete);
+  QCOMPARE(readBytes(save), QByteArray("LOCAL-GOOD"));
+
+  // Missing manifest (interrupted transfer before manifest-last publication) -> RemoteIncomplete!
+  const QString manifestPath =
+      syncRoot + QStringLiteral("/games/retroarch_offline/snapshots/") + pushed.snapshotId +
+      QStringLiteral("/manifest.json");
+  QVERIFY(QFile::remove(manifestPath));
+  QCOMPARE(SaveSync::sync(targets, syncRoot, state, notRunning).outcome,
+           SaveSync::Outcome::RemoteIncomplete);
+}
+
+void SaveSyncTests::symlinksRefusedOnLocalAndRemote() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString state = dir.filePath(QStringLiteral("state"));
+  QVERIFY(QDir().mkpath(syncRoot));
+
+  const QString realFile = dir.filePath(QStringLiteral("real.srm"));
+  const QString linkFile = dir.filePath(QStringLiteral("link.srm"));
+  writeBytes(realFile, "SECRET");
+  QCOMPARE(::symlink(QFile::encodeName(realFile).constData(),
+                     QFile::encodeName(linkFile).constData()),
+           0);
+
+  const SaveSync::TargetSet targets{QStringLiteral("retroarch:symlink"), QStringLiteral("Link"),
+                                    false, {{QStringLiteral("sram"), linkFile, false, {}, {}}}};
+  QCOMPARE(SaveSync::sync(targets, syncRoot, state, [] { return false; }).outcome,
+           SaveSync::Outcome::Error);
+}
+
+void SaveSyncTests::pullRollsBackOnWriteFailure() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString stateA = dir.filePath(QStringLiteral("stateA"));
+  const QString stateB = dir.filePath(QStringLiteral("stateB"));
+  QVERIFY(QDir().mkpath(syncRoot));
+
+  const QString a1 = dir.filePath(QStringLiteral("a/slot1.srm"));
+  const QString a2 = dir.filePath(QStringLiteral("a/slot2.srm"));
+  const QString b1 = dir.filePath(QStringLiteral("b/slot1.srm"));
+  const QString b2 = dir.filePath(QStringLiteral("b/slot2.srm"));
+  writeBytes(a1, "V1-SLOT1");
+  writeBytes(a2, "V1-SLOT2");
+
+  const SaveSync::TargetSet targetsA{
+      QStringLiteral("retroarch:rollback"),
+      QStringLiteral("Rollback"),
+      false,
+      {{QStringLiteral("slot1"), a1, false, {}, {}},
+       {QStringLiteral("slot2"), a2, false, {}, {}}}};
+  const SaveSync::TargetSet targetsB{
+      QStringLiteral("retroarch:rollback"),
+      QStringLiteral("Rollback"),
+      false,
+      {{QStringLiteral("slot1"), b1, false, {}, {}},
+       {QStringLiteral("slot2"), b2, false, {}, {}}}};
+  const auto notRunning = [] { return false; };
+
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::Pushed);
+  QCOMPARE(SaveSync::sync(targetsB, syncRoot, stateB, notRunning).outcome, SaveSync::Outcome::Pulled);
+
+  // Push V2 from A.
+  writeBytes(a1, "V2-SLOT1");
+  writeBytes(a2, "V2-SLOT2");
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::Pushed);
+
+  // Pull V2 on B, injecting a write failure on the 2nd file!
+  int calls = 0;
+  SaveSync::Options failingOpts;
+  failingOpts.writeFile = [&](const QString& dest, const QByteArray& bytes) {
+    if (++calls == 2) return false;
+    QFile f(dest);
+    return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(bytes) == bytes.size();
+  };
+  const auto failedPull = SaveSync::sync(targetsB, syncRoot, stateB, notRunning, failingOpts);
+  QCOMPARE(failedPull.outcome, SaveSync::Outcome::Error);
+  QVERIFY(failedPull.rolledBack);
+  // First file must be restored back to exact V1 bytes!
+  QCOMPARE(readBytes(b1), QByteArray("V1-SLOT1"));
+  QCOMPARE(readBytes(b2), QByteArray("V1-SLOT2"));
+}
+
+void SaveSyncTests::pendingJobsStabilizeAndSurviveOfflineMount() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("nas-sync"));
+  const QString state = dir.filePath(QStringLiteral("state"));
+  const QString save = dir.filePath(QStringLiteral("save.srm"));
+  writeBytes(save, "WRITING-1");
+
+  SaveSync::PendingJob job;
+  job.portableId = QStringLiteral("retroarch:headless");
+  job.title = QStringLiteral("Headless Game");
+  job.source = QStringLiteral("RetroArch");
+  job.targets = {{QStringLiteral("sram"), save, false, {}, {}}};
+  QVERIFY(SaveSync::enqueuePendingJob(state, job));
+  QCOMPARE(SaveSync::loadPendingJobs(state).size(), 1);
+
+  const auto notRunning = [] { return false; };
+
+  // Poll 1: observes hash (stablePolls = 1 < 2) -> deferred.
+  const auto p1 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
+  QCOMPARE(p1.completed, 0);
+  QCOMPARE(p1.deferred, 1);
+
+  // Emulator flushes more bytes mid-stabilization -> resets stablePolls to 1.
+  writeBytes(save, "WRITING-FINAL");
+  const auto p2 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
+  QCOMPARE(p2.completed, 0);
+  QCOMPARE(p2.deferred, 1);
+
+  // Poll 3: stable, but NAS mount is still offline -> stays deferred without losing job!
+  const auto p3 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
+  QCOMPARE(p3.completed, 0);
+  QCOMPARE(p3.deferred, 1);
+  QCOMPARE(SaveSync::loadPendingJobs(state).size(), 1);
+
+  // NAS comes online -> completes cleanly on next poll!
+  QVERIFY(QDir().mkpath(syncRoot));
+  const auto p4 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
+  QCOMPARE(p4.completed, 1);
+  QCOMPARE(p4.deferred, 0);
+  QVERIFY(SaveSync::loadPendingJobs(state).isEmpty());
+}
+
+void SaveSyncTests::ludusaviArgumentsAreStrict() {
+  const QStringList args = SaveSync::ludusaviArguments(
+      QStringLiteral("backup"), QStringLiteral("Hades"), QStringLiteral("/tmp/ludusavi-backups"));
+  QCOMPARE(args, QStringList({QStringLiteral("backup"), QStringLiteral("--force"),
+                              QStringLiteral("--path"), QStringLiteral("/tmp/ludusavi-backups"),
+                              QStringLiteral("--"), QStringLiteral("Hades")}));
+  QVERIFY(SaveSync::ludusaviArguments(QStringLiteral("delete"), QStringLiteral("Hades")).isEmpty());
+  QVERIFY(SaveSync::ludusaviArguments(QStringLiteral("backup"), QStringLiteral("Bad\nTitle")).isEmpty());
+}
+
+void SaveSyncTests::diskUsageSteamAcfSheetHardlinksSymlinkLoopAndBounds() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+
+  // 1. Exact Steam SizeOnDisk from appmanifest.acf.
+  const QString steamApps = dir.filePath(QStringLiteral("SteamLibrary/steamapps"));
+  const QString gameDir = steamApps + QStringLiteral("/common/Portal2");
+  QVERIFY(QDir().mkpath(gameDir));
+  writeBytes(steamApps + QStringLiteral("/appmanifest_620.acf"),
+             "\"AppState\"\n{\n\t\"appid\"\t\"620\"\n\t\"SizeOnDisk\"\t\"12345678900\"\n}\n");
+  const auto steamM = DiskUsageScanner::measureEntry(
+      {QStringLiteral("k1"), QStringLiteral("Steam"), QStringLiteral("620"), gameDir, {}});
+  QCOMPARE(steamM.bytes, 12345678900LL);
+  QCOMPARE(DiskUsageScanner::formatSize(steamM.bytes), QStringLiteral("11.5 GB"));
+
+  // 2. Multi-track .cue sheet sums referenced .bin tracks.
+  const QString romDir = dir.filePath(QStringLiteral("roms/ps1"));
+  writeBytes(romDir + QStringLiteral("/track1.bin"), QByteArray(4096, 'A'));
+  writeBytes(romDir + QStringLiteral("/track2.bin"), QByteArray(2048, 'B'));
+  const QString cue = romDir + QStringLiteral("/disc.cue");
+  writeBytes(cue, "FILE \"track1.bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE \"track2.bin\" BINARY\n");
+  const auto cueM = DiskUsageScanner::measureEntry(
+      {QStringLiteral("k2"), QStringLiteral("RetroArch"), cue, cue, {}});
+  QCOMPARE(cueM.bytes, QFileInfo(cue).size() + 4096 + 2048);
+
+  // 3. Directory walk deduplicates hardlinks and ignores symlink loops.
+  const QString customDir = dir.filePath(QStringLiteral("heroic/MyGame"));
+  const QString fileA = customDir + QStringLiteral("/data.pak");
+  const QString fileHardlink = customDir + QStringLiteral("/data_hardlink.pak");
+  writeBytes(fileA, QByteArray(8192, 'X'));
+  QCOMPARE(::link(QFile::encodeName(fileA).constData(),
+                  QFile::encodeName(fileHardlink).constData()),
+           0);
+  QCOMPARE(::symlink(QFile::encodeName(customDir).constData(),
+                     QFile::encodeName(customDir + QStringLiteral("/loop")).constData()),
+           0);
+  const auto dirM = DiskUsageScanner::measureEntry(
+      {QStringLiteral("k3"), QStringLiteral("Heroic"), QStringLiteral("g1"), customDir, {}});
+  QCOMPARE(dirM.bytes, 8192LL);
+  QVERIFY(!dirM.timedOut);
+
+  // 4. Broad system/home roots are refused.
+  QVERIFY(!DiskUsageScanner::isSafeMeasureRoot(QStringLiteral("/")));
+  QVERIFY(!DiskUsageScanner::isSafeMeasureRoot(QDir::homePath()));
+  QVERIFY(!DiskUsageScanner::isSafeMeasureRoot(QStringLiteral("/usr")));
+
+  // 5. File count budget overflow returns unknown (-1) with timedOut=true.
+  DiskUsageScanner::Limits tiny;
+  tiny.maxFilesPerGame = 1;
+  const auto capped = DiskUsageScanner::measureEntry(
+      {QStringLiteral("k3"), QStringLiteral("Heroic"), QStringLiteral("g1"), customDir, {}}, tiny);
+  QCOMPARE(capped.bytes, -1LL);
+  QVERIFY(capped.timedOut);
+}
+
+void SaveSyncTests::mediaLibraryIndexesOwnedScreenshotsAndRefusesForeignTrash() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString dbPath = dir.filePath(QStringLiteral("library.db"));
+  const QString shotsRoot = dir.filePath(QStringLiteral("Pictures/Screenshots"));
+  const QString foreignRoot = dir.filePath(QStringLiteral("Documents"));
+  QVERIFY(QDir().mkpath(shotsRoot));
+  QVERIFY(QDir().mkpath(foreignRoot));
+
+  const QString ownedShot = shotsRoot + QStringLiteral("/screenshot-2026-12-19.png");
+  const QString foreignFile = foreignRoot + QStringLiteral("/taxes.png");
+  writeBytes(ownedShot, "PNGDATA");
+  writeBytes(foreignFile, "IMPORTANT");
+
+  QSqlDatabase db;
+  QVERIFY(SessionDatabase::open(db, dbPath, QStringLiteral("media-lib-test")));
+
+  // Recording foreign screenshot is refused.
+  const auto refused = MediaLibrary::recordScreenshot(
+      db, foreignFile, QStringLiteral("Steam"), QStringLiteral("620"), QStringLiteral("Portal 2"),
+      1700000000, {shotsRoot});
+  QCOMPARE(refused.id, 0LL);
+
+  // Recording owned screenshot succeeds and lists cleanly.
+  const auto saved = MediaLibrary::recordScreenshot(
+      db, ownedShot, QStringLiteral("Steam"), QStringLiteral("620"), QStringLiteral("Portal 2"),
+      1700000000, {shotsRoot});
+  QVERIFY(saved.id > 0);
+  const auto listed = MediaLibrary::screenshotsForGames(
+      db, {{QStringLiteral("Steam"), QStringLiteral("620")}});
+  QCOMPARE(listed.size(), 1);
+  QCOMPARE(listed.first().path, QFileInfo(ownedShot).canonicalFilePath());
+
+  // Trashing foreign file or symlink is refused!
+  QString err;
+  QVERIFY(!MediaLibrary::trashOwnedMedia(foreignFile, {shotsRoot}, &err));
+  QVERIFY(QFileInfo::exists(foreignFile));
+
+  const QString evilLink = shotsRoot + QStringLiteral("/evil.png");
+  QCOMPARE(::symlink(QFile::encodeName(foreignFile).constData(),
+                     QFile::encodeName(evilLink).constData()),
+           0);
+  QVERIFY(!MediaLibrary::trashOwnedMedia(evilLink, {shotsRoot}, &err));
+  QVERIFY(QFileInfo::exists(foreignFile));
+
+  db.close();
+  db = QSqlDatabase();
+  QSqlDatabase::removeDatabase(QStringLiteral("media-lib-test"));
+}
+
+void SaveSyncTests::gameNotesAndSortBySizeRoundTripBackupV3() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString dbPath = dir.filePath(QStringLiteral("library.db"));
+  const QString dbRestored = dir.filePath(QStringLiteral("restored.db"));
+  const QString archivePath = dir.filePath(QStringLiteral("backup.omakade-backup"));
+
+  const QString smallRom = dir.filePath(QStringLiteral("roms/small.sfc"));
+  const QString largeRom = dir.filePath(QStringLiteral("roms/large.sfc"));
+  writeBytes(smallRom, QByteArray(1024, 'S'));
+  writeBytes(largeRom, QByteArray(1024 * 256, 'L'));
+
+  auto makeSourceModel = [&] {
+    auto* src = new QStandardItemModel();
+    auto add = [&](const QString& title, const QString& appId, const QString& path) {
+      auto* item = new QStandardItem(title);
+      item->setData(title, GameRoles::Title);
+      item->setData(QStringLiteral("RetroArch"), GameRoles::Source);
+      item->setData(QStringLiteral("snes9x_libretro.so"), GameRoles::Runner);
+      item->setData(appId, GameRoles::AppId);
+      item->setData(path, GameRoles::InstallPath);
+      item->setData(true, GameRoles::Installed);
+      src->appendRow(item);
+    };
+    add(QStringLiteral("Alpha Small"), QStringLiteral("small"), smallRom);
+    add(QStringLiteral("Beta Large"), QStringLiteral("large"), largeRom);
+    return src;
+  };
+
+  {
+    UnifiedGameModel unified(dbPath);
+    std::unique_ptr<QStandardItemModel> src(makeSourceModel());
+    unified.addSourceModel(src.get());
+    LibraryFilterModel filter;
+    filter.setSourceModel(&unified);
+
+    // Save a multi-line personal note and reject disallowed control characters.
+    QVERIFY(filter.setGameNote(0, QStringLiteral("Boss weak to ice.\nCheck secret door.")));
+    QCOMPARE(filter.gameNote(0), QStringLiteral("Boss weak to ice.\nCheck secret door."));
+    QVERIFY(!filter.setGameNote(0, QStringLiteral("Bad") + QChar(0x07) + QStringLiteral("bell")));
+
+    // Sort by Size triggers async scan and orders Beta Large before Alpha Small.
+    filter.setSortMode(LibraryFilterModel::SortMode::Size);
+    QTRY_COMPARE_WITH_TIMEOUT(filter.index(0, 0).data(GameRoles::Title).toString(),
+                              QStringLiteral("Beta Large"), 5000);
+    QVERIFY(filter.index(0, 0).data(GameRoles::InstallBytes).toLongLong() >
+            filter.index(1, 0).data(GameRoles::InstallBytes).toLongLong());
+
+    // SavedFilterRules version 4 accepts SortMode::Size, while version 2 rejects sort=6.
+    const QVariantMap state = filter.filterState();
+    QCOMPARE(state.value(QStringLiteral("version")).toInt(), 4);
+    QCOMPARE(state.value(QStringLiteral("sort")).toInt(), 6);
+    QVERIFY(SavedFilterRules::valid(QJsonObject::fromVariantMap(state)));
+    QJsonObject badV2 = QJsonObject::fromVariantMap(state);
+    badV2.insert(QStringLiteral("version"), 2);
+    badV2.remove(QStringLiteral("review"));
+    QVERIFY(!SavedFilterRules::valid(badV2));
+
+    // Export Backup v3 with game_notes + library_sort_mode="size".
+    QJsonObject settings{{QStringLiteral("library_sort_mode"), QStringLiteral("size")}};
+    BackupPayload payload;
+    QString err;
+    QVERIFY2(BackupSnapshot::capture(dbPath, settings, &payload, &err), qPrintable(err));
+    QCOMPARE(payload.library.value(QStringLiteral("game_notes")).toArray().size(), 1);
+    QVERIFY2(BackupArchive::write(archivePath, payload, &err), qPrintable(err));
+  }
+
+  // Restore into a fresh database and confirm the note survives intact.
+  BackupPayload loaded;
+  QString err;
+  QVERIFY2(BackupArchive::read(archivePath, &loaded, &err), qPrintable(err));
+  QVERIFY2(BackupDatabase::restore(dbRestored, loaded, BackupDatabase::Mode::Replace, &err),
+           qPrintable(err));
+
+  UnifiedGameModel reloaded(dbRestored);
+  std::unique_ptr<QStandardItemModel> src2(makeSourceModel());
+  reloaded.addSourceModel(src2.get());
+  QCOMPARE(reloaded.gameNote(0), QStringLiteral("Boss weak to ice.\nCheck secret door."));
+}
+
+QTEST_GUILESS_MAIN(SaveSyncTests)
+#include "SaveSyncTests.moc"

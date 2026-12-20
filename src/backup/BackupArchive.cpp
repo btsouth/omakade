@@ -115,6 +115,7 @@ QMap<QString, QStringList> BackupArchive::tableColumns() {
           {"user_game_flags", {"source", "runner", "app_id", "favorite", "hidden"}},
           {"game_organization",
            {"source", "runner", "app_id", "completion_status", "tags_json", "pinned"}},
+          {"game_notes", {"source", "runner", "app_id", "note", "updated_at"}},
           {"collections", {"name", "created_at"}},
           {"collection_games", {"collection_name", "source", "runner", "app_id"}},
           {"game_link_members", {"group_id", "source", "runner", "app_id", "is_primary"}},
@@ -337,6 +338,13 @@ bool BackupArchive::validate(const BackupPayload& payload, QString* error) {
           if (!(choice.value("rejected").toBool() ||
                 (choice.value("manualMatch").toBool() && choice.contains("igdbId"))))
             return fail(error, "A game identification has no user choice.");
+        } else if (column == "note") {
+          if (!text(field, PersonalDataRules::kMaxGameNoteLength) ||
+              PersonalDataRules::hasDisallowedNoteControlCharacters(field.toString()))
+            return fail(error, "A personal game note is invalid.");
+        } else if (column == "updated_at") {
+          if (!integer(field, 0, 1e15))
+            return fail(error, "A personal game note timestamp is invalid.");
         } else if (column == "favorite" || column == "hidden") {
           if (!(table.key() == "user_game_flags" && field.isNull()) && !flag(field))
             return fail(error, "A personal flag is invalid.");
@@ -520,8 +528,8 @@ bool BackupArchive::validate(const BackupPayload& payload, QString* error) {
       if (!QStringList{"detail", "grid"}.contains(setting.value().toString()))
         return fail(error, "The library view is invalid.");
     } else if (setting.key() == "library_sort_mode") {
-      if (!QStringList{"title", "recent", "playtime", "rating", "popularity", "installed"}.contains(
-              setting.value().toString()))
+      if (!QStringList{"title", "recent", "playtime", "rating", "popularity", "installed", "size"}
+               .contains(setting.value().toString()))
         return fail(error, "The library sort order is invalid.");
     } else if (setting.key() == "gog_library_paths") {
       if (!setting.value().isArray() || setting.value().toArray().size() > 64)

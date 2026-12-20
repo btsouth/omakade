@@ -1,5 +1,6 @@
 #include "saves/SaveBackups.h"
 #include "saves/SaveLayouts.h"
+#include "saves/SaveSync.h"
 #include "tracking/ProcFs.h"
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -873,7 +874,142 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
     ++m_revision;
     emit changed();
   }
+  // Persist a post-exit sync job for omakade-sessiond so headless launches (--play / auto-close)
+  // still stabilize and sync saves after the emulator exits.
+  if (m_syncEnabled && !m_syncFolder.isEmpty() && !layout.shared) {
+    SaveSync::GameContext syncCtx;
+    syncCtx.source = source;
+    syncCtx.appId = id;
+    syncCtx.title = QFileInfo(game).completeBaseName();
+    syncCtx.romPath = game;
+    syncCtx.core = core;
+    syncCtx.flatpak = flatpak;
+    const SaveSync::TargetSet targets = SaveSync::buildTargetSet(syncCtx, layout);
+    if (!targets.portableId.isEmpty() && !targets.targets.isEmpty()) {
+      SaveSync::PendingJob job;
+      job.portableId = targets.portableId;
+      job.title = targets.title;
+      job.source = source;
+      job.shared = targets.shared;
+      job.targets = targets.targets;
+      SaveSync::enqueuePendingJob(SaveSync::defaultStateDir(), job);
+    }
+  }
   return true;
+}
+
+bool SaveBackups::ludusaviAvailable() const {
+  return !SaveSync::ludusaviExecutable().isEmpty();
+}
+
+namespace {
+QVariantMap syncResultMap(const SaveSync::Result& r) {
+  QString status = QStringLiteral("error");
+  switch (r.outcome) {
+  case SaveSync::Outcome::UpToDate: status = QStringLiteral("up-to-date"); break;
+  case SaveSync::Outcome::Pushed: status = QStringLiteral("pushed"); break;
+  case SaveSync::Outcome::Pulled: status = QStringLiteral("pulled"); break;
+  case SaveSync::Outcome::Conflict: status = QStringLiteral("conflict"); break;
+  case SaveSync::Outcome::SharedRefused: status = QStringLiteral("shared-refused"); break;
+  case SaveSync::Outcome::SyncRootUnavailable: status = QStringLiteral("unavailable"); break;
+  case SaveSync::Outcome::RemoteIncomplete: status = QStringLiteral("incomplete"); break;
+  case SaveSync::Outcome::EmulatorRunning: status = QStringLiteral("running"); break;
+  case SaveSync::Outcome::InvalidTarget: status = QStringLiteral("invalid"); break;
+  case SaveSync::Outcome::Error: status = QStringLiteral("error"); break;
+  }
+  return {{QStringLiteral("status"), status},
+          {QStringLiteral("portableId"), r.portableId},
+          {QStringLiteral("message"), r.message},
+          {QStringLiteral("rolledBack"), r.rolledBack}};
+}
+} // namespace
+
+QVariantMap SaveBackups::syncSelected(const QString& title, bool allowSharedContainer) {
+  if (m_syncFolder.isEmpty()) {
+    const QString msg = QStringLiteral("Choose a Save Sync folder in Settings first.");
+    report(msg);
+    return {{QStringLiteral("status"), QStringLiteral("unavailable")},
+            {QStringLiteral("message"), msg}};
+  }
+  const auto layout = resolve(m_context);
+  SaveSync::GameContext ctx;
+  ctx.source = m_context.value(QStringLiteral("source")).toString();
+  ctx.appId = m_context.value(QStringLiteral("id")).toString();
+  ctx.title = !title.isEmpty() ? title : QFileInfo(m_game).completeBaseName();
+  ctx.romPath = m_game;
+  ctx.core = m_context.value(QStringLiteral("core")).toString();
+  ctx.flatpak = m_context.value(QStringLiteral("flatpak")).toBool();
+  const SaveSync::TargetSet targets = SaveSync::buildTargetSet(ctx, layout);
+  SaveSync::Options opts;
+  opts.allowSharedContainer = allowSharedContainer;
+  const SaveSync::Result res =
+      SaveSync::sync(targets, m_syncFolder, SaveSync::defaultStateDir(), m_running, opts);
+  report(res.message, res.outcome == SaveSync::Outcome::Conflict ||
+                          res.outcome == SaveSync::Outcome::Error);
+  ++m_revision;
+  emit changed();
+  return syncResultMap(res);
+}
+
+QVariantMap SaveBackups::resolveSyncConflict(const QString& title, bool keepLocal,
+                                             bool allowSharedContainer) {
+  if (m_syncFolder.isEmpty()) {
+    return {{QStringLiteral("status"), QStringLiteral("unavailable")},
+            {QStringLiteral("message"), QStringLiteral("Choose a Save Sync folder in Settings first.")}};
+  }
+  const auto layout = resolve(m_context);
+  SaveSync::GameContext ctx;
+  ctx.source = m_context.value(QStringLiteral("source")).toString();
+  ctx.appId = m_context.value(QStringLiteral("id")).toString();
+  ctx.title = !title.isEmpty() ? title : QFileInfo(m_game).completeBaseName();
+  ctx.romPath = m_game;
+  ctx.core = m_context.value(QStringLiteral("core")).toString();
+  ctx.flatpak = m_context.value(QStringLiteral("flatpak")).toBool();
+  const SaveSync::TargetSet targets = SaveSync::buildTargetSet(ctx, layout);
+  SaveSync::Options opts;
+  opts.allowSharedContainer = allowSharedContainer;
+  const SaveSync::Result res =
+      keepLocal
+          ? SaveSync::resolveConflictKeepLocal(targets, m_syncFolder, SaveSync::defaultStateDir(),
+                                               m_running, opts)
+          : SaveSync::resolveConflictKeepRemote(targets, m_syncFolder, SaveSync::defaultStateDir(),
+                                                m_running, opts);
+  report(res.message, res.outcome == SaveSync::Outcome::Error);
+  ++m_revision;
+  emit changed();
+  return syncResultMap(res);
+}
+
+QVariantList SaveBackups::syncConflicts() const {
+  QVariantList out;
+  for (const SaveSync::ConflictInfo& c : SaveSync::loadConflicts(SaveSync::defaultStateDir())) {
+    out.append(QVariantMap{{QStringLiteral("portableId"), c.portableId},
+                           {QStringLiteral("title"), c.title},
+                           {QStringLiteral("localHash"), c.localHash},
+                           {QStringLiteral("remoteHash"), c.remoteHash},
+                           {QStringLiteral("remoteSnapshotId"), c.remoteSnapshotId},
+                           {QStringLiteral("detectedAt"), c.detectedAt}});
+  }
+  return out;
+}
+
+bool SaveBackups::ludusaviBackup(const QString& title, const QString& backupPath) {
+  QString output, error;
+  const bool ok = SaveSync::runLudusavi(QStringLiteral("backup"), title, backupPath, &output, &error);
+  report(ok ? QStringLiteral("Ludusavi backed up saves for %1.").arg(title) : error, !ok);
+  ++m_revision;
+  emit changed();
+  return ok;
+}
+
+bool SaveBackups::ludusaviRestore(const QString& title, const QString& backupPath) {
+  QString output, error;
+  const bool ok =
+      SaveSync::runLudusavi(QStringLiteral("restore"), title, backupPath, &output, &error);
+  report(ok ? QStringLiteral("Ludusavi restored saves for %1.").arg(title) : error, !ok);
+  ++m_revision;
+  emit changed();
+  return ok;
 }
 void SaveBackups::selectLaunch(const QString& source, const QString& game, const QString& core,
                                bool flatpak, const QString& id, const QString& runner,

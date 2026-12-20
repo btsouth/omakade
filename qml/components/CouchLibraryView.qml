@@ -244,7 +244,8 @@ FocusScope {
       : root.libraryModel.sortMode === 2 ? "PLAYTIME"
       : root.libraryModel.sortMode === 3 ? "RATING"
       : root.libraryModel.sortMode === 4 ? "POPULARITY"
-      : root.libraryModel.sortMode === 5 ? "INSTALLED" : "TITLE"
+      : root.libraryModel.sortMode === 5 ? "INSTALLED"
+      : root.libraryModel.sortMode === 6 ? "SIZE" : "TITLE"
 
     function selectMode(mode) {
         libraryModel.mode = mode
@@ -537,7 +538,7 @@ FocusScope {
                 displayScale: Math.max(1, root.uiScale * 1.18)
                 selected: root.libraryModel.sortMode !== 0
                 onClicked: {
-                    root.libraryModel.sortMode = (root.libraryModel.sortMode + 1) % 6
+                    root.libraryModel.sortMode = (root.libraryModel.sortMode + 1) % 7
                     root.currentIndex = root.libraryModel.rowCount() > 0 ? 0 : -1
                     root.refreshCurrentGame()
                 }

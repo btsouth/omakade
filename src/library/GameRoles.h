@@ -63,6 +63,9 @@ enum Role {
   StorageUnavailable,
   // A game that reads only the keyboard and mouse. Couch views label its card.
   KeyboardOnly,
+  InstallBytes,
+  InstallSizeText,
+  Note,
 };
 
 inline QString formatPlaytime(qint64 seconds) {
@@ -118,6 +121,9 @@ inline QHash<int, QByteArray> names() {
       {ReviewReasons, "reviewReasons"},
       {ReasonDetails, "reasonDetails"},
       {KeyboardOnly, "keyboardOnly"},
+      {InstallBytes, "installBytes"},
+      {InstallSizeText, "installSizeText"},
+      {Note, "note"},
   };
 }
 } // namespace GameRoles

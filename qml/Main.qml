@@ -1001,6 +1001,7 @@ ApplicationWindow {
         }
         selectedInstallations = Library.installations(index)
         selectedInstallation = preferredInstallation(selectedInstallations, selectedGame)
+        if (!DemoMode) Library.requestDiskUsage(index)
         if (!DemoMode && selectedInstallation.source === "Steam") {
             Achievements.load(selectedInstallation.appId)
             if (SteamAccount) {
@@ -2085,6 +2086,7 @@ ApplicationWindow {
         selectedGame = Library.get(index)
         selectedInstallations = Library.installations(index)
         selectedInstallation = preferredInstallation(selectedInstallations, selectedGame)
+        if (!DemoMode) Library.requestDiskUsage(index)
         return true
     }
 
@@ -2749,7 +2751,7 @@ ApplicationWindow {
                     property Item controllerRightTarget: viewMenuButton
                     objectName: "sortButton"
                     compact: true
-                    text: Library.mode === 2 ? "SORT: RECENT" : Library.sortMode === 0 ? "SORT: TITLE" : Library.sortMode === 1 ? "SORT: RECENT" : Library.sortMode === 2 ? "SORT: PLAYTIME" : Library.sortMode === 3 ? "SORT: RATING" : Library.sortMode === 4 ? "SORT: POPULARITY" : "SORT: INSTALLED"
+                    text: Library.mode === 2 ? "SORT: RECENT" : Library.sortMode === 0 ? "SORT: TITLE" : Library.sortMode === 1 ? "SORT: RECENT" : Library.sortMode === 2 ? "SORT: PLAYTIME" : Library.sortMode === 3 ? "SORT: RATING" : Library.sortMode === 4 ? "SORT: POPULARITY" : Library.sortMode === 5 ? "SORT: INSTALLED" : "SORT: SIZE"
                     onClicked: librarySort.open()
                 }
                 GlassButton {
@@ -3289,6 +3291,19 @@ ApplicationWindow {
                 if (Library.setTags(root.selectedIndex, tags)) {
                     root.refreshAfterOrganization()
                     root.showToast("Tags updated")
+                }
+            }
+            onNoteRequested: note => {
+                if (Library.setGameNote(root.selectedIndex, note)) {
+                    root.refreshAfterOrganization()
+                    root.showToast(note.trim().length > 0 ? "Note saved" : "Note cleared")
+                } else {
+                    root.showToast("Note could not be saved")
+                }
+            }
+            onOpenInstallFolderRequested: path => {
+                if (!Library.openInstallFolder(path)) {
+                    root.showToast("Install folder is unavailable")
                 }
             }
             onCollectionToggled: function(name, included) {
@@ -4342,7 +4357,7 @@ ApplicationWindow {
         anchorItem: sortButton
         title: "SORT GAMES"
         Repeater {
-            model: ["TITLE", "RECENTLY PLAYED", "PLAYTIME", "RATING", "POPULARITY", "INSTALLED"]
+            model: ["TITLE", "RECENTLY PLAYED", "PLAYTIME", "RATING", "POPULARITY", "INSTALLED", "SIZE"]
             MenuAction {
                 required property int index
                 required property string modelData
@@ -4750,6 +4765,12 @@ ApplicationWindow {
         // Background rescans reset the library model. Re-resolve the open game by identity so
         // detail actions never land on whichever game now occupies the old row index.
         target: Library
+        function onDataChanged(topLeft, bottomRight) {
+            if (root.detailOpen && root.selectedIndex >= topLeft.row
+                    && root.selectedIndex <= bottomRight.row) {
+                root.selectedGame = Library.get(root.selectedIndex)
+            }
+        }
         function onModelReset() {
             if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
                 return

@@ -129,10 +129,31 @@ is in view.
 
 Saved clips are video files in your Videos folder under `Omakade/`. The library database
 keeps which game each clip belongs to, when it was saved, its length, and the achievement
-it was saved for, in the `highlight_clips` table. Stills for the game page are cached in
+it was saved for, in the `highlight_clips` table. Screenshots taken through the in-game
+guide stay in Omasnap's configured screenshot folder with Omasnap's naming, and are
+indexed by game in the local `game_screenshots` table so Game Details can list clips and
+screenshots together. Stills for the game page are cached in
 `$XDG_CACHE_HOME/omakade/clip-thumbnails/`. With Steam achievement clips on, Omakade reads
-the running game's Steam stats files in Steam's `appcache/stats` folder. Clips and their
-records are not uploaded and are not part of Omakade backups.
+the running game's Steam stats files in Steam's `appcache/stats` folder. Moving media to
+the trash is restricted to verified regular files inside Omakade's and Omasnap's approved
+media folders. Clips, screenshots, and their records are not uploaded and are not part of
+Omakade backups.
+
+## Personal game notes
+
+Personal notes are stored locally in the owner-only library database (`game_notes` table)
+and included in Omakade v3 backups. When a game has a note, the in-game guide can show a
+read-only **Notes** view. Personal notes are never sent to Ask AI agents, Discord Rich
+Presence, or any external service.
+
+## Cross-machine save sync
+
+Cross-machine save sync is off by default. When enabled and pointed at a local or mounted
+sync folder (such as Syncthing, NAS, or a local cloud-sync directory), Omakade writes
+immutable SHA-256 verified snapshots and manifests only to that folder, with machine-local
+sync state in `$XDG_STATE_HOME/omakade/save-sync-state.json` (0600). Omakade has no sync
+servers and makes no network requests for save sync. Optional Ludusavi actions invoke the
+local `ludusavi` binary on PATH only when explicitly triggered by the user.
 
 ## Ask
 

@@ -103,7 +103,8 @@ namespace {
 // retain their meaning, and this list stays above backupSettings(), which maps the stored name.
 const QStringList kSortModeNames = {QStringLiteral("title"), QStringLiteral("recent"),
                                     QStringLiteral("playtime"), QStringLiteral("rating"),
-                                    QStringLiteral("popularity"), QStringLiteral("installed")};
+                                    QStringLiteral("popularity"), QStringLiteral("installed"),
+                                    QStringLiteral("size")};
 const QStringList kMotionPreferences = {QStringLiteral("system"), QStringLiteral("reduced"),
                                         QStringLiteral("full")};
 bool validTextSizePreference(int value) {
@@ -1521,13 +1522,35 @@ void AppSettings::load() {
     m_couchLibraryView = couchLibraryViewMatch.captured(1);
   }
   const QRegularExpression sortMode(
-      QStringLiteral("(?m)^library_sort_mode\\s*=\\s*\"(title|recent|playtime|rating|popularity|installed)\"\\s*$"));
+      QStringLiteral("(?m)^library_sort_mode\\s*=\\s*\"(title|recent|playtime|rating|popularity|installed|size)\"\\s*$"));
   const QRegularExpressionMatch sortModeMatch = sortMode.match(contents);
   if (sortModeMatch.hasMatch()) {
     m_librarySortMode = static_cast<int>(kSortModeNames.indexOf(sortModeMatch.captured(1)));
   }
   m_sunshineOmakadeApp = readEnabled(QStringLiteral("sunshine_omakade_app"), false);
   m_sunshineGameApps = readEnabled(QStringLiteral("sunshine_game_apps"), false);
+  m_saveSyncEnabled = readEnabled(QStringLiteral("save_sync_enabled"), false);
+  const QRegularExpression syncFolderRe(QStringLiteral("(?m)^save_sync_folder\\s*=\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*$"));
+  const auto syncFolderMatch = syncFolderRe.match(contents);
+  if (syncFolderMatch.hasMatch()) {
+    const auto arr = QJsonDocument::fromJson("[" + syncFolderMatch.captured(1).toUtf8() + "]").array();
+    if (!arr.isEmpty() && arr.first().isString()) m_saveSyncFolder = arr.first().toString().trimmed();
+  }
+}
+
+void AppSettings::setSaveSyncEnabled(bool value) {
+  if (m_saveSyncEnabled == value) return;
+  m_saveSyncEnabled = value;
+  save();
+  emit saveSyncChanged();
+}
+
+void AppSettings::setSaveSyncFolder(const QString& value) {
+  const QString trimmed = value.trimmed();
+  if (m_saveSyncFolder == trimmed) return;
+  m_saveSyncFolder = trimmed;
+  save();
+  emit saveSyncChanged();
 }
 
 bool AppSettings::sunshineOmakadeApp() const { return m_sunshineOmakadeApp; }
@@ -1714,6 +1737,10 @@ bool AppSettings::save() {
                        jsonString(m_rommUrl), jsonString(m_rommLibraryRoot));
   if (!m_rommHttpApprovedUrl.isEmpty())
     contents += QStringLiteral("romm_http_approved = %1\n").arg(jsonString(m_rommHttpApprovedUrl));
+  contents += QStringLiteral("save_sync_enabled = %1\n")
+                  .arg(m_saveSyncEnabled ? QStringLiteral("true") : QStringLiteral("false"));
+  if (!m_saveSyncFolder.isEmpty())
+    contents += QStringLiteral("save_sync_folder = %1\n").arg(jsonString(m_saveSyncFolder));
   const QByteArray encoded = contents.toUtf8();
   if (file.write(encoded) != encoded.size() || !file.commit())
     return failed();
