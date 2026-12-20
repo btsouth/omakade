@@ -91,6 +91,7 @@ private:
   void finishSignIn(EpicApiState state, const QByteArray& body);
   void startTokenRefresh();
   void finishTokenRefresh(EpicApiState state, const QByteArray& body);
+  void expireSignIn();
   void startFetch();
   void finishFetch();
   bool persist(const EpicAchievementsResult& result);

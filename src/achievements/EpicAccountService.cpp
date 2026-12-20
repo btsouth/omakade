@@ -213,6 +213,8 @@ void EpicAccountService::finishSignIn(EpicApiState state, const QByteArray& body
   EpicSession session;
   state = sessionReply(state, body, &session, &error);
   if (state != EpicApiState::Ready) {
+    // Still signed out, so a game opened meanwhile has nothing to load.
+    m_pendingAutoRefresh.clear();
     setBusy(false);
     setStatus(state == EpicApiState::SignedOut ? QStringLiteral("invalid-key") : stateName(state),
               state == EpicApiState::Offline ? QStringLiteral("Epic is unreachable. Try again "
@@ -290,8 +292,9 @@ void EpicAccountService::refreshAchievements(const QString& appName) {
 void EpicAccountService::startTokenRefresh() {
   if (m_session.refreshExpiresAt > 0 &&
       m_session.refreshExpiresAt <= QDateTime::currentSecsSinceEpoch()) {
-    // Not from inside the Secret Service reply that may have led here.
-    QTimer::singleShot(0, this, [this] { finishTokenRefresh(EpicApiState::SignedOut, {}); });
+    // Known to be expired, so there is no reply to read. Not from inside the Secret Service
+    // reply that may have led here.
+    QTimer::singleShot(0, this, [this] { expireSignIn(); });
     return;
   }
   QNetworkRequest request(EpicAchievementApi::tokenUrl());
@@ -311,9 +314,7 @@ void EpicAccountService::finishTokenRefresh(EpicApiState state, const QByteArray
     state = EpicApiState::SignedOut;
   }
   if (state == EpicApiState::SignedOut) {
-    // The stored sign-in has expired or was revoked, so it is of no further use.
-    m_session = {};
-    beginSecretOperation(SecretAction::ClearExpired);
+    expireSignIn();
     return;
   }
   if (state != EpicApiState::Ready) {
@@ -325,6 +326,12 @@ void EpicAccountService::finishTokenRefresh(EpicApiState state, const QByteArray
   m_session = session;
   // Epic hands out a new refresh token with each refresh, so keep the new one.
   beginSecretOperation(SecretAction::StoreRefreshed, EpicAchievementApi::storedSecret(session));
+}
+
+// The stored sign-in has expired or was revoked, so it is of no further use.
+void EpicAccountService::expireSignIn() {
+  m_session = {};
+  beginSecretOperation(SecretAction::ClearExpired);
 }
 
 void EpicAccountService::startFetch() {
@@ -461,9 +468,11 @@ void EpicAccountService::finishSecretOperation() {
   case SecretAction::StoreSignIn: {
     EpicSession session = m_pendingSession;
     m_pendingSession = {};
-    setBusy(false);
     if (!result.success) {
-      // Without a stored sign-in Omakade would forget it on the next start.
+      // Without a stored sign-in Omakade would forget it on the next start. Nothing can be
+      // read without one, so a game opened meanwhile waits for the next visit.
+      m_pendingAutoRefresh.clear();
+      setBusy(false);
       setStatus(QStringLiteral("secret-service"),
                 unavailable() + QStringLiteral(". The Epic sign-in was not saved."));
       return;
@@ -477,6 +486,10 @@ void EpicAccountService::finishSecretOperation() {
     m_settings->setEpicAccount(session.accountId, session.displayName);
     emit accountChanged();
     setStatus(QStringLiteral("connected"), signedInText(session.displayName));
+    // Load the game opened during sign-in, or else the one shown last, so its page fills in
+    // without another visit.
+    if (m_pendingAutoRefresh.isEmpty()) m_pendingAutoRefresh = m_shownAppName;
+    endRefresh();
     return;
   }
   case SecretAction::LookupForRefresh: {

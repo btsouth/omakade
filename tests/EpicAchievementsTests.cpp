@@ -370,6 +370,36 @@ private slots:
              EpicApiState::RemoteError);
     QCOMPARE(EpicAchievementApi::parseAchievements("<html>", fixture("player.json"), &result),
              EpicApiState::RemoteError);
+    // A player without a record for the game is an explicit null.
+    QCOMPARE(EpicAchievementApi::parseAchievements(
+                 fixture("definitions.json"),
+                 R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":null}}})",
+                 &result),
+             EpicApiState::Ready);
+    QCOMPARE(result.unlocked, 0);
+    // Anything missing or wrongly typed would read as "nothing unlocked" or "no achievements"
+    // and overwrite the cache, so it is refused.
+    for (const char* player :
+         {"{}", R"({"data":{}})", R"({"data":{"PlayerAchievement":{}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":{}}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":["x"]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":"x"}]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":"x"}]}]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"unlocked":true}}]}]}}}})"}) {
+      QVERIFY2(EpicAchievementApi::parseAchievements(fixture("definitions.json"), player,
+                                                     &result) == EpicApiState::RemoteError,
+               player);
+    }
+    for (const char* definitions :
+         {"{}", R"({"data":{"Achievement":{}}})",
+          R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":"x"}}})",
+          R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":{}}}})",
+          R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":{"achievements":"x"}}}})"}) {
+      QVERIFY2(EpicAchievementApi::parseAchievements(definitions, fixture("player.json"),
+                                                     &result) == EpicApiState::RemoteError,
+               definitions);
+    }
     QJsonObject twice = QJsonDocument::fromJson(fixture("definitions.json")).object();
     QByteArray duplicated = QJsonDocument(twice).toJson();
     duplicated.replace("\"Collector\"", "\"FirstSteps\"");
@@ -419,9 +449,13 @@ private slots:
       QVERIFY(network.sent.isEmpty());
 
       QSignalSpy account(&service, &EpicAccountService::accountChanged);
+      QSignalSpy updated(&service, &EpicAccountService::achievementsUpdated);
       service.signIn(QString::fromLatin1(kPastedPage));
-      QTRY_VERIFY(service.hasApiKey());
-      QVERIFY(!service.busy());
+      // The game on screen before signing in loads as soon as the sign-in is stored.
+      QVERIFY(updated.wait(5000));
+      QCOMPARE(updated.first().first().toString(), key());
+      QVERIFY(service.hasApiKey());
+      QTRY_VERIFY(!service.busy());
       QCOMPARE(service.username(), QStringLiteral("FixturePlayer"));
       QCOMPARE(service.state(), QStringLiteral("connected"));
       QCOMPARE(settings.epicAccountId(), QString::fromLatin1(kAccount));
@@ -434,11 +468,6 @@ private slots:
       QVERIFY(memory.secret.contains("fixture-refresh-token-0001"));
       QVERIFY(!memory.secret.contains("access-token"));
 
-      QSignalSpy updated(&service, &EpicAccountService::achievementsUpdated);
-      service.refreshAchievementsIfStale(kApp);
-      QVERIFY(service.busy());
-      QVERIFY(updated.wait(5000));
-      QCOMPARE(updated.first().first().toString(), key());
       QCOMPARE(service.state(), QStringLiteral("connected"));
       // The access token from the sign-in was used; there was no refresh.
       QVERIFY(network.sentTo("refresh").isEmpty());
@@ -534,6 +563,54 @@ private slots:
     QCOMPARE(rows(database, "SELECT count(*) FROM achievements WHERE source = 'epic'")
                  .first().toList().first().toInt(),
              0);
+  }
+
+  void gameOpenedDuringSignInLoadsAfterIt() {
+    QTemporaryDir directory;
+    const QString database = makeDatabase(directory);
+    AppSettings settings(directory.filePath("config.toml"));
+    EpicNetwork network;
+    MemoryStore memory;
+    EpicAccountService service(database, &settings, &network, memory.store());
+    QSignalSpy updated(&service, &EpicAccountService::achievementsUpdated);
+    service.signIn(QString::fromLatin1(kPastedPage));
+    QVERIFY(service.busy());
+    service.refreshAchievementsIfStale(kApp);
+    QVERIFY(updated.wait(5000));
+    QCOMPARE(updated.first().first().toString(), key());
+    QTRY_VERIFY(!service.busy());
+    QCOMPARE(network.sentTo("player").size(), 1);
+  }
+
+  void expiredRefreshTokenAsksToSignInAgain() {
+    QTemporaryDir directory;
+    const QString database = makeDatabase(directory);
+    AppSettings settings(directory.filePath("config.toml"));
+    EpicNetwork network;
+    MemoryStore memory;
+    {
+      EpicAccountService service(database, &settings, &network, memory.store());
+      service.signIn(QString::fromLatin1(kPastedPage));
+      QTRY_VERIFY(service.hasApiKey());
+      QTRY_VERIFY(!service.busy());
+    }
+    // The stored refresh token ran out while Omakade was closed.
+    QJsonObject stored = QJsonDocument::fromJson(memory.secret).object();
+    stored.insert(QStringLiteral("refresh_expires_at"), 1);
+    memory.secret = QJsonDocument(stored).toJson(QJsonDocument::Compact);
+    network.sent.clear();
+
+    EpicAccountService service(database, &settings, &network, memory.store());
+    QSignalSpy cleared(&service, &EpicAccountService::achievementsCleared);
+    service.refreshAchievements(kApp);
+    QTRY_VERIFY(!service.busy());
+    QCOMPARE(service.state(), QStringLiteral("invalid-key"));
+    QVERIFY(service.statusText().contains(QStringLiteral("Sign in again")));
+    QVERIFY(!service.hasApiKey());
+    QVERIFY(memory.secret.isEmpty());
+    QCOMPARE(cleared.size(), 1);
+    // Known to be expired, so Epic was not asked.
+    QVERIFY(network.sentTo("refresh").isEmpty());
   }
 
   void refusedCodeAndLockedKeyring() {

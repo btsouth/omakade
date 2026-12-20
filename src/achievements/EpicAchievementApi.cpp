@@ -260,6 +260,17 @@ QString iconUrl(const QString& value) {
   return url.toString(QUrl::FullyEncoded);
 }
 
+namespace {
+// The value under key when value is an object; undefined otherwise, so a missing or wrongly
+// typed level shows as missing.
+QJsonValue member(const QJsonValue& value, const char* key) {
+  return value.isObject() ? value.toObject().value(QLatin1String(key)) : QJsonValue(QJsonValue::Undefined);
+}
+
+// Present, and either an explicit null or a list.
+bool nullOrArray(const QJsonValue& value) { return value.isNull() || value.isArray(); }
+} // namespace
+
 EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& player,
                                EpicAchievementsResult* result, QString* error) {
   const auto fail = [error](EpicApiState state, const QString& message) {
@@ -278,16 +289,17 @@ EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& 
     return fail(state, QStringLiteral("Epic could not read your achievement progress."));
   }
 
-  const QJsonValue product = definitionsRoot.value(QStringLiteral("data"))
-                                 .toObject()
-                                 .value(QStringLiteral("Achievement"))
-                                 .toObject()
-                                 .value(QStringLiteral("productAchievementsRecordBySandbox"));
-  if (!product.isObject() && !product.isNull()) {
+  // Every level must be there with the right type. Epic answers a game without achievements
+  // with an explicit null or an empty list; anything else is a reply Omakade does not
+  // understand, and the cached list stays as it was.
+  const QJsonValue product =
+      member(member(definitionsRoot.value(QStringLiteral("data")), "Achievement"),
+             "productAchievementsRecordBySandbox");
+  const QJsonValue achievements = member(product, "achievements");
+  if (!(product.isNull() || (product.isObject() && nullOrArray(achievements)))) {
     return fail(EpicApiState::RemoteError, QStringLiteral("Epic sent unreadable achievements."));
   }
-  const QJsonArray items =
-      product.toObject().value(QStringLiteral("achievements")).toArray();
+  const QJsonArray items = achievements.toArray();
   if (items.size() > kMaximumAchievements) {
     return fail(EpicApiState::RemoteError, QStringLiteral("Epic listed too many achievements."));
   }
@@ -300,25 +312,27 @@ EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& 
     qint64 unlockTime = 0;
   };
   QHash<QString, Progress> progress;
-  const QJsonValue records = playerRoot.value(QStringLiteral("data"))
-                                 .toObject()
-                                 .value(QStringLiteral("PlayerAchievement"))
-                                 .toObject()
-                                 .value(QStringLiteral("playerAchievementGameRecordsBySandbox"))
-                                 .toObject()
-                                 .value(QStringLiteral("records"));
-  if (!records.isArray() && !records.isNull() && !records.isUndefined()) {
+  // A malformed reply would otherwise read as "nothing unlocked" and overwrite real progress.
+  const auto unreadableProgress = [&fail] {
     return fail(EpicApiState::RemoteError, QStringLiteral("Epic sent unreadable progress."));
+  };
+  const QJsonValue gameRecords =
+      member(member(playerRoot.value(QStringLiteral("data")), "PlayerAchievement"),
+             "playerAchievementGameRecordsBySandbox");
+  const QJsonValue records = member(gameRecords, "records");
+  if (!(gameRecords.isNull() || (gameRecords.isObject() && nullOrArray(records)))) {
+    return unreadableProgress();
   }
   const QJsonArray recordList = records.toArray();
   if (!recordList.isEmpty()) {
-    const QJsonArray entries =
-        recordList.first().toObject().value(QStringLiteral("playerAchievements")).toArray();
-    for (const QJsonValue& value : entries) {
-      const QJsonObject entry =
-          value.toObject().value(QStringLiteral("playerAchievement")).toObject();
+    const QJsonValue entriesValue = member(recordList.first(), "playerAchievements");
+    if (!nullOrArray(entriesValue)) return unreadableProgress();
+    for (const QJsonValue& value : entriesValue.toArray()) {
+      const QJsonValue entryValue = member(value, "playerAchievement");
+      if (!entryValue.isObject()) return unreadableProgress();
+      const QJsonObject entry = entryValue.toObject();
       const QString name = entry.value(QStringLiteral("achievementName")).toString();
-      if (name.isEmpty()) continue;
+      if (name.isEmpty()) return unreadableProgress();
       Progress state;
       state.unlocked = entry.value(QStringLiteral("unlocked")).toBool();
       state.progress = qBound(0.0, entry.value(QStringLiteral("progress")).toDouble(), 1.0);
