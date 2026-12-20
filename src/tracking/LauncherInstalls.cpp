@@ -413,7 +413,8 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
         "^(sh|ash|bash|zsh|dash|ksh|mksh|csh|tcsh|fish|env|python[0-9.]*|perl[0-9.]*|"
         "ruby[0-9.]*|node|nodejs|lua[0-9.]*|luajit|java|javaw|wine|wine64|wine-preloader|"
         "wine64-preloader|proton|umu-run|flatpak|flatpak-spawn|steam-run|gamemoderun|"
-        "mangohud|gamescope|bottles-cli|heroic|lutris|faugus-launcher|kyty_emulator)$"));
+        "mangohud|gamescope|bottles-cli|heroic|lutris|faugus-launcher|kyty_emulator|"
+        "prismlauncher|minecraft-launcher|scummvm)$"));
     return shared.match(name).hasMatch();
   };
 
@@ -578,17 +579,22 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
                 break;
               }
             }
+          } else if (item.record->source == QLatin1String("GeForce NOW") &&
+                     !process.flatpakAppId.isEmpty() &&
+                     process.flatpakAppId == QLatin1String("com.nvidia.geforcenow")) {
+            argHit = true;
+            hitDepth = std::max(hitDepth, process.flatpakAppId.size());
           } else if (item.record->source == QLatin1String("Minecraft") && isJavaProc &&
                      !item.canonicalInstall.isEmpty()) {
             // Dedicated Minecraft/Prism Java matcher: require the Java command line to
-            // reference this instance's canonical folder (e.g. --gameDir or -Djava.library.path)
-            // so unrelated Java applications never match.
+            // reference this instance's canonical folder with strict path boundaries so
+            // sibling directories (e.g. FooBar vs Foo) and unrelated Java apps never match.
             const QString prefix = item.canonicalInstall + QLatin1Char('/');
             for (int a = 1; a < process.arguments.size(); ++a) {
               const QString& arg = process.arguments.at(a);
-              if (arg == item.canonicalInstall || arg.startsWith(prefix) ||
-                  arg.contains(QLatin1Char('=') + item.canonicalInstall) ||
-                  arg.contains(QLatin1Char('=') + prefix)) {
+              const qsizetype eq = arg.indexOf(QLatin1Char('='));
+              const QString val = eq >= 0 ? arg.mid(eq + 1) : arg;
+              if (val == item.canonicalInstall || val.startsWith(prefix)) {
                 argHit = true;
                 break;
               }

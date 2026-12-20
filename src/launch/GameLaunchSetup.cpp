@@ -88,7 +88,9 @@ bool GameLauncher::isWindowSessionSource(const QString& source) {
   return WindowSession::isWindowSessionSource(source);
 }
 bool GameLauncher::storesLaunchCommand(const QString& source) {
-  return isDirectSourceName(source) || isWindowSessionSource(source);
+  return isDirectSourceName(source) || isWindowSessionSource(source) ||
+         source == "Minecraft" || source == "GeForce NOW" || source == "Bottles" ||
+         source == "Itch.io" || source == "ScummVM";
 }
 QString GameLauncher::routeForReview(const QVariantMap& installation) {
   return routeFor(installation);

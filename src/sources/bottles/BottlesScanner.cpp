@@ -1,5 +1,6 @@
 #include "sources/bottles/BottlesScanner.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -15,12 +16,44 @@ constexpr int kMaxPrograms = 500;
 
 QString unquoteYamlScalar(QString value) {
   value = value.trimmed();
-  if (value.size() >= 2 &&
-      ((value.startsWith(QLatin1Char('\'')) && value.endsWith(QLatin1Char('\''))) ||
-       (value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"'))))) {
-    value = value.mid(1, value.size() - 2);
+  if (value.size() >= 2 && value.startsWith(QLatin1Char('\'')) &&
+      value.endsWith(QLatin1Char('\''))) {
+    QString inner = value.mid(1, value.size() - 2);
+    inner.replace(QStringLiteral("''"), QStringLiteral("'"));
+    return inner;
   }
-  return value.trimmed();
+  if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) &&
+      value.endsWith(QLatin1Char('"'))) {
+    const QString inner = value.mid(1, value.size() - 2);
+    QString decoded;
+    decoded.reserve(inner.size());
+    for (qsizetype i = 0; i < inner.size(); ++i) {
+      if (inner.at(i) == QLatin1Char('\\') && i + 1 < inner.size()) {
+        const QChar next = inner.at(++i);
+        if (next == QLatin1Char('"')) decoded.append(QLatin1Char('"'));
+        else if (next == QLatin1Char('\\')) decoded.append(QLatin1Char('\\'));
+        else if (next == QLatin1Char('n')) decoded.append(QLatin1Char('\n'));
+        else if (next == QLatin1Char('t')) decoded.append(QLatin1Char('\t'));
+        else decoded.append(next);
+      } else {
+        decoded.append(inner.at(i));
+      }
+    }
+    return decoded;
+  }
+  return value;
+}
+
+QString boundedBottlesGameId(bool isFlatpak, const QString& bottleName, const QString& progKey) {
+  const QString raw = QStringLiteral("bottles:%1:%2:%3")
+                          .arg(isFlatpak ? QStringLiteral("flatpak") : QStringLiteral("native"),
+                               bottleName, progKey);
+  if (raw.size() <= 160) return raw;
+  const QString digest = QString::fromLatin1(
+      QCryptographicHash::hash(raw.toUtf8(), QCryptographicHash::Sha256).toHex().left(24));
+  return QStringLiteral("bottles:%1:%2:%3")
+      .arg(isFlatpak ? QStringLiteral("flatpak") : QStringLiteral("native"),
+           bottleName.left(48), digest);
 }
 
 int leadingSpaces(const QString& line) {
@@ -182,6 +215,7 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
     int scannedBottles = 0;
     for (const QFileInfo& bottleDir : bottleDirs) {
       if (scannedBottles++ >= kMaxBottles) {
+        result.incomplete = true;
         result.warnings.append(QStringLiteral("Stopped reading Bottles after %1 bottles").arg(kMaxBottles));
         break;
       }
@@ -189,6 +223,7 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
       const QFileInfo ymlInfo(ymlPath);
       if (!ymlInfo.isFile() || ymlInfo.isSymLink()) continue;
       if (ymlInfo.size() > kMaxYamlBytes) {
+        result.incomplete = true;
         result.warnings.append(QStringLiteral("Skipped oversized bottle.yml: %1").arg(ymlPath));
         continue;
       }
@@ -207,14 +242,14 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
       const QString bottlePath = QDir::cleanPath(bottleDir.canonicalFilePath());
       for (const BottleProgram& prog : parsed.programs) {
         if (totalPrograms >= kMaxPrograms) {
+          result.incomplete = true;
           result.warnings.append(
               QStringLiteral("Stopped reading Bottles after %1 programs").arg(kMaxPrograms));
           return result;
         }
         if (isBattleNetDuplicate(prog.name, prog.executable, prog.path)) continue;
-        const QString gameId = QStringLiteral("bottles:%1:%2:%3")
-                                   .arg(isFlatpak ? QStringLiteral("flatpak") : QStringLiteral("native"),
-                                        parsed.name, prog.id.isEmpty() ? prog.name : prog.id);
+        const QString gameId = boundedBottlesGameId(
+            isFlatpak, parsed.name, prog.id.isEmpty() ? prog.name : prog.id);
         if (seenIds.contains(gameId)) continue;
         seenIds.insert(gameId);
         ++totalPrograms;

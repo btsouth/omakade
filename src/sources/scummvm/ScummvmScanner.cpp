@@ -1,5 +1,6 @@
 #include "sources/scummvm/ScummvmScanner.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -55,7 +56,11 @@ LauncherScanResult ScummvmScanner::scan(const Options& options) {
       continue;
     }
     const QString canonical = QDir::cleanPath(info.canonicalFilePath());
-    const bool isFlatpak = canonical.contains(QStringLiteral("/.var/app/org.scummvm.ScummVM/"));
+    const bool isFlatpak =
+        QDir::cleanPath(cfgPath).contains(QStringLiteral("/.var/app/org.scummvm.ScummVM/")) ||
+        canonical.contains(QStringLiteral("/.var/app/org.scummvm.ScummVM/"));
+    const QString configScope = QString::fromLatin1(
+        QCryptographicHash::hash(canonical.toUtf8(), QCryptographicHash::Sha256).toHex().left(12));
     const QString exe = isFlatpak ? options.flatpakExecutable : options.scummvmExecutable;
     result.roots.append(canonical);
 
@@ -73,7 +78,7 @@ LauncherScanResult ScummvmScanner::scan(const Options& options) {
       if (gamePath.isEmpty()) return;
       if (scanned >= kMaxGames) return;
 
-      const QString gameId = QStringLiteral("scummvm:%1").arg(section);
+      const QString gameId = QStringLiteral("scummvm:%1:%2").arg(configScope, section);
       if (seenIds.contains(gameId)) return;
       seenIds.insert(gameId);
       ++scanned;

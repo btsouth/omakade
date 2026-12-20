@@ -25,6 +25,7 @@ bool parseDesktopFallback(const QString& path, QString* execProgram, QStringList
   QFile f(path);
   if (!f.open(QIODevice::ReadOnly)) return false;
   bool inDesktop = false;
+  bool isApplication = false;
   for (const QByteArray& rawLine : f.read(kMaxDesktopBytes).split('\n')) {
     const QString line = QString::fromUtf8(rawLine).trimmed();
     if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) continue;
@@ -33,11 +34,16 @@ bool parseDesktopFallback(const QString& path, QString* execProgram, QStringList
       continue;
     }
     if (!inDesktop) continue;
-    if (line.startsWith(QStringLiteral("NoDisplay=")) &&
-        line.mid(10).trimmed().compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0) {
+    if ((line.startsWith(QStringLiteral("NoDisplay=")) &&
+         line.mid(10).trimmed().compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0) ||
+        (line.startsWith(QStringLiteral("Hidden=")) &&
+         line.mid(7).trimmed().compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0)) {
       return false;
     }
-    if (line.startsWith(QStringLiteral("Icon="))) {
+    if (line.startsWith(QStringLiteral("Type="))) {
+      isApplication =
+          line.mid(5).trimmed().compare(QStringLiteral("Application"), Qt::CaseInsensitive) == 0;
+    } else if (line.startsWith(QStringLiteral("Icon="))) {
       *iconOut = line.mid(5).trimmed();
     } else if (line.startsWith(QStringLiteral("Exec="))) {
       const QStringList parts = QProcess::splitCommand(line.mid(5).trimmed());
@@ -47,7 +53,7 @@ bool parseDesktopFallback(const QString& path, QString* execProgram, QStringList
       }
     }
   }
-  return !execProgram->isEmpty();
+  return isApplication && !execProgram->isEmpty();
 }
 } // namespace
 

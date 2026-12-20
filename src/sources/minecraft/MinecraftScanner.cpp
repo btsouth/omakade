@@ -84,8 +84,11 @@ LauncherScanResult MinecraftScanner::scan(const Options& options) {
           QStringLiteral("Prism Launcher folder could not be read: %1").arg(rawRoot));
       continue;
     }
+    const QString cleanConfigured = QDir::cleanPath(rawRoot);
     const QString cleanRoot = QDir::cleanPath(rootInfo.canonicalFilePath());
-    const bool isFlatpak = cleanRoot.contains(QStringLiteral("/.var/app/org.prismlauncher.PrismLauncher/"));
+    const bool isFlatpak =
+        cleanConfigured.contains(QStringLiteral("/.var/app/org.prismlauncher.PrismLauncher/")) ||
+        cleanRoot.contains(QStringLiteral("/.var/app/org.prismlauncher.PrismLauncher/"));
     const QString exe = isFlatpak ? options.flatpakExecutable : options.prismExecutable;
     result.roots.append(cleanRoot);
 
