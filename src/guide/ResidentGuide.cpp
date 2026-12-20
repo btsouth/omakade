@@ -251,6 +251,56 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
           if (const QString summary = obj.value("summary").toString(); !summary.isEmpty())
             result.metadata.insert("summary", summary);
         }
+
+        // Load progression context for Ask AI: unlocked achievements only (never locked),
+        // total recorded playtime, and the player's personal note for this game.
+        QString achKey = appId;
+        if (source == QStringLiteral("Xodus Nexus")) achKey = QStringLiteral("xodus:") + appId;
+        if (!achKey.isEmpty()) {
+          QSqlQuery sum(database);
+          sum.prepare("SELECT unlocked, total FROM achievement_summary WHERE app_id = ? LIMIT 1");
+          sum.addBindValue(achKey);
+          if (sum.exec() && sum.next() && sum.value(1).toInt() > 0) {
+            result.metadata.insert("achievementsUnlocked", sum.value(0).toInt());
+            result.metadata.insert("achievementsTotal", sum.value(1).toInt());
+          }
+          QSqlQuery achs(database);
+          achs.prepare("SELECT title, description FROM achievements "
+                       "WHERE app_id = ? AND unlocked = 1 ORDER BY unlock_time DESC LIMIT 10");
+          achs.addBindValue(achKey);
+          QStringList recent;
+          if (achs.exec()) {
+            while (achs.next()) {
+              const QString t = achs.value(0).toString().simplified();
+              const QString d = achs.value(1).toString().simplified();
+              if (t.isEmpty()) continue;
+              recent.append(d.isEmpty() ? t : QStringLiteral("%1 (%2)").arg(t, d));
+            }
+          }
+          if (!recent.isEmpty()) result.metadata.insert("recentUnlockedAchievements", recent);
+        }
+        {
+          QSqlQuery noteQ(database);
+          noteQ.prepare("SELECT note FROM game_notes WHERE source = ? AND app_id = ? AND note != '' LIMIT 1");
+          noteQ.addBindValue(source);
+          noteQ.addBindValue(appId);
+          if (noteQ.exec() && noteQ.next()) {
+            result.metadata.insert("note", noteQ.value(0).toString());
+          } else {
+            QSqlQuery fallbackNote(database);
+            fallbackNote.prepare("SELECT note FROM game_notes WHERE app_id = ? AND note != '' LIMIT 1");
+            fallbackNote.addBindValue(appId);
+            if (fallbackNote.exec() && fallbackNote.next())
+              result.metadata.insert("note", fallbackNote.value(0).toString());
+          }
+        }
+        if (!result.metadata.contains("playtimeSeconds")) {
+          QSqlQuery pt(database);
+          pt.prepare("SELECT COALESCE(SUM(seconds), 0) FROM play_sessions WHERE game_path = ?");
+          pt.addBindValue(result.session.value("path").toString());
+          if (pt.exec() && pt.next() && pt.value(0).toLongLong() > 0)
+            result.metadata.insert("playtimeSeconds", pt.value(0).toLongLong());
+        }
       };
       if (result.session.value("source") == "Steam") {
         const auto id = result.session.value("path").toString();
@@ -338,6 +388,8 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     for (const auto& value : monitors) if (value.toObject().value("id").toInt(-2) == monitor) result.output = value.toObject().value("name").toString();
     result.window.output = result.output;
     if (!result.session.isEmpty() && result.session.value("name").toString().isEmpty()) result.session.insert("name", client.value("title").toString());
+    if (const QString winTitle = client.value("title").toString().trimmed(); !winTitle.isEmpty())
+      result.metadata.insert("windowTitle", winTitle);
     break;
   }
   if (!result.session.isEmpty() && !windowSession) {

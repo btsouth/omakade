@@ -159,16 +159,17 @@ local `ludusavi` binary on PATH only when explicitly triggered by the user.
 
 Ask is off by default. When turned on in Settings, **What now?** in the in-game guide sends
 your default Omarchy AI agent (Claude Code or Codex) the game's title, platform when known,
-and one resized JPEG screenshot cropped to the verified active game window's rectangle
-(verifying window address, owning PID, display membership, full containment within that
-display's logical bounds, and no overlapping mapped windows on any visible workspace,
+recent unlocked achievements (never locked achievements), recorded playtime, your personal
+game note if any, and one resized JPEG screenshot cropped to the verified active game window's
+rectangle (verifying window address, owning PID, display membership, full containment within
+that display's logical bounds, and no covering mapped windows on any visible workspace,
 excluding the guide overlay, neighboring windows, and other displays; brief Wayland
 compositor layer surfaces such as desktop notifications can still appear if visible over
 that rectangle at capture time). Ask refuses to capture if the game window is no longer
-active on its display, straddles another display, or is overlapped by another window. Omakade invokes the
-CLI agent you installed under your own account, so the question and screenshot are
-transmitted to that agent's provider under your account and terms. Omakade does not contact
-AI services directly and does not store AI credentials.
+visible on its display's active workspace, straddles another display, or is overlapped by a
+covering window. Omakade invokes the CLI agent you installed under your own account, so the
+question and screenshot are transmitted to that agent's provider under your account and terms.
+Omakade does not contact AI services directly and does not store AI credentials.
 
 The agent runs in an isolated empty directory with a strict environment allowlist (stripping
 SSH, DBus, GPG, Wayland, Hyprland sockets, and arbitrary agent config overrides) and checks

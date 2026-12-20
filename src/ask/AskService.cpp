@@ -89,6 +89,52 @@ AskService::Environment AskService::defaultEnvironment() {
   return environment;
 }
 
+QString AskService::Game::formattedContext() const {
+  QStringList parts;
+  auto fmtMinutes = [](int mins) {
+    if (mins >= 60) return QStringLiteral("%1h %2m").arg(mins / 60).arg(mins % 60);
+    return QStringLiteral("%1m").arg(mins);
+  };
+  if (totalPlaytimeMinutes > 0 && sessionMinutes > 0) {
+    parts << QStringLiteral("%1 total playtime (%2 this session)")
+                 .arg(fmtMinutes(totalPlaytimeMinutes), fmtMinutes(sessionMinutes));
+  } else if (totalPlaytimeMinutes > 0) {
+    parts << QStringLiteral("%1 total playtime").arg(fmtMinutes(totalPlaytimeMinutes));
+  } else if (sessionMinutes > 0) {
+    parts << QStringLiteral("%1 this session").arg(fmtMinutes(sessionMinutes));
+  }
+  if (achievementsTotal > 0) {
+    QString ach = QStringLiteral("%1/%2 achievements unlocked")
+                      .arg(achievementsUnlocked)
+                      .arg(achievementsTotal);
+    if (!recentAchievements.isEmpty()) {
+      QStringList kept;
+      int budget = 900;
+      for (const QString& item : recentAchievements) {
+        const QString clean = item.simplified().left(140);
+        if (clean.isEmpty()) continue;
+        if (kept.size() >= 10 || budget - clean.size() < 0) break;
+        kept << clean;
+        budget -= clean.size() + 2;
+      }
+      if (!kept.isEmpty()) {
+        ach += QStringLiteral(" (most recently unlocked: %1)").arg(kept.join(QStringLiteral("; ")));
+      }
+    }
+    parts << ach;
+  }
+  const QString wt = windowTitle.simplified().left(120);
+  if (!wt.isEmpty() && wt.compare(title.simplified(), Qt::CaseInsensitive) != 0) {
+    parts << QStringLiteral("Window title: \"%1\"").arg(wt);
+  }
+  const QString n = note.simplified().left(400);
+  if (!n.isEmpty()) {
+    parts << QStringLiteral("Player note: \"%1\"").arg(n);
+  }
+  if (parts.isEmpty()) return {};
+  return QStringLiteral("Player progression context: %1.").arg(parts.join(QStringLiteral(". ")));
+}
+
 AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariantMap& metadata) {
   Game game;
   if (session.isEmpty()) return game;
@@ -103,6 +149,15 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
       break;
     }
   }
+  game.windowTitle = metadata.value(QStringLiteral("windowTitle")).toString().trimmed();
+  const qint64 elapsedSec = session.value(QStringLiteral("elapsedSeconds")).toLongLong();
+  if (elapsedSec > 0) game.sessionMinutes = static_cast<int>(elapsedSec / 60);
+  const qint64 totalSec = metadata.value(QStringLiteral("playtimeSeconds")).toLongLong();
+  if (totalSec > 0) game.totalPlaytimeMinutes = static_cast<int>(totalSec / 60);
+  game.achievementsUnlocked = metadata.value(QStringLiteral("achievementsUnlocked")).toInt();
+  game.achievementsTotal = metadata.value(QStringLiteral("achievementsTotal")).toInt();
+  game.recentAchievements = metadata.value(QStringLiteral("recentUnlockedAchievements")).toStringList();
+  game.note = metadata.value(QStringLiteral("note")).toString().trimmed();
   if (game.pid <= 0) return {};
   return game;
 }
@@ -134,6 +189,15 @@ void AskService::follow(const Game& game) {
   } else if (game.pid > 0) {
     if (!game.title.isEmpty()) m_game.title = game.title;
     if (!game.platform.isEmpty()) m_game.platform = game.platform;
+    if (!game.windowTitle.isEmpty()) m_game.windowTitle = game.windowTitle;
+    if (game.totalPlaytimeMinutes > 0) m_game.totalPlaytimeMinutes = game.totalPlaytimeMinutes;
+    if (game.sessionMinutes > 0) m_game.sessionMinutes = game.sessionMinutes;
+    if (game.achievementsTotal > 0) {
+      m_game.achievementsUnlocked = game.achievementsUnlocked;
+      m_game.achievementsTotal = game.achievementsTotal;
+    }
+    if (!game.recentAchievements.isEmpty()) m_game.recentAchievements = game.recentAchievements;
+    if (!game.note.isEmpty()) m_game.note = game.note;
   } else if (m_game.pid > 0 && m_environment.alive &&
              !m_environment.alive(m_game.pid, m_game.procStart)) {
     reset();
@@ -213,8 +277,9 @@ bool AskService::ask(const QString& mode, const QString& image) {
     finish({}, QStringLiteral("Private Ask workspace is unavailable."));
     return true;
   }
-  const auto command = AskAgent::command(m_agent, path, work,
-                                         {m_game.title, m_game.platform, m_mode, m_image, earlier});
+  const auto command = AskAgent::command(
+      m_agent, path, work,
+      {m_game.title, m_game.platform, m_mode, m_image, earlier, m_game.formattedContext()});
   if (command.program.isEmpty()) {
     finish({}, QStringLiteral("The picture of the game could not be read."));
     return true;

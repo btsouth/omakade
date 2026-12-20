@@ -40,9 +40,17 @@ public:
     qint64 procStart = -1;
     QString title;
     QString platform;
+    QString windowTitle;
+    int totalPlaytimeMinutes = 0;
+    int sessionMinutes = 0;
+    int achievementsUnlocked = 0;
+    int achievementsTotal = 0;
+    QStringList recentAchievements;
+    QString note;
     [[nodiscard]] bool sameProcess(const Game& other) const {
       return pid == other.pid && procStart == other.procStart;
     }
+    [[nodiscard]] QString formattedContext() const;
   };
 
   explicit AskService(Environment environment, QObject* parent = nullptr);

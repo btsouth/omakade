@@ -34,6 +34,7 @@ struct Question {
   Mode mode = Mode::Next;
   QString imagePath;
   QString earlier;
+  QString context;
 };
 
 [[nodiscard]] QString prompt(const Question& question);

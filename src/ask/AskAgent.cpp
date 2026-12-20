@@ -25,7 +25,7 @@ constexpr Known kKnown[] = {
     {"agy", "Antigravity", false, false},    {"copilot", "GitHub Copilot", false, false},
 };
 
-constexpr int kLongest = 420;
+constexpr int kLongest = 520;
 
 QJsonObject object(const QByteArray& line) {
   return QJsonDocument::fromJson(line.trimmed()).object();
@@ -237,16 +237,27 @@ QString prompt(const Question& question) {
     game += QStringLiteral(" (%1)").arg(question.platform.trimmed());
   }
   QStringList lines{
-      QStringLiteral("You are the in-game helper in Omakade, a game launcher. The player paused %1 "
-                     "and asked what to do now. The attached image is a screenshot of the paused game.")
-          .arg(game),
-      QStringLiteral("Work out from the screenshot where they are and what they are doing, then "
-                     "tell them the next step: where to go, or how to get past what is in front of them."),
-      QStringLiteral("No spoilers: never mention story events, characters, bosses or items they "
-                     "have not reached yet.")};
+      QStringLiteral("You are the in-game helper in Omakade, a game launcher. The player opened "
+                     "the guide in %1 and asked what to do next. The attached image is a "
+                     "screenshot of their game right now.")
+          .arg(game)};
+  const QString ctx = question.context.simplified();
+  if (!ctx.isEmpty()) {
+    lines << ctx;
+  }
+  lines << QStringLiteral("Combine what you see on screen (HUD, quest tracker, minimap, area, "
+                          "enemies, dialogue, menu, or items) with the player's progression "
+                          "context to give a concrete, actionable next step: where to go, or how "
+                          "to get past what is in front of them.")
+        << QStringLiteral("If the screen shows a generic room, bench, or menu with no clear clue "
+                          "on screen, rely on their progression context or briefly say what you "
+                          "see and suggest opening the map or quest log before asking again.")
+        << QStringLiteral("No spoilers: never mention story events, characters, bosses or items "
+                          "they have not reached yet.");
   if (question.mode == Mode::Next) {
     lines << QStringLiteral("Answer from what you already know about the game, without using tools.")
-          << QStringLiteral("Reply with at most two short sentences of plain text. No preamble and no markdown.");
+          << QStringLiteral("Reply with 2 to 3 short, direct sentences of plain text. No preamble "
+                            "and no markdown.");
   } else {
     const auto earlier = plain(question.earlier);
     if (!earlier.isEmpty()) {
@@ -255,8 +266,8 @@ QString prompt(const Question& question) {
                    .arg(earlier);
     }
     lines << QStringLiteral("Search the web for a guide to this part of the game before you answer.")
-          << QStringLiteral("Reply with at most three short sentences of plain text, then the guide "
-                            "site's name in parentheses. No preamble and no markdown.");
+          << QStringLiteral("Reply with 2 to 3 short, direct sentences of plain text, then the "
+                            "guide site's name in parentheses. No preamble and no markdown.");
   }
   return lines.join(QLatin1Char(' '));
 }

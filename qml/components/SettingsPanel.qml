@@ -2144,7 +2144,7 @@ import "Counts.js" as Counts
                            : Preferences.askAgentName !== ""
                              ? "Default Omarchy agent (" + Preferences.askAgentName + ") is not supported yet. Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent."
                              : "Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent to enable Ask.")
-                          + " Sends a screenshot of your paused game and its title when you ask; local file and shell access stay off, and screenshots are deleted automatically."
+                          + " Sends a screenshot of your game window, its title, unlocked achievements, playtime, and your game note when you ask; local file and shell access stay off, and screenshots are deleted automatically."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale

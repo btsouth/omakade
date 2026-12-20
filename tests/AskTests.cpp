@@ -187,10 +187,29 @@ void AskTests::scrubbedEnvironmentStripsSessionSockets() {
 }
 
 void AskTests::promptCarriesGameAndRules() {
+  const auto richGame = AskService::gameFrom(
+      {{QStringLiteral("pid"), 4242}, {QStringLiteral("procStart"), 99}, {QStringLiteral("elapsedSeconds"), 2520}},
+      {{QStringLiteral("title"), QStringLiteral("Hollow Knight: Silksong")},
+       {QStringLiteral("platform"), QStringLiteral("PC")},
+       {QStringLiteral("windowTitle"), QStringLiteral("Hollow Knight: Silksong - Blasted Steps")},
+       {QStringLiteral("playtimeSeconds"), 48660},
+       {QStringLiteral("achievementsUnlocked"), 9},
+       {QStringLiteral("achievementsTotal"), 52},
+       {QStringLiteral("recentUnlockedAchievements"),
+        QStringList{QStringLiteral("Fanatic (Defeat Widow)"), QStringLiteral("Servant (Defeat Fourth Chorus)")}},
+       {QStringLiteral("note"), QStringLiteral("Ring all bell shrines then head to Blasted Steps")}});
+  const QString ctx = richGame.formattedContext();
+  QVERIFY(ctx.contains(QStringLiteral("13h 31m total playtime (42m this session)")));
+  QVERIFY(ctx.contains(QStringLiteral("9/52 achievements unlocked")));
+  QVERIFY(ctx.contains(QStringLiteral("Fanatic (Defeat Widow)")));
+  QVERIFY(ctx.contains(QStringLiteral("Ring all bell shrines")));
+  QVERIFY(ctx.contains(QStringLiteral("Hollow Knight: Silksong - Blasted Steps")));
+
   AskAgent::Question question{QStringLiteral("Ratchet & Clank"), QStringLiteral("PS4"),
-                              AskAgent::Mode::Next, QStringLiteral("/x.jpg"), {}};
+                              AskAgent::Mode::Next, QStringLiteral("/x.jpg"), {}, ctx};
   const auto next = AskAgent::prompt(question);
   QVERIFY(next.contains(QStringLiteral("Ratchet & Clank (PS4)")));
+  QVERIFY(next.contains(QStringLiteral("Fanatic (Defeat Widow)")));
   QVERIFY(next.contains(QStringLiteral("No spoilers")));
   QVERIFY(next.contains(QStringLiteral("without using tools")));
   QVERIFY(!next.contains(QStringLiteral("Search the web")));

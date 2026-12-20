@@ -885,7 +885,7 @@ Item {
         root.notice("Could not capture game window", "Switch back to the game window before asking")
         return
       }
-      var targetScale = screen.width > 1280 ? (1280 / screen.width) : 1
+      var targetScale = screen.width > 1600 ? (1600 / screen.width) : 1
       var askToken = root.token
       capture.askShot(root.outputName, targetScale, folder, winAddr, winPid, function(ok, shotPath) {
         if (root.captureKind === "") root.capturing = false
