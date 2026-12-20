@@ -174,11 +174,9 @@ bool collectLocalFiles(const QVector<RoleTarget>& targets, QVector<CollectedFile
         if (error) *error = QStringLiteral("Could not hash local save file.");
         return false;
       }
-      const QString rel = info.fileName();
-      if (!validRelPath(rel)) {
-        if (error) *error = QStringLiteral("Save file name is invalid.");
-        return false;
-      }
+      // Single-file roles are uniquely named by `target.role`, so use a filename-independent
+      // relative key ("data") to allow different ROM/save filenames across machines.
+      const QString rel = QStringLiteral("data");
       const QString key = target.role + QLatin1Char('/') + rel;
       if (seenRolePaths.contains(key)) continue;
       seenRolePaths.insert(key);
@@ -424,6 +422,73 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
   return RemoteReadStatus::Valid;
 }
 
+QString recoveryDirFor(const QString& stateDir) {
+  return QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-recovery");
+}
+
+bool replayRecoveryJournal(const QString& journalPath, QString* error) {
+  if (!noSymlinkComponents(journalPath)) {
+    if (error) *error = QStringLiteral("Save sync recovery journal path is unsafe.");
+    return false;
+  }
+  QFile jf(journalPath);
+  if (!jf.open(QIODevice::ReadOnly) || jf.size() > 16 * 1024 * 1024) {
+    if (error) *error = QStringLiteral("Could not read save sync recovery journal.");
+    return false;
+  }
+  const QJsonDocument doc = QJsonDocument::fromJson(jf.readAll());
+  if (!doc.isObject()) {
+    if (error) *error = QStringLiteral("Save sync recovery journal is damaged.");
+    return false;
+  }
+  const QJsonObject obj = doc.object();
+  if (obj.value(QStringLiteral("format")).toInt() != 1 ||
+      !obj.value(QStringLiteral("entries")).isArray()) {
+    if (error) *error = QStringLiteral("Save sync recovery journal format is unsupported.");
+    return false;
+  }
+  bool allOk = true;
+  for (const QJsonValue& val : obj.value(QStringLiteral("entries")).toArray()) {
+    const QJsonObject entry = val.toObject();
+    const QString localDest = entry.value(QStringLiteral("localDest")).toString();
+    const bool existed = entry.value(QStringLiteral("existed")).toBool();
+    if (localDest.isEmpty() || !QFileInfo(localDest).isAbsolute() || !noSymlinkComponents(localDest)) {
+      allOk = false;
+      continue;
+    }
+    if (existed) {
+      const QString backupCopy = entry.value(QStringLiteral("backupCopy")).toString();
+      const QString expectedSha = entry.value(QStringLiteral("originalSha256")).toString();
+      if (backupCopy.isEmpty() || !noSymlinkComponents(backupCopy)) {
+        allOk = false;
+        continue;
+      }
+      QFile copy(backupCopy);
+      if (!copy.open(QIODevice::ReadOnly)) {
+        allOk = false;
+        continue;
+      }
+      const QByteArray bytes = copy.readAll();
+      if (sha256Bytes(bytes) != expectedSha || !writeFileAtomic(localDest, bytes)) {
+        allOk = false;
+      }
+    } else if (QFileInfo::exists(localDest)) {
+      if (!QFile::remove(localDest)) {
+        allOk = false;
+      }
+    }
+  }
+  if (!allOk) {
+    if (error) {
+      *error = QStringLiteral(
+          "Could not finish rolling back an interrupted save sync; recovery copies were kept.");
+    }
+    return false;
+  }
+  QFile::remove(journalPath);
+  return true;
+}
+
 bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& snapshotDir,
                                      const QJsonObject& manifest, const QString& stateDir,
                                      const Options& options, bool* rolledBackOut, QString* error) {
@@ -433,13 +498,15 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
     targetByRole.insert(t.role, t);
   }
 
-  // Resolve and validate every destination before touching a single local file.
+  // Resolve and validate every destination (including tree pattern/relativePattern filters)
+  // before touching a single local file.
   struct PlannedWrite {
     QString remoteSource;
     QString localDest;
     QString expectedSha256;
   };
   QVector<PlannedWrite> writes;
+  QSet<QString> plannedDestPaths;
   const QJsonArray files = manifest.value(QStringLiteral("files")).toArray();
   for (const QJsonValue& val : files) {
     const QJsonObject entry = val.toObject();
@@ -451,6 +518,14 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
       return false;
     }
     const RoleTarget& roleTarget = targetByRole.value(role);
+    if (roleTarget.isTree &&
+        !matchesTreeFilter(roleTarget, relPath, QFileInfo(relPath).fileName())) {
+      if (error) {
+        *error = QStringLiteral(
+            "Remote snapshot contains a file excluded by this machine's save layout.");
+      }
+      return false;
+    }
     const QString localDest =
         roleTarget.isTree ? QDir::cleanPath(roleTarget.localPath + QLatin1Char('/') + relPath)
                           : roleTarget.localPath;
@@ -461,29 +536,65 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
     const QString remoteSrc =
         snapshotDir + QStringLiteral("/files/") + role + QLatin1Char('/') + relPath;
     writes.append({remoteSrc, localDest, sha});
+    plannedDestPaths.insert(QDir::cleanPath(localDest));
   }
 
-  // Stage a full pre-restore local backup for automatic verified rollback.
+  // Identify existing local files in the target set that were deleted on the remote machine
+  // so pulling does not resurrect deleted save slots.
+  QVector<CollectedFile> existingLocal;
+  if (!collectLocalFiles(targets.targets, &existingLocal, error)) {
+    return false;
+  }
+  QStringList removals;
+  for (const CollectedFile& cur : existingLocal) {
+    const QString cleanAbs = QDir::cleanPath(cur.absolutePath);
+    if (!plannedDestPaths.contains(cleanAbs)) {
+      removals.append(cleanAbs);
+    }
+  }
+
+  // Stage a full pre-restore local backup AND persist a recovery journal before modifying
+  // or deleting any live file, so a crash mid-pull rolls back cleanly on next launch/sync.
   struct BackupEntry {
     QString localDest;
     QString backupCopy;
     bool existed = false;
     QString originalSha256;
   };
+  const QString slug = sanitizeSlug(targets.portableId, 64);
   const QString rollbackDir =
-      QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-rollback/") +
-      sanitizeSlug(targets.portableId, 64) + QLatin1Char('/') +
+      QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-rollback/") + slug +
+      QLatin1Char('/') +
       QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddTHHmmsszzzZ")) +
       QLatin1Char('-') + QUuid::createUuid().toString(QUuid::Id128).left(6);
-  if (!noSymlinkComponents(rollbackDir) || !QDir().mkpath(rollbackDir)) {
+  const QString recoveryDir = recoveryDirFor(stateDir);
+  if (!noSymlinkComponents(rollbackDir) || !QDir().mkpath(rollbackDir) ||
+      !noSymlinkComponents(recoveryDir) || !QDir().mkpath(recoveryDir)) {
     if (error) *error = QStringLiteral("Could not create pre-restore rollback backup folder.");
     return false;
   }
 
+  QStringList allTouchedPaths;
+  QSet<QString> seenTouched;
+  for (const PlannedWrite& w : writes) {
+    const QString clean = QDir::cleanPath(w.localDest);
+    if (!seenTouched.contains(clean)) {
+      seenTouched.insert(clean);
+      allTouchedPaths.append(clean);
+    }
+  }
+  for (const QString& rem : removals) {
+    if (!seenTouched.contains(rem)) {
+      seenTouched.insert(rem);
+      allTouchedPaths.append(rem);
+    }
+  }
+
   QVector<BackupEntry> backups;
-  backups.reserve(writes.size());
-  for (int i = 0; i < writes.size(); ++i) {
-    const QString dest = writes[i].localDest;
+  backups.reserve(allTouchedPaths.size());
+  QJsonArray journalEntries;
+  for (int i = 0; i < allTouchedPaths.size(); ++i) {
+    const QString dest = allTouchedPaths[i];
     BackupEntry b;
     b.localDest = dest;
     const QFileInfo fi(dest);
@@ -507,26 +618,30 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
       }
     }
     backups.append(b);
+    journalEntries.append(QJsonObject{
+        {QStringLiteral("localDest"), b.localDest},
+        {QStringLiteral("backupCopy"), b.backupCopy},
+        {QStringLiteral("existed"), b.existed},
+        {QStringLiteral("originalSha256"), b.originalSha256},
+    });
+  }
+
+  const QString journalPath = recoveryDir + QLatin1Char('/') + slug + QStringLiteral(".json");
+  const QJsonObject journalObj{
+      {QStringLiteral("format"), 1},
+      {QStringLiteral("portableId"), targets.portableId},
+      {QStringLiteral("rollbackDir"), rollbackDir},
+      {QStringLiteral("entries"), journalEntries},
+  };
+  if (!writeFileAtomic(journalPath, QJsonDocument(journalObj).toJson(QJsonDocument::Compact),
+                       true)) {
+    if (error) *error = QStringLiteral("Could not persist pre-restore recovery journal.");
+    return false;
   }
 
   auto rollback = [&] {
-    bool allRestored = true;
-    for (const BackupEntry& b : backups) {
-      if (b.existed) {
-        QFile copy(b.backupCopy);
-        if (!copy.open(QIODevice::ReadOnly)) {
-          allRestored = false;
-          continue;
-        }
-        const QByteArray bytes = copy.readAll();
-        if (sha256Bytes(bytes) != b.originalSha256 || !writeFileAtomic(b.localDest, bytes)) {
-          allRestored = false;
-        }
-      } else {
-        QFile::remove(b.localDest);
-      }
-    }
-    *rolledBackOut = allRestored;
+    QString rbErr;
+    *rolledBackOut = replayRecoveryJournal(journalPath, &rbErr);
   };
 
   for (const PlannedWrite& w : writes) {
@@ -556,6 +671,32 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
       return false;
     }
   }
+
+  for (const QString& rem : removals) {
+    if (QFileInfo::exists(rem) && !QFile::remove(rem)) {
+      rollback();
+      if (error) {
+        *error = QStringLiteral(
+            "Could not remove deleted save file during restore; local saves were rolled back.");
+      }
+      return false;
+    }
+  }
+
+  // Verify the complete resulting local save set matches the manifest contentHash before
+  // clearing the durable recovery journal.
+  QString finalHashErr;
+  const QString finalHash = computeLocalHash(targets.targets, &finalHashErr);
+  if (finalHash.isEmpty() || finalHash != manifest.value(QStringLiteral("contentHash")).toString()) {
+    rollback();
+    if (error) {
+      *error = QStringLiteral(
+          "Post-restore save set verification did not match snapshot; local saves were rolled back.");
+    }
+    return false;
+  }
+
+  QFile::remove(journalPath);
   return true;
 }
 
@@ -624,6 +765,14 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
   if (!lock.tryLock(2000)) {
     res.outcome = Outcome::Error;
     res.message = QStringLiteral("Another save sync operation is currently running.");
+    return res;
+  }
+
+  // Finish rolling back any interrupted pull from a prior crash before computing local state.
+  QString recoveryErr;
+  if (!recoverPendingRollbacks(stateDir, &recoveryErr)) {
+    res.outcome = Outcome::Error;
+    res.message = recoveryErr;
     return res;
   }
 
@@ -700,6 +849,13 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
     if (remoteStatus != RemoteReadStatus::Valid) {
       res.outcome = Outcome::Error;
       res.message = QStringLiteral("No verified remote snapshot available to restore.");
+      return res;
+    }
+    // Recheck immediately before modifying live save files so an emulator started during
+    // hashing or slow remote reads cannot have its active saves overwritten.
+    if (emulatorRunning && emulatorRunning()) {
+      res.outcome = Outcome::EmulatorRunning;
+      res.message = QStringLiteral("Close the running game or emulator before syncing saves.");
       return res;
     }
     bool rolledBack = false;
@@ -828,30 +984,59 @@ TargetSet buildTargetSet(const GameContext& context, const SaveLayout& layout) {
     return candidate;
   };
 
+  auto portableRoleFor = [&](const QString& localPath, const QString& mappedRole,
+                             bool isTree) -> QString {
+    if (!mappedRole.isEmpty() && mappedRole != localPath &&
+        !mappedRole.startsWith(QLatin1Char('/'))) {
+      return uniqueRole(mappedRole);
+    }
+    const QFileInfo fi(localPath);
+    return uniqueRole(isTree ? (QStringLiteral("tree-") + fi.fileName())
+                             : (QStringLiteral("file-") + fi.suffix().toLower()));
+  };
+
+  // SaveLayout::relocationFiles and relocationTrees map localPath -> portable role.
   if (!layout.relocationFiles.isEmpty() || !layout.relocationTrees.isEmpty()) {
     for (auto it = layout.relocationFiles.constBegin(); it != layout.relocationFiles.constEnd();
          ++it) {
-      set.targets.append({uniqueRole(it.key()), it.value(), false, {}, {}});
+      const QString localPath = it.key();
+      set.targets.append({portableRoleFor(localPath, it.value(), false), localPath, false, {}, {}});
     }
     for (auto it = layout.relocationTrees.constBegin(); it != layout.relocationTrees.constEnd();
          ++it) {
-      set.targets.append(
-          {uniqueRole(it.key()), it.value(), true, layout.patterns, layout.relativePattern});
+      const QString localPath = it.key();
+      set.targets.append({portableRoleFor(localPath, it.value(), true), localPath, true,
+                          layout.patterns, layout.relativePattern});
     }
     return set;
   }
 
   for (const QString& f : layout.files) {
-    const QFileInfo fi(f);
-    set.targets.append({uniqueRole(QStringLiteral("file-") + fi.suffix().toLower()), f, false,
-                        {}, {}});
+    set.targets.append({portableRoleFor(f, {}, false), f, false, {}, {}});
   }
   for (const QString& t : layout.trees) {
-    const QFileInfo fi(t);
-    set.targets.append({uniqueRole(QStringLiteral("tree-") + fi.fileName()), t, true,
-                        layout.patterns, layout.relativePattern});
+    set.targets.append({portableRoleFor(t, {}, true), t, true, layout.patterns,
+                        layout.relativePattern});
   }
   return set;
+}
+
+bool recoverPendingRollbacks(const QString& stateDir, QString* error) {
+  if (stateDir.isEmpty()) return true;
+  const QString dirPath = recoveryDirFor(stateDir);
+  if (!QFileInfo::exists(dirPath)) return true;
+  if (!noSymlinkComponents(dirPath) || !QFileInfo(dirPath).isDir()) {
+    if (error) *error = QStringLiteral("Save sync recovery directory is unsafe or invalid.");
+    return false;
+  }
+  const QDir dir(dirPath);
+  const QStringList journals = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+  for (const QString& file : journals) {
+    if (!replayRecoveryJournal(dir.filePath(file), error)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 QString computeLocalHash(const QVector<RoleTarget>& targets, QString* error) {

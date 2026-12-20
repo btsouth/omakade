@@ -112,6 +112,11 @@ struct PendingPassReport {
 [[nodiscard]] bool verifyRemoteSnapshot(const QString& snapshotDir, QJsonObject* manifestOut,
                                         QString* error = nullptr);
 
+// Recovers any interrupted remote pull left behind by an earlier crash before launching
+// or running another sync. Returns false only if a pending recovery journal could not be
+// cleanly restored (caller should pause launch for that game).
+[[nodiscard]] bool recoverPendingRollbacks(const QString& stateDir, QString* error = nullptr);
+
 // Performs 3-way hash sync (localHash, remoteHash, lastSyncedHash). Never uses mtime.
 Result sync(const TargetSet& targets, const QString& syncRoot, const QString& stateDir,
             const std::function<bool()>& emulatorRunning, const Options& options = {});

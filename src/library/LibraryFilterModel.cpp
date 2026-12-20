@@ -187,6 +187,11 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
   if (auto* games = qobject_cast<UnifiedGameModel*>(source)) {
     connect(games, &QAbstractItemModel::modelReset, this, &LibraryFilterModel::reconcileSelection);
     connect(games, &UnifiedGameModel::savedFiltersChanged, this, &LibraryFilterModel::savedFiltersChanged);
+    connect(games, &UnifiedGameModel::diskUsageInvalidated, this, [this, games] {
+      if (m_sortMode == SortMode::Size) {
+        games->requestAllDiskUsage();
+      }
+    });
     connect(games, &UnifiedGameModel::collectionsChanged, this, [this] {
       emit organizationNamesChanged();
       emit savedFiltersChanged();
@@ -419,6 +424,11 @@ bool LibraryFilterModel::applyFilterState(const QVariantMap& state) {
   m_reviewFilter = state.value("review").toString();
   m_consoleFilter = state.value("console").toString();
   setSortRole(activeSortRole());
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   recountSystems();
   invalidate();
   sort(0);
@@ -439,8 +449,13 @@ int LibraryFilterModel::revealGame(const QString& source, const QString& runner,
   for (const auto* field :
        {"search", "status", "collection", "tag", "genre", "decade", "platform", "console"})
     state[field] = "";
-  state.remove("review");
-  state["version"] = 2;
+  if (m_sortMode == SortMode::Size) {
+    state["version"] = 4;
+    state["review"] = "";
+  } else {
+    state.remove("review");
+    state["version"] = 2;
+  }
   state["source"] = QStringList{};
   state["mode"] = 0;
   state["availability"] = 1;
@@ -510,6 +525,11 @@ void LibraryFilterModel::setSortMode(SortMode value) {
   recountSystems();
   emit metadataOptionsChanged();
   invalidate();
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   if (hadConsoleCards != hasConsoleCards())
     emit consoleNavigationChanged();
   sort(0);
@@ -934,6 +954,11 @@ void LibraryFilterModel::rebuildProxy() {
   recountSystems();
   emit metadataOptionsChanged();
   invalidate();
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   if (hadConsoleCards != hasConsoleCards())
     emit consoleNavigationChanged();
 }

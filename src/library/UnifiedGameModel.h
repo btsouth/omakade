@@ -101,6 +101,7 @@ public:
 signals:
   void collectionsChanged();
   void savedFiltersChanged();
+  void diskUsageInvalidated();
 
 private slots:
   void refreshSourceErrors();

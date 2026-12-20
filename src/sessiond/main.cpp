@@ -666,7 +666,13 @@ int main(int argc, char* argv[]) {
     if (toggle.saveSyncEnabled() && !toggle.saveSyncFolder().isEmpty() && liveEntries.isEmpty()) {
       const auto report = SaveSync::processPendingJobs(
           SaveSync::defaultStateDir(), toggle.saveSyncFolder(),
-          [&] { return !liveEntries.isEmpty(); }, 2);
+          [&] {
+            // Re-probe live processes immediately before writing/pulling saves so a game
+            // launched during a slow hash pass is never overwritten.
+            const Poll fresh = pollOnce();
+            return !fresh.matches.isEmpty();
+          },
+          2);
       if (report.completed > 0 || !report.conflicts.isEmpty()) {
         AppNotify::send("save-sync-changed");
       }

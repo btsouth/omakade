@@ -90,6 +90,11 @@ DiskUsageScanner::DiskUsageScanner(QObject* parent) : QObject(parent) {
         m_cache.insert(key, entry);
         updated.append(key);
       }
+      for (const Request& req : result.remaining) {
+        if (!m_pending.contains(req.key)) {
+          m_pending.insert(req.key, req);
+        }
+      }
       if (!updated.isEmpty()) {
         ++m_revision;
         emit sizesUpdated(updated);
@@ -293,12 +298,16 @@ DiskUsageScanner::Measurement DiskUsageScanner::measureEntry(const Request& requ
       if (S_ISLNK(st.st_mode)) continue;
 
       if (S_ISDIR(st.st_mode)) {
-        if (frame.depth < limits.maxDepth) {
-          const DevIno key{static_cast<quint64>(st.st_dev), static_cast<quint64>(st.st_ino)};
-          if (!visitedDirs.contains(key)) {
-            visitedDirs.insert(key);
-            stack.append({child, frame.depth + 1});
-          }
+        if (frame.depth >= limits.maxDepth) {
+          ::closedir(dir);
+          out.bytes = -1;
+          out.timedOut = true;
+          return out;
+        }
+        const DevIno key{static_cast<quint64>(st.st_dev), static_cast<quint64>(st.st_ino)};
+        if (!visitedDirs.contains(key)) {
+          visitedDirs.insert(key);
+          stack.append({child, frame.depth + 1});
         }
       } else if (S_ISREG(st.st_mode)) {
         if (st.st_nlink > 1) {
@@ -433,8 +442,14 @@ void DiskUsageScanner::startNextBatch() {
     Limits limits;
     QElapsedTimer passTimer;
     passTimer.start();
-    for (const Request& req : batch) {
-      if (passTimer.elapsed() > limits.totalPassBudgetMs) break;
+    for (qsizetype i = 0; i < batch.size(); ++i) {
+      if (passTimer.elapsed() > limits.totalPassBudgetMs) {
+        for (qsizetype j = i; j < batch.size(); ++j) {
+          result.remaining.append(batch.at(j));
+        }
+        break;
+      }
+      const Request& req = batch.at(i);
       const Measurement m = measureEntry(req, limits);
       const QString path = !req.installPath.isEmpty() ? req.installPath : req.launchTarget;
       result.entries.append({req.key, CacheEntry{m.bytes, m.stampMsec, path}});

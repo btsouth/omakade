@@ -852,8 +852,67 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
     report(error + " This game's saves were not copied.", true);
     return true;
   }
-  if (!m_enabled)
+  QString syncRecoveryErr;
+  if (!SaveSync::recoverPendingRollbacks(SaveSync::defaultStateDir(), &syncRecoveryErr)) {
+    report(syncRecoveryErr + " Launch is paused until save sync recovery succeeds.", true);
+    return false;
+  }
+
+  const auto runPreLaunchSaveSync = [&](const SaveLayout& layout) -> bool {
+    if (!m_syncEnabled || m_syncFolder.isEmpty() || !layout.valid() || layout.shared) {
+      return true;
+    }
+    if (m_running()) {
+      report("Save sync skipped while an emulator is running.", true);
+      return true;
+    }
+    SaveSync::GameContext syncCtx;
+    syncCtx.source = source;
+    syncCtx.appId = id;
+    syncCtx.title = QFileInfo(game).completeBaseName();
+    syncCtx.romPath = game;
+    syncCtx.core = core;
+    syncCtx.flatpak = flatpak;
+    const SaveSync::TargetSet targets = SaveSync::buildTargetSet(syncCtx, layout);
+    if (targets.portableId.isEmpty() || targets.targets.isEmpty()) {
+      return true;
+    }
+    // Check and pull newer remote saves before starting the emulator so Machine B continues
+    // Machine A's progress instead of overwriting it or triggering a conflict on exit.
+    const SaveSync::Result preSync =
+        SaveSync::sync(targets, m_syncFolder, SaveSync::defaultStateDir(), m_running);
+    if (preSync.outcome == SaveSync::Outcome::Pulled) {
+      report(QStringLiteral("Pulled latest synced saves for %1 before launch.").arg(targets.title),
+             false);
+      ++m_revision;
+      emit changed();
+    } else if (preSync.outcome == SaveSync::Outcome::Conflict) {
+      report(preSync.message +
+                 QStringLiteral(" Launch is paused. Open Save Backups to choose Keep Local or "
+                                "Keep Remote."),
+             true);
+      return false;
+    } else if (preSync.outcome == SaveSync::Outcome::Error) {
+      report(preSync.message, true);
+    }
+    // Persist a post-exit sync job for omakade-sessiond so headless launches (--play / auto-close)
+    // still stabilize and push saves after the emulator exits.
+    SaveSync::PendingJob job;
+    job.portableId = targets.portableId;
+    job.title = targets.title;
+    job.source = source;
+    job.shared = targets.shared;
+    job.targets = targets.targets;
+    SaveSync::enqueuePendingJob(SaveSync::defaultStateDir(), job);
     return true;
+  };
+
+  if (!m_enabled) {
+    if (m_syncEnabled && !m_syncFolder.isEmpty()) {
+      return runPreLaunchSaveSync(resolve(context));
+    }
+    return true;
+  }
   if (m_running()) {
     report("Save copy skipped while an emulator is running.", true);
     return true;
@@ -863,39 +922,17 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
     report(layout.error, true);
     return true;
   }
-  if (layout.allowEmptySnapshot && layout.files.isEmpty() && layout.trees.isEmpty()) {
-    return true;
-  }
-  if (!m_sets.snapshot(game, context, layout, &error, layout.allowEmptySnapshot))
-    report(error, true);
-  else {
-    if (!m_game.isEmpty())
-      m_versions = list(m_game);
-    ++m_revision;
-    emit changed();
-  }
-  // Persist a post-exit sync job for omakade-sessiond so headless launches (--play / auto-close)
-  // still stabilize and sync saves after the emulator exits.
-  if (m_syncEnabled && !m_syncFolder.isEmpty() && !layout.shared) {
-    SaveSync::GameContext syncCtx;
-    syncCtx.source = source;
-    syncCtx.appId = id;
-    syncCtx.title = QFileInfo(game).completeBaseName();
-    syncCtx.romPath = game;
-    syncCtx.core = core;
-    syncCtx.flatpak = flatpak;
-    const SaveSync::TargetSet targets = SaveSync::buildTargetSet(syncCtx, layout);
-    if (!targets.portableId.isEmpty() && !targets.targets.isEmpty()) {
-      SaveSync::PendingJob job;
-      job.portableId = targets.portableId;
-      job.title = targets.title;
-      job.source = source;
-      job.shared = targets.shared;
-      job.targets = targets.targets;
-      SaveSync::enqueuePendingJob(SaveSync::defaultStateDir(), job);
+  if (!layout.allowEmptySnapshot || !layout.files.isEmpty() || !layout.trees.isEmpty()) {
+    if (!m_sets.snapshot(game, context, layout, &error, layout.allowEmptySnapshot))
+      report(error, true);
+    else {
+      if (!m_game.isEmpty())
+        m_versions = list(m_game);
+      ++m_revision;
+      emit changed();
     }
   }
-  return true;
+  return runPreLaunchSaveSync(layout);
 }
 
 bool SaveBackups::ludusaviAvailable() const {

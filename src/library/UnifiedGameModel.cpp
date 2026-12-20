@@ -241,6 +241,7 @@ bool UnifiedGameModel::refreshSource(const QString& source) {
   auto* model = m_modelForSource.value(source, nullptr);
   if (!model) return false;
   m_diskUsage.invalidate();
+  emit diskUsageInvalidated();
   return QMetaObject::invokeMethod(model, "refresh");
 }
 QStringList UnifiedGameModel::reviewKeysUnderPath(const QString& path) const {

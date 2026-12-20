@@ -4762,13 +4762,37 @@ ApplicationWindow {
     }
 
     Connections {
-        // Background rescans reset the library model. Re-resolve the open game by identity so
-        // detail actions never land on whichever game now occupies the old row index.
+        // Background rescans and asynchronous Size re-sorting reset or reorder the library model.
+        // Re-resolve the open game by identity so detail actions (notes, artwork, launch) never
+        // land on whichever game now occupies the old row index.
         target: Library
         function onDataChanged(topLeft, bottomRight) {
-            if (root.detailOpen && root.selectedIndex >= topLeft.row
-                    && root.selectedIndex <= bottomRight.row) {
-                root.selectedGame = Library.get(root.selectedIndex)
+            if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
+                return
+            }
+            const current = root.selectedIndex >= 0 ? Library.get(root.selectedIndex) : null
+            const sameIdentity = current
+                    && current.source === root.selectedGame.source
+                    && (current.runner || "") === (root.selectedGame.runner || "")
+                    && current.appId === root.selectedGame.appId
+            if (!sameIdentity) {
+                if (!root.refreshSelected(root.selectedGame.source,
+                                          root.selectedGame.runner || "",
+                                          root.selectedGame.appId)) {
+                    root.closeDetails()
+                }
+            } else if (root.selectedIndex >= topLeft.row && root.selectedIndex <= bottomRight.row) {
+                root.selectedGame = current
+            }
+        }
+        function onLayoutChanged() {
+            if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
+                return
+            }
+            if (!root.refreshSelected(root.selectedGame.source,
+                                      root.selectedGame.runner || "",
+                                      root.selectedGame.appId)) {
+                root.closeDetails()
             }
         }
         function onModelReset() {

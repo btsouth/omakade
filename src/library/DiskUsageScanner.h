@@ -75,6 +75,7 @@ private:
   struct BatchResult {
     quint64 generation = 0;
     QVector<QPair<QString, CacheEntry>> entries;
+    QVector<Request> remaining;
   };
 
   void startNextBatch();
