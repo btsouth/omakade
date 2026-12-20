@@ -450,22 +450,12 @@ def replay_save(pid):
     return 1
 
 
-def verified_game_geometry(output, window_addr, expected_win_pid):
-    # Verify immediately before capture that the active Hyprland window is the exact game
-    # window (address + owning PID + mapped + not hidden + on `output`) and that no other
-    # mapped visible window on the same workspace overlaps its rectangle.
+def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win, monitors, clients):
+    # Pure verification helper (also unit-tested directly against multi-monitor fixtures):
+    # verify exact address, owning PID, mapped/not hidden, monitor match, complete containment
+    # within that monitor's logical bounds (accounting for scale & 90/270-degree rotation),
+    # and zero overlapping mapped visible windows on any active workspace intersecting the rect.
     if not output or not window_addr or expected_win_pid <= 0:
-        return None
-    try:
-        aw = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=2)
-        mons = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=2)
-        cl = subprocess.run(['hyprctl', 'clients', '-j'], capture_output=True, text=True, timeout=2)
-        if aw.returncode != 0 or mons.returncode != 0 or cl.returncode != 0:
-            return None
-        win = json.loads(aw.stdout)
-        monitors = json.loads(mons.stdout)
-        clients = json.loads(cl.stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if not isinstance(win, dict) or not isinstance(monitors, list) or not isinstance(clients, list):
         return None
@@ -493,8 +483,37 @@ def verified_game_geometry(output, window_addr, expected_win_pid):
             and int(size[0]) > 0 and int(size[1]) > 0):
         return None
     gx, gy, gw, gh = int(at[0]), int(at[1]), int(size[0]), int(size[1])
+
+    # Require the entire game rectangle to lie within the verified monitor's logical bounds so
+    # a floating window straddling two displays can never leak pixels from an adjacent monitor.
+    try:
+        mx = int(mon_match.get('x', 0))
+        my = int(mon_match.get('y', 0))
+        raw_w = int(mon_match.get('width', 0))
+        raw_h = int(mon_match.get('height', 0))
+        scale = float(mon_match.get('scale', 1) or 1)
+        transform = int(mon_match.get('transform', 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    if raw_w <= 0 or raw_h <= 0 or scale <= 0:
+        return None
+    if transform in (1, 3, 5, 7):
+        raw_w, raw_h = raw_h, raw_w
+    mw = math.ceil(raw_w / scale)
+    mh = math.ceil(raw_h / scale)
+    if gx < mx or gy < my or gx + gw > mx + mw or gy + gh > my + mh:
+        return None
+
     ws_id = (win.get('workspace') or {}).get('id')
-    # Refuse capture if another mapped, non-hidden window on the same workspace overlaps the game.
+    active_ws_ids = {
+        (m.get('activeWorkspace') or {}).get('id')
+        for m in monitors
+        if isinstance(m, dict) and (m.get('activeWorkspace') or {}).get('id') is not None
+    }
+    if ws_id is not None:
+        active_ws_ids.add(ws_id)
+
+    # Refuse capture if another mapped, non-hidden window on any visible workspace overlaps the game.
     for other in clients:
         if not isinstance(other, dict):
             continue
@@ -502,7 +521,8 @@ def verified_game_geometry(output, window_addr, expected_win_pid):
             continue
         if not other.get('mapped', False) or other.get('hidden', False):
             continue
-        if (other.get('workspace') or {}).get('id') != ws_id:
+        other_ws = (other.get('workspace') or {}).get('id')
+        if other_ws not in active_ws_ids:
             continue
         oat = other.get('at')
         osize = other.get('size')
@@ -512,6 +532,23 @@ def verified_game_geometry(output, window_addr, expected_win_pid):
         if ow > 0 and oh > 0 and gx < ox + ow and gx + gw > ox and gy < oy + oh and gy + gh > oy:
             return None
     return f'{gx},{gy} {gw}x{gh}'
+
+
+def verified_game_geometry(output, window_addr, expected_win_pid):
+    if not output or not window_addr or expected_win_pid <= 0:
+        return None
+    try:
+        aw = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=2)
+        mons = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=2)
+        cl = subprocess.run(['hyprctl', 'clients', '-j'], capture_output=True, text=True, timeout=2)
+        if aw.returncode != 0 or mons.returncode != 0 or cl.returncode != 0:
+            return None
+        win = json.loads(aw.stdout)
+        monitors = json.loads(mons.stdout)
+        clients = json.loads(cl.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return verified_game_geometry_from_state(output, window_addr, expected_win_pid, win, monitors, clients)
 
 
 def ask_shot(output, scale, folder, window_addr='', window_pid=''):
@@ -725,34 +762,35 @@ def watch_status(interval):
         return 0
 
 
-command = sys.argv[1] if len(sys.argv) > 1 else 'status'
-if command == 'screenshot':
-    sys.exit(screenshot(sys.argv[2] if len(sys.argv) > 2 else ''))
-elif command == 'record':
-    sys.exit(record(sys.argv[2]))
-elif command == 'record-stop':
-    sys.exit(record_stop(int(sys.argv[2])))
-elif command == 'replay-save':
-    sys.exit(replay_save(int(sys.argv[2])))
-elif command == 'ask-shot':
-    sys.exit(ask_shot(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
-             if len(sys.argv) > 6 else 1)
-elif command == 'ask-drop':
-    sys.exit(ask_drop(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
-elif command == 'system-status':
-    print(json.dumps(system_status(sys.argv[2] if len(sys.argv) > 2 else '')))
-    sys.exit(0)
-elif command == 'system-power':
-    sys.exit(system_power(sys.argv[2]) if len(sys.argv) > 2 else 1)
-elif command == 'system-nightlight':
-    sys.exit(system_nightlight(sys.argv[2]) if len(sys.argv) > 2 else 1)
-elif command == 'system-brightness':
-    sys.exit(system_brightness(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
-elif command == 'bar-status':
-    print(json.dumps(bar_status()))
-    sys.exit(0)
-elif command == 'watch':
-    interval = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0
-    sys.exit(watch_status(interval))
-else:
-    print(json.dumps(status()))
+if __name__ == '__main__':
+    command = sys.argv[1] if len(sys.argv) > 1 else 'status'
+    if command == 'screenshot':
+        sys.exit(screenshot(sys.argv[2] if len(sys.argv) > 2 else ''))
+    elif command == 'record':
+        sys.exit(record(sys.argv[2]))
+    elif command == 'record-stop':
+        sys.exit(record_stop(int(sys.argv[2])))
+    elif command == 'replay-save':
+        sys.exit(replay_save(int(sys.argv[2])))
+    elif command == 'ask-shot':
+        sys.exit(ask_shot(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
+                 if len(sys.argv) > 6 else 1)
+    elif command == 'ask-drop':
+        sys.exit(ask_drop(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
+    elif command == 'system-status':
+        print(json.dumps(system_status(sys.argv[2] if len(sys.argv) > 2 else '')))
+        sys.exit(0)
+    elif command == 'system-power':
+        sys.exit(system_power(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    elif command == 'system-nightlight':
+        sys.exit(system_nightlight(sys.argv[2]) if len(sys.argv) > 2 else 1)
+    elif command == 'system-brightness':
+        sys.exit(system_brightness(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
+    elif command == 'bar-status':
+        print(json.dumps(bar_status()))
+        sys.exit(0)
+    elif command == 'watch':
+        interval = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0
+        sys.exit(watch_status(interval))
+    else:
+        print(json.dumps(status()))

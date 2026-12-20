@@ -911,6 +911,15 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
       return true;
     } else if (preSync.outcome == SaveSync::Outcome::Error) {
       report(preSync.message, true);
+      // If a restore failed and left an unresolved recovery journal on disk, block gameplay so
+      // new progress can never be overwritten by a subsequent recovery replay.
+      if (SaveSync::hasPendingRecovery(SaveSync::defaultStateDir())) {
+        report(QStringLiteral(
+                   "Launch paused: a failed save restore left pending recovery data. Resolve it "
+                   "before starting the game."),
+               true);
+        return false;
+      }
       const bool permanent =
           preSync.message.contains(QStringLiteral("symbolic link"), Qt::CaseInsensitive) ||
           preSync.message.contains(QStringLiteral("exceeds sync size limit"), Qt::CaseInsensitive) ||
@@ -1101,22 +1110,21 @@ bool SaveBackups::ludusaviBackup(const QString& title, const QString& backupPath
   auto* proc = new QProcess(this);
   auto* timeout = new QTimer(proc);
   timeout->setSingleShot(true);
+  auto timedOut = std::make_shared<bool>(false);
   m_ludusaviBusy = true;
   report(QStringLiteral("Backing up PC saves for %1 with Ludusavi…").arg(title), false);
-  connect(timeout, &QTimer::timeout, this, [this, proc] {
+  connect(timeout, &QTimer::timeout, this, [proc, timedOut] {
     if (proc->state() == QProcess::NotRunning) return;
+    *timedOut = true;
     proc->kill();
-    if (m_ludusaviBusy) {
-      m_ludusaviBusy = false;
-      report(QStringLiteral("Ludusavi backup timed out."), true);
-    }
   });
   connect(proc, &QProcess::finished, this,
-          [this, proc, timeout, title](int code, QProcess::ExitStatus status) {
+          [this, proc, timeout, timedOut, title](int code, QProcess::ExitStatus status) {
             timeout->stop();
-            const bool stillBusy = m_ludusaviBusy;
             m_ludusaviBusy = false;
-            if (stillBusy) {
+            if (*timedOut) {
+              report(QStringLiteral("Ludusavi backup timed out."), true);
+            } else {
               const QString combined =
                   QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
                       .trimmed();
@@ -1127,7 +1135,8 @@ bool SaveBackups::ludusaviBackup(const QString& title, const QString& backupPath
             }
             proc->deleteLater();
           });
-  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError) {
+  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError err) {
+    if (err != QProcess::FailedToStart) return;
     timeout->stop();
     if (!m_ludusaviBusy) return;
     m_ludusaviBusy = false;
@@ -1160,22 +1169,21 @@ bool SaveBackups::ludusaviRestore(const QString& title, const QString& backupPat
   auto* proc = new QProcess(this);
   auto* timeout = new QTimer(proc);
   timeout->setSingleShot(true);
+  auto timedOut = std::make_shared<bool>(false);
   m_ludusaviBusy = true;
   report(QStringLiteral("Restoring PC saves for %1 with Ludusavi…").arg(title), false);
-  connect(timeout, &QTimer::timeout, this, [this, proc] {
+  connect(timeout, &QTimer::timeout, this, [proc, timedOut] {
     if (proc->state() == QProcess::NotRunning) return;
+    *timedOut = true;
     proc->kill();
-    if (m_ludusaviBusy) {
-      m_ludusaviBusy = false;
-      report(QStringLiteral("Ludusavi restore timed out."), true);
-    }
   });
   connect(proc, &QProcess::finished, this,
-          [this, proc, timeout, title](int code, QProcess::ExitStatus status) {
+          [this, proc, timeout, timedOut, title](int code, QProcess::ExitStatus status) {
             timeout->stop();
-            const bool stillBusy = m_ludusaviBusy;
             m_ludusaviBusy = false;
-            if (stillBusy) {
+            if (*timedOut) {
+              report(QStringLiteral("Ludusavi restore timed out."), true);
+            } else {
               const QString combined =
                   QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
                       .trimmed();
@@ -1186,7 +1194,8 @@ bool SaveBackups::ludusaviRestore(const QString& title, const QString& backupPat
             }
             proc->deleteLater();
           });
-  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError) {
+  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError err) {
+    if (err != QProcess::FailedToStart) return;
     timeout->stop();
     if (!m_ludusaviBusy) return;
     m_ludusaviBusy = false;

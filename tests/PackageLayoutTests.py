@@ -214,6 +214,71 @@ class PackageLayoutTests(unittest.TestCase):
         for page in docs.rglob("*.md"):
             self.assertNotRegex(page.read_text(), r"(?i)\bdevbox\b", str(page))
 
+    def test_ask_verified_game_geometry_multi_monitor_and_overlap_guards(self) -> None:
+        import importlib.util
+
+        helper_path = self.prefix / DATADIR / "omakade" / "omarchy-plugin" / "guide-files.py"
+        spec = importlib.util.spec_from_file_location("guide_files", helper_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        monitors = [
+            {"id": 0, "name": "DP-1", "x": 0, "y": 0, "width": 1920, "height": 1080,
+             "scale": 1.0, "transform": 0, "activeWorkspace": {"id": 1}},
+            {"id": 1, "name": "DP-2", "x": 1920, "y": 0, "width": 1920, "height": 1080,
+             "scale": 1.0, "transform": 1, "activeWorkspace": {"id": 2}},
+            {"id": 2, "name": "eDP-1", "x": 0, "y": 1080, "width": 1920, "height": 1080,
+             "scale": 1.7, "transform": 0, "activeWorkspace": {"id": 3}},
+        ]
+        game = {"address": "0xabc", "pid": 4242, "mapped": True, "hidden": False,
+                "monitor": 0, "workspace": {"id": 1}, "at": [0, 0], "size": [1920, 1080]}
+        other_clear = {"address": "0xdef", "pid": 9001, "mapped": True, "hidden": False,
+                       "monitor": 1, "workspace": {"id": 2}, "at": [1920, 0], "size": [800, 600]}
+
+        # Clean single-monitor fullscreen game passes.
+        self.assertEqual(
+            mod.verified_game_geometry_from_state("DP-1", "0xabc", 4242, game, monitors, [game, other_clear]),
+            "0,0 1920x1080",
+        )
+        # Wrong owning PID (address reuse) is refused.
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xabc", 9999, game, monitors, [game, other_clear])
+        )
+        # Floating game straddling from DP-1 onto DP-2 is refused!
+        straddling = dict(game, at=[1700, 100], size=[500, 400])
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xabc", 4242, straddling, monitors, [straddling, other_clear])
+        )
+        # Overlapping window on the same workspace is refused.
+        overlapping = {"address": "0x999", "pid": 7777, "mapped": True, "hidden": False,
+                       "monitor": 0, "workspace": {"id": 1}, "at": [100, 100], "size": [300, 200]}
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xabc", 4242, game, monitors, [game, overlapping])
+        )
+        # Rotated 90-degree monitor (DP-2, 1080x1920 logical): contained passes, overflowing width fails.
+        rotated_ok = {"address": "0xrot", "pid": 5000, "mapped": True, "hidden": False,
+                      "monitor": 1, "workspace": {"id": 2}, "at": [1920, 0], "size": [1080, 1920]}
+        rotated_wide = dict(rotated_ok, size=[1200, 1000])
+        self.assertEqual(
+            mod.verified_game_geometry_from_state("DP-2", "0xrot", 5000, rotated_ok, monitors, [rotated_ok]),
+            "1920,0 1080x1920",
+        )
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-2", "0xrot", 5000, rotated_wide, monitors, [rotated_wide])
+        )
+        # Scaled 1.7x display (eDP-1, logical 1130x636): fullscreen fits, past edge refused.
+        scaled_ok = {"address": "0xsca", "pid": 6000, "mapped": True, "hidden": False,
+                     "monitor": 2, "workspace": {"id": 3}, "at": [0, 1080], "size": [1130, 636]}
+        scaled_over = dict(scaled_ok, size=[1200, 636])
+        self.assertEqual(
+            mod.verified_game_geometry_from_state("eDP-1", "0xsca", 6000, scaled_ok, monitors, [scaled_ok]),
+            "0,1080 1130x636",
+        )
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("eDP-1", "0xsca", 6000, scaled_over, monitors, [scaled_over])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

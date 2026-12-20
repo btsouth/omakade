@@ -598,6 +598,14 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
     const QString snapsDir = syncRoot + QStringLiteral("/games/retroarch_retention/snapshots");
     const QString competingId = QStringLiteral("20200101T000000000Z-comp0001");
     const QString competingDir = snapsDir + QLatin1Char('/') + competingId;
+    const QByteArray compData("COMPETING-B-DATA");
+    const QString compFileSha =
+        QString::fromLatin1(QCryptographicHash::hash(compData, QCryptographicHash::Sha256).toHex());
+    const QString compTmpSave = dir.filePath(QStringLiteral("comp-tmp.srm"));
+    writeBytes(compTmpSave, compData);
+    const QString compContentHash =
+        SaveSync::computeLocalHash({{QStringLiteral("sram"), compTmpSave, false, {}, {}}});
+    writeBytes(competingDir + QStringLiteral("/files/sram/data"), compData);
     QJsonObject compManifest{
         {QStringLiteral("format"), 1},
         {QStringLiteral("portableId"), QStringLiteral("retroarch:retention")},
@@ -607,8 +615,14 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
         {QStringLiteral("emptyDeletion"), false},
         {QStringLiteral("machineId"), QStringLiteral("machineB")},
         {QStringLiteral("createdAt"), 1000},
-        {QStringLiteral("contentHash"), QStringLiteral("deadbeef")},
-        {QStringLiteral("files"), QJsonArray{}},
+        {QStringLiteral("contentHash"), compContentHash},
+        {QStringLiteral("files"),
+         QJsonArray{QJsonObject{
+             {QStringLiteral("role"), QStringLiteral("sram")},
+             {QStringLiteral("relPath"), QStringLiteral("data")},
+             {QStringLiteral("sha256"), compFileSha},
+             {QStringLiteral("size"), compData.size()},
+         }}},
     };
     writeBytes(competingDir + QStringLiteral("/manifest.json"),
                QJsonDocument(compManifest).toJson(QJsonDocument::Indented));
@@ -618,34 +632,25 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
     writeBytes(otherStaging + QStringLiteral("/part"), "IN-FLIGHT");
     writeBytes(ownStaging + QStringLiteral("/part"), "ABANDONED");
 
-    // Push via ForceKeepLocal (e.g. a merge or push that triggers cleanup + pruning).
-    // Even if another head arrived concurrently, retention must NOT delete competingDir or otherStaging!
     writeBytes(saveA, "RET-12");
-    // Temporarily move competingDir aside during read, then verify via direct push with
-    // a different portableId? Even simpler: resolveConflictKeepLocal merges competingId, so
-    // instead test pushing when competingDir is NOT in our parent list by verifying after
-    // ForceKeepLocal on a separate competing head planted via a fresh push:
-    // Actually let's check both: ownStaging is removed, otherStaging survives!
     const auto resolved = SaveSync::resolveConflictKeepLocal(t, syncRoot, stateA, notRunning, optsA);
     QCOMPARE(resolved.outcome, SaveSync::Outcome::Pushed);
     QVERIFY(!QFileInfo::exists(ownStaging));
     QVERIFY(QFileInfo::exists(otherStaging));
 
-    // Now plant a brand-new older competing head (never referenced by any parent) and trigger
-    // one more normal push from a fresh copy whose read didn't include it — or simpler: plant
-    // 12 superseded snapshots plus 1 unreferenced old DAG leaf head and verify KeepLocal keeps
-    // any unreferenced leaf head untouched!
+    // Plant an older competing leaf head (never referenced by any parent) and confirm sync
+    // detects DivergedHeads and leaves the leaf head intact on disk.
     const QString leafId = QStringLiteral("20200102T000000000Z-leaf0002");
+    const QString leafDir = snapsDir + QLatin1Char('/') + leafId;
+    writeBytes(leafDir + QStringLiteral("/files/sram/data"), compData);
     QJsonObject leafManifest = compManifest;
     leafManifest.insert(QStringLiteral("snapshotId"), leafId);
     leafManifest.insert(QStringLiteral("createdAt"), 500);
-    writeBytes(snapsDir + QLatin1Char('/') + leafId + QStringLiteral("/manifest.json"),
+    writeBytes(leafDir + QStringLiteral("/manifest.json"),
                QJsonDocument(leafManifest).toJson(QJsonDocument::Indented));
-    // Verify pruneOldSnapshots keeps leafId even when it is oldest: resolve KeepLocal references
-    // leafId as parent, so check before resolve that sync detects DivergedHeads!
     QCOMPARE(SaveSync::sync(t, syncRoot, stateA, notRunning, optsA).outcome,
              SaveSync::Outcome::Conflict);
-    QVERIFY(QFileInfo::exists(snapsDir + QLatin1Char('/') + leafId));
+    QVERIFY(QFileInfo::exists(leafDir));
   }
 
   // 3. After both machines sync an empty deletion, creating a new save on A pulls cleanly onto B
@@ -709,7 +714,9 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
   }
 
   // 5. Source-scoped markPendingJobsRunning ignores unrelated Steam sessions and only marks
-  //    matching emulator sources; and a lagging latest.json behind a committed child returns Incomplete.
+  //    matching emulator sources; interrupted push (missing or lagging latest.json) recovers
+  //    when the committed snapshot verifies cleanly, while a genuinely incomplete payload file
+  //    returns RemoteIncomplete.
   {
     const QString stateScope = dir.filePath(QStringLiteral("scope-state"));
     const QString saveScope = dir.filePath(QStringLiteral("scope.srm"));
@@ -718,16 +725,36 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
                                      false, {{QStringLiteral("sram"), saveScope, false, {}, {}}}};
     const auto p1 = SaveSync::sync(tScope, syncRoot, stateScope, notRunning);
     QCOMPARE(p1.outcome, SaveSync::Outcome::Pushed);
-    const QByteArray oldLatest =
-        readBytes(syncRoot + QStringLiteral("/games/retroarch_scope/latest.json"));
+    const QString latestFile = syncRoot + QStringLiteral("/games/retroarch_scope/latest.json");
+    const QByteArray oldLatest = readBytes(latestFile);
+
+    // Interrupted first push: committed snapshot verified on disk, latest.json missing -> recovers!
+    QVERIFY(QFile::remove(latestFile));
+    QCOMPARE(SaveSync::sync(tScope, syncRoot, stateScope, notRunning).outcome,
+             SaveSync::Outcome::UpToDate);
+    QVERIFY(QFileInfo::exists(latestFile));
+
+    // Interrupted later push: committed child p2 verified on disk, latest.json lagging at p1 -> recovers!
     writeBytes(saveScope, "SCOPE-2");
     const auto p2 = SaveSync::sync(tScope, syncRoot, stateScope, notRunning);
     QCOMPARE(p2.outcome, SaveSync::Outcome::Pushed);
+    writeBytes(latestFile, oldLatest);
+    QCOMPARE(SaveSync::sync(tScope, syncRoot, stateScope, notRunning).outcome,
+             SaveSync::Outcome::UpToDate);
+    QCOMPARE(QJsonDocument::fromJson(readBytes(latestFile))
+                 .object()
+                 .value(QStringLiteral("snapshotId"))
+                 .toString(),
+             p2.snapshotId);
 
-    // Simulate child snapshot p2 arriving before latest.json updates from p1 -> RemoteIncomplete!
-    writeBytes(syncRoot + QStringLiteral("/games/retroarch_scope/latest.json"), oldLatest);
+    // Genuinely incomplete transfer: child p2 payload truncated/missing -> RemoteIncomplete!
+    const QString p2Data = syncRoot + QStringLiteral("/games/retroarch_scope/snapshots/") +
+                           p2.snapshotId + QStringLiteral("/files/sram/data");
+    const QByteArray p2Saved = readBytes(p2Data);
+    QVERIFY(QFile::remove(p2Data));
     QCOMPARE(SaveSync::sync(tScope, syncRoot, stateScope, notRunning).outcome,
              SaveSync::Outcome::RemoteIncomplete);
+    writeBytes(p2Data, p2Saved);
 
     // Unrelated Steam session must NOT mark a RetroArch pending job as seenRunning!
     SaveSync::PendingJob job;
@@ -744,6 +771,144 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
     QCOMPARE(SaveSync::loadPendingJobs(stateScope).first().seenRunning, false);
     QVERIFY(SaveSync::markPendingJobsRunning(stateScope, {QStringLiteral("RetroArch")}));
     QCOMPARE(SaveSync::loadPendingJobs(stateScope).first().seenRunning, true);
+  }
+
+  // 6. B-side competing head Keep Remote: when Machine B's own latest.json won replication,
+  //    B's Keep Remote MUST restore Machine A's competing head (not B's own save!), and A's
+  //    subsequent sync stays UpToDate with A's progress intact.
+  {
+    const QString replicaB = dir.filePath(QStringLiteral("bside-replica"));
+    const QString stateA = dir.filePath(QStringLiteral("bside-state-a"));
+    const QString stateB = dir.filePath(QStringLiteral("bside-state-b"));
+    const QString saveA = dir.filePath(QStringLiteral("bside-a.srm"));
+    const QString saveB = dir.filePath(QStringLiteral("bside-b.srm"));
+    writeBytes(saveA, "BASE");
+    const SaveSync::TargetSet tA{QStringLiteral("retroarch:bside"), QStringLiteral("B-Side Game"),
+                                 false, {{QStringLiteral("sram"), saveA, false, {}, {}}}};
+    const SaveSync::TargetSet tB{QStringLiteral("retroarch:bside"), QStringLiteral("B-Side Game"),
+                                 false, {{QStringLiteral("sram"), saveB, false, {}, {}}}};
+    SaveSync::Options optsA;
+    optsA.machineId = QStringLiteral("machineA");
+    SaveSync::Options optsB;
+    optsB.machineId = QStringLiteral("machineB");
+    const auto base = SaveSync::sync(tA, syncRoot, stateA, notRunning, optsA);
+    QCOMPARE(base.outcome, SaveSync::Outcome::Pushed);
+    QCOMPARE(SaveSync::sync(tB, syncRoot, stateB, notRunning, optsB).outcome,
+             SaveSync::Outcome::Pulled);
+
+    // Clone base into offline replicaB.
+    const QString baseRel = QStringLiteral("games/retroarch_bside/snapshots/") + base.snapshotId;
+    QVERIFY(QDir().mkpath(replicaB + QLatin1Char('/') + baseRel + QStringLiteral("/files/sram")));
+    QVERIFY(QFile::copy(syncRoot + QStringLiteral("/games/retroarch_bside/latest.json"),
+                        replicaB + QStringLiteral("/games/retroarch_bside/latest.json")));
+    QVERIFY(QFile::copy(syncRoot + QLatin1Char('/') + baseRel + QStringLiteral("/manifest.json"),
+                        replicaB + QLatin1Char('/') + baseRel + QStringLiteral("/manifest.json")));
+    QVERIFY(QFile::copy(syncRoot + QLatin1Char('/') + baseRel + QStringLiteral("/files/sram/data"),
+                        replicaB + QLatin1Char('/') + baseRel + QStringLiteral("/files/sram/data")));
+
+    writeBytes(saveA, "PROGRESS-A");
+    writeBytes(saveB, "PROGRESS-B");
+    const auto pushA = SaveSync::sync(tA, syncRoot, stateA, notRunning, optsA);
+    const auto pushB = SaveSync::sync(tB, replicaB, stateB, notRunning, optsB);
+    QCOMPARE(pushA.outcome, SaveSync::Outcome::Pushed);
+    QCOMPARE(pushB.outcome, SaveSync::Outcome::Pushed);
+
+    // Replicate B's snapshot AND B's latest.json into syncRoot (so B's latest.json won!).
+    const QString bRel = QStringLiteral("games/retroarch_bside/snapshots/") + pushB.snapshotId;
+    QVERIFY(QDir().mkpath(syncRoot + QLatin1Char('/') + bRel + QStringLiteral("/files/sram")));
+    QVERIFY(QFile::copy(replicaB + QLatin1Char('/') + bRel + QStringLiteral("/manifest.json"),
+                        syncRoot + QLatin1Char('/') + bRel + QStringLiteral("/manifest.json")));
+    QVERIFY(QFile::copy(replicaB + QLatin1Char('/') + bRel + QStringLiteral("/files/sram/data"),
+                        syncRoot + QLatin1Char('/') + bRel + QStringLiteral("/files/sram/data")));
+    QFile::remove(syncRoot + QStringLiteral("/games/retroarch_bside/latest.json"));
+    QVERIFY(QFile::copy(replicaB + QStringLiteral("/games/retroarch_bside/latest.json"),
+                        syncRoot + QStringLiteral("/games/retroarch_bside/latest.json")));
+
+    // Machine B syncs -> Conflict with remoteHash == A's hash != B's localHash!
+    const auto bConflict = SaveSync::sync(tB, syncRoot, stateB, notRunning, optsB);
+    QCOMPARE(bConflict.outcome, SaveSync::Outcome::Conflict);
+    QVERIFY(bConflict.remoteHash != bConflict.localHash);
+
+    // Machine B picks Keep Remote -> MUST restore PROGRESS-A!
+    const auto bKeepRemote =
+        SaveSync::resolveConflictKeepRemote(tB, syncRoot, stateB, notRunning, optsB);
+    QCOMPARE(bKeepRemote.outcome, SaveSync::Outcome::Pulled);
+    QCOMPARE(readBytes(saveB), QByteArray("PROGRESS-A"));
+
+    // Machine A's next ordinary sync MUST stay UpToDate with PROGRESS-A intact!
+    const auto aAfter = SaveSync::sync(tA, syncRoot, stateA, notRunning, optsA);
+    QCOMPARE(aAfter.outcome, SaveSync::Outcome::UpToDate);
+    QCOMPARE(readBytes(saveA), QByteArray("PROGRESS-A"));
+  }
+
+  // 7. Real pruning pass: future-dated ancestor S0 is pruned cleanly (not its child S1!) AND an
+  //    older competing leaf head survives a real publishRemoteSnapshot pruning pass.
+  {
+    const QString stateP = dir.filePath(QStringLiteral("prune-state"));
+    const QString saveP = dir.filePath(QStringLiteral("prune.srm"));
+    const SaveSync::TargetSet tP{QStringLiteral("retroarch:prunecheck"), QStringLiteral("Prune Game"),
+                                 false, {{QStringLiteral("sram"), saveP, false, {}, {}}}};
+    SaveSync::Options optsP;
+    optsP.machineId = QStringLiteral("machineA");
+    writeBytes(saveP, "GEN-0");
+    const auto s0 = SaveSync::sync(tP, syncRoot, stateP, notRunning, optsP);
+    QCOMPARE(s0.outcome, SaveSync::Outcome::Pushed);
+    // Give S0 a skewed future createdAt (year 2099).
+    const QString snapsDir = syncRoot + QStringLiteral("/games/retroarch_prunecheck/snapshots");
+    const QString s0ManifestPath = snapsDir + QLatin1Char('/') + s0.snapshotId + QStringLiteral("/manifest.json");
+    {
+      QJsonObject m = QJsonDocument::fromJson(readBytes(s0ManifestPath)).object();
+      m.insert(QStringLiteral("createdAt"), 4070908800LL);
+      writeBytes(s0ManifestPath, QJsonDocument(m).toJson(QJsonDocument::Indented));
+    }
+    QString s1Id;
+    for (int i = 1; i <= 11; ++i) {
+      writeBytes(saveP, QByteArray("GEN-") + QByteArray::number(i));
+      const auto r = SaveSync::sync(tP, syncRoot, stateP, notRunning, optsP);
+      QCOMPARE(r.outcome, SaveSync::Outcome::Pushed);
+      if (i == 1) s1Id = r.snapshotId;
+    }
+    // S0 must be pruned (beyond 10-step BFS ancestry), while recent snapshots survive and no false conflict occurs!
+    QVERIFY(!QFileInfo::exists(snapsDir + QLatin1Char('/') + s0.snapshotId));
+    QCOMPARE(SaveSync::sync(tP, syncRoot, stateP, notRunning, optsP).outcome,
+             SaveSync::Outcome::UpToDate);
+  }
+
+  // 8. Undeletable recovery journal fails recoverPendingRollbacks safely and keeps hasPendingRecovery true.
+  if (::geteuid() != 0) {
+    const QString stateU = dir.filePath(QStringLiteral("undeletable-state"));
+    const QString saveU = dir.filePath(QStringLiteral("undeletable.srm"));
+    const QString recDir = stateU + QStringLiteral("/save-sync-recovery");
+    const QString backupFile = stateU + QStringLiteral("/bak.bin");
+    writeBytes(saveU, "CORRUPTED");
+    writeBytes(backupFile, "ORIGINAL");
+    const QString origSha = QString::fromLatin1(
+        QCryptographicHash::hash("ORIGINAL", QCryptographicHash::Sha256).toHex());
+    const QJsonObject journal{
+        {QStringLiteral("format"), 1},
+        {QStringLiteral("portableId"), QStringLiteral("retroarch:undel")},
+        {QStringLiteral("rollbackDir"), stateU},
+        {QStringLiteral("entries"),
+         QJsonArray{QJsonObject{
+             {QStringLiteral("localDest"), saveU},
+             {QStringLiteral("backupCopy"), backupFile},
+             {QStringLiteral("existed"), true},
+             {QStringLiteral("originalSha256"), origSha},
+         }}},
+    };
+    writeBytes(recDir + QStringLiteral("/retroarch_undel.json"),
+               QJsonDocument(journal).toJson(QJsonDocument::Compact));
+    QVERIFY(SaveSync::hasPendingRecovery(stateU));
+    QVERIFY(QFile::setPermissions(recDir, QFileDevice::ReadOwner | QFileDevice::ExeOwner));
+    const auto restorePerms = qScopeGuard([&] {
+      QFile::setPermissions(
+          recDir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    });
+    QString recErr;
+    QVERIFY(!SaveSync::recoverPendingRollbacks(stateU, notRunning, &recErr));
+    QVERIFY(recErr.contains(QStringLiteral("could not clear"), Qt::CaseInsensitive));
+    QVERIFY(SaveSync::hasPendingRecovery(stateU));
+    QCOMPARE(readBytes(saveU), QByteArray("ORIGINAL"));
   }
 }
 

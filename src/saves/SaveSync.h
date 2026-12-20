@@ -125,6 +125,9 @@ struct PendingPassReport {
                                            const std::function<bool()>& emulatorRunning = {},
                                            QString* error = nullptr);
 
+// True when one or more unresolved pre-restore recovery journals remain on disk.
+[[nodiscard]] bool hasPendingRecovery(const QString& stateDir);
+
 // Marks pending jobs as having observed a running game session so post-exit sync does not
 // prematurely drop jobs during slow cold starts or before an emulator writes saves.
 // When activeSources is non-empty, only jobs matching an active source are marked.
