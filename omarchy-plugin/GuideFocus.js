@@ -14,7 +14,8 @@ function grid(shown) {
     [].concat(s.desktop ? ["desktop"] : [], s.retroarch ? ["retroarch"] : []),
     s.ask ? ["ask"].concat(s.lookup ? ["lookup"] : []) : [],
     ["screenshot", "record"].concat(s.replay ? ["replay"] : []),
-    [].concat(s.achievements ? ["achievements"] : [], s.notes ? ["notes"] : [], s.system ? ["system"] : []),
+    s.achievements ? ["achievements"] : [],
+    [].concat(s.notes ? ["notes"] : [], s.system ? ["system"] : []),
     s.volume ? ["volume"] : [],
     (s.outputs || 0) > 1 ? ["output"] : [],
     s.game ? ["quit"] : []
