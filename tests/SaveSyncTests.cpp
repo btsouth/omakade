@@ -382,6 +382,7 @@ void SaveSyncTests::pullDeletesRemovedSlotsEnforcesTreeFilterAndRecoversCrashJou
   QCOMPARE(readBytes(treeB + QStringLiteral("/slot1.sav")), QByteArray("SLOT1-A"));
 
   // A remote snapshot containing a file outside this machine's pattern filter must be rejected.
+  const QString treeBFiltered = dir.filePath(QStringLiteral("b/tree-filtered"));
   const SaveSync::TargetSet unfilteredA{
       QStringLiteral("cemu:filter-test"),
       QStringLiteral("Filter Game"),
@@ -391,12 +392,12 @@ void SaveSyncTests::pullDeletesRemovedSlotsEnforcesTreeFilterAndRecoversCrashJou
       QStringLiteral("cemu:filter-test"),
       QStringLiteral("Filter Game"),
       false,
-      {{QStringLiteral("saves"), treeB, true, {QStringLiteral("*.sav")}, {}}}};
+      {{QStringLiteral("saves"), treeBFiltered, true, {QStringLiteral("*.sav")}, {}}}};
   writeBytes(treeA + QStringLiteral("/excluded.txt"), "NOT-A-SAVE");
   QCOMPARE(SaveSync::sync(unfilteredA, syncRoot, stateA, notRunning).outcome,
            SaveSync::Outcome::Pushed);
   QCOMPARE(SaveSync::sync(filteredB, syncRoot, stateB, notRunning).outcome, SaveSync::Outcome::Error);
-  QVERIFY(!QFileInfo::exists(treeB + QStringLiteral("/excluded.txt")));
+  QVERIFY(!QFileInfo::exists(treeBFiltered + QStringLiteral("/excluded.txt")));
 
   // Durable crash recovery journal rolls back an interrupted pull on restart.
   const QString liveFile = dir.filePath(QStringLiteral("crash/slot1.sav"));
