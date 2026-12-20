@@ -1424,13 +1424,27 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   QObject::connect(&guideSnapshotTimer, &QTimer::timeout, &inGameGuide, publishGuideGames);
   if (!isolatedTest && onOmarchy) {
     guideSnapshotTimer.start();
-    GuideClient::ensureResident(&inGameGuide);
+    PlaySessionStore* storePtr = playSessionStore.get();
+    GuideClient::ensureResident(&inGameGuide, [storePtr] {
+      if (!storePtr) return;
+      storePtr->refreshRecorderStatus();
+      QTimer::singleShot(450, storePtr, [storePtr] { storePtr->refreshRecorderStatus(); });
+      QTimer::singleShot(1400, storePtr, [storePtr] { storePtr->refreshRecorderStatus(); });
+    });
     QObject::connect(&launcher, &GameLauncher::gameRunningChanged, &inGameGuide, publishGuideGames);
   } else if (!isolatedTest) {
     // Off Omarchy the package no longer starts the recorder at login, so set it to start
     // there for this user once, and start it now while recording is on. It keeps playtime
     // and Highlights recording after updates.
-    GuideClient::setUpRecorder(&inGameGuide, preferences.trackPlaySessions() || preferences.highlights());
+    PlaySessionStore* storePtr = playSessionStore.get();
+    GuideClient::setUpRecorder(
+        &inGameGuide,
+        preferences.trackPlaySessions() || preferences.highlights() || preferences.ask(),
+        [storePtr] {
+          if (!storePtr) return;
+          storePtr->refreshRecorderStatus();
+          QTimer::singleShot(450, storePtr, [storePtr] { storePtr->refreshRecorderStatus(); });
+        });
   }
   // Tags the windows of games Omakade starts, so Omarchy's game rules apply to them.
   GameWindowTagger gameWindowTagger([&launcher] { return launcher.trackedGames(); });

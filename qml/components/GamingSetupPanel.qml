@@ -216,7 +216,11 @@ Rectangle {
                         uiScale: panel.uiScale
                         checked: Preferences.trackPlaySessions
                         text: "Record local playtime history for Stats and Year in Review (stored locally only)"
-                        onClicked: Preferences.trackPlaySessions = checked
+                        onClicked: {
+                            Preferences.trackPlaySessions = checked
+                            if (checked && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning)
+                                SessionRecorderStatus.startService()
+                        }
                     }
 
                     ThemedCheckBox {
@@ -228,7 +232,11 @@ Rectangle {
                         text: GamingSetup !== null && GamingSetup.recorderInstalled
                               ? "Highlights replay buffer (save the last 30 s and Steam achievement clips)"
                               : "Highlights replay buffer (install gpu-screen-recorder to enable)"
-                        onClicked: Preferences.highlights = checked
+                        onClicked: {
+                            Preferences.highlights = checked
+                            if (checked && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning)
+                                SessionRecorderStatus.startService()
+                        }
                     }
 
                     ThemedCheckBox {

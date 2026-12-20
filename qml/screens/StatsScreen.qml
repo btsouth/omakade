@@ -14,9 +14,10 @@ FocusScope {
     id: root
     objectName: "statsScreen"
     property bool couchMode: false
-    // A television is read from the couch, so the couch treatment is a much larger scale rather
-    // than the same layout at the same size: the screen scrolls, so the cost is more scrolling.
-    readonly property real scaleFactor: couchMode ? 1.7 : 1
+    // A television is read from the couch, so the couch treatment uses a larger scale while
+    // staying aligned with Game Mode's shared header and glass-card visual language.
+    readonly property real scaleFactor: couchMode ? 1.45 : 1
+    readonly property real headerScale: Math.max(0.68, Math.min(2.0, Math.min(width / 1920, height / 1080)))
     // Period changes dated figures. The Library view always describes current and lifetime data.
     property int currentView: 0 // Overview, Play patterns, Library snapshot
     // The header and the view tabs do not line up, so Down and Up link them directly.
@@ -295,39 +296,79 @@ FocusScope {
         }
     }
 
-    // One headline figure: what it is, the number, and any qualifier it needs.
-    component Stat: ColumnLayout {
+    // One headline figure inside a glass KPI card: what it is, the number, and any qualifier.
+    component Stat: Rectangle {
         id: stat
         property string label: ""
         property string value: ""
         property string detail: ""
-        spacing: 2 * root.scaleFactor
-        Text {
-            textFormat: Text.PlainText
-            text: stat.label.toUpperCase()
-            color: Theme.mutedText
-            font.family: Theme.fontFamily
-            font.pixelSize: UiMetrics.label * root.scaleFactor
-            font.letterSpacing: 0.7
+        property bool featured: false
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        implicitHeight: statColumn.implicitHeight + 24 * root.scaleFactor
+        radius: Math.max(8, Theme.cornerRadius + 4)
+        color: stat.featured ? Qt.alpha(Theme.accent, 0.12) : Qt.alpha(Theme.lighterBackground, 0.68)
+        border.width: 1
+        border.color: stat.featured ? Qt.alpha(Theme.accent, 0.42) : Qt.alpha(Theme.foreground, 0.12)
+
+        ColumnLayout {
+            id: statColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 12 * root.scaleFactor
+            spacing: 4 * root.scaleFactor
+            Text {
+                textFormat: Text.PlainText
+                text: stat.label.toUpperCase()
+                color: stat.featured ? Theme.accent : Theme.mutedText
+                font.family: Theme.fontFamily
+                font.pixelSize: UiMetrics.label * root.scaleFactor
+                font.weight: stat.featured ? Font.DemiBold : Font.Normal
+                font.letterSpacing: 0.7
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: stat.value
+                color: Theme.brightForeground
+                wrapMode: Text.Wrap
+                font.family: Theme.fontFamily
+                font.pixelSize: (stat.featured ? UiMetrics.heading + 4 : UiMetrics.heading) * root.scaleFactor
+                font.weight: Font.Bold
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                // Kept in the layout even when empty so a row of figures shares one baseline.
+                text: stat.detail
+                color: Theme.mutedText
+                wrapMode: Text.Wrap
+                font.family: Theme.fontFamily
+                font.pixelSize: UiMetrics.supporting * root.scaleFactor
+            }
         }
-        Text {
-            textFormat: Text.PlainText
-            text: stat.value
-            color: Theme.brightForeground
-            font.family: Theme.fontFamily
-            font.pixelSize: UiMetrics.heading * root.scaleFactor
-            font.weight: Font.DemiBold
-        }
-        Text {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            // Kept in the layout even when empty so a row of figures shares one baseline: hiding it
-            // moved some labels a line above their neighbours.
-            text: stat.detail
-            color: Theme.mutedText
-            wrapMode: Text.Wrap
-            font.family: Theme.fontFamily
-            font.pixelSize: UiMetrics.supporting * root.scaleFactor
+    }
+
+    // Cohesive glass surface panel for Stats sections so Game Mode matches Home and Library.
+    component GlassSection: Rectangle {
+        id: sectionCard
+        default property alias body: innerColumn.data
+        property real sectionSpacing: 8 * root.scaleFactor
+        Layout.fillWidth: true
+        implicitHeight: innerColumn.implicitHeight + 32 * root.scaleFactor
+        radius: Math.max(10, Theme.cornerRadius + 6)
+        color: Qt.alpha(Theme.lighterBackground, 0.52)
+        border.width: 1
+        border.color: Qt.alpha(Theme.foreground, 0.11)
+
+        ColumnLayout {
+            id: innerColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 16 * root.scaleFactor
+            spacing: sectionCard.sectionSpacing
         }
     }
 
@@ -361,7 +402,7 @@ FocusScope {
         }
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: 4 * root.scaleFactor
+            implicitHeight: 6 * root.scaleFactor
             radius: implicitHeight / 2
             color: Qt.alpha(Theme.foreground, 0.10)
             Rectangle {
@@ -399,7 +440,7 @@ FocusScope {
             property Item controllerDownTarget: root.currentViewButton
             objectName: periodRow.objectNamePrefix === "" ? "statsThisYearButton"
                                                            : periodRow.objectNamePrefix + "ThisYearButton"
-            property Item controllerUpTarget: root.couchMode ? null : statsAppHeader.statsButton
+            property Item controllerUpTarget: root.couchMode ? statsGameModeHeader.statsButton : statsAppHeader.statsButton
             text: "THIS YEAR"
             compact: true
             selectable: true
@@ -407,14 +448,14 @@ FocusScope {
             onClicked: Stats.period = "year"
             onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.right: allTimeButton
-            KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
+            KeyNavigation.up: root.couchMode ? statsGameModeHeader.statsButton : statsAppHeader.statsButton
         }
         GlassButton {
             id: allTimeButton
             property Item controllerDownTarget: root.currentViewButton
             objectName: periodRow.objectNamePrefix === "" ? "statsAllTimeButton"
                                                            : periodRow.objectNamePrefix + "AllTimeButton"
-            property Item controllerUpTarget: root.couchMode ? null : statsAppHeader.statsButton
+            property Item controllerUpTarget: root.couchMode ? statsGameModeHeader.statsButton : statsAppHeader.statsButton
             text: "ALL TIME"
             compact: true
             selectable: true
@@ -423,13 +464,13 @@ FocusScope {
             onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.left: thisYearButton
             KeyNavigation.right: makeCardButton
-            KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
+            KeyNavigation.up: root.couchMode ? statsGameModeHeader.statsButton : statsAppHeader.statsButton
         }
         GlassButton {
             id: makeCardButton
             property Item controllerDownTarget: root.currentViewButton
             objectName: "statsMakeCardButton"
-            property Item controllerUpTarget: root.couchMode ? null : statsAppHeader.statsButton
+            property Item controllerUpTarget: root.couchMode ? statsGameModeHeader.statsButton : statsAppHeader.statsButton
             property Item controllerRightTarget: root.couchMode ? statsBackButton : statsAppHeader.settingsButton
             text: "MAKE A CARD"
             compact: true
@@ -437,7 +478,7 @@ FocusScope {
             onActiveFocusChanged: if (activeFocus && root.couchMode) root.revealItem(this)
             KeyNavigation.left: allTimeButton
             KeyNavigation.right: root.couchMode ? statsBackButton : statsAppHeader.settingsButton
-            KeyNavigation.up: root.couchMode ? null : statsAppHeader.statsButton
+            KeyNavigation.up: root.couchMode ? statsGameModeHeader.statsButton : statsAppHeader.statsButton
         }
     }
 
@@ -447,6 +488,47 @@ FocusScope {
         readonly property real desktopMargin: Math.max(22, width * 0.032)
         color: root.couchMode ? Theme.darkerBackground
                               : Qt.alpha(Theme.darkerBackground, Theme.surfaceAlpha)
+
+        // Subtle atmospheric theme depth in Game Mode so Stats feels continuous with Home and Library
+        // instead of a stark solid-black void.
+        Rectangle {
+            anchors.fill: parent
+            visible: root.couchMode
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.alpha(Theme.lighterBackground, 0.55) }
+                GradientStop { position: 0.42; color: Qt.alpha(Theme.background, 0.25) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+        Rectangle {
+            visible: root.couchMode
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.alpha(Theme.accent, 0.11) }
+                GradientStop { position: 0.38; color: Qt.alpha(Theme.accent, 0.035) }
+                GradientStop { position: 0.78; color: "transparent" }
+            }
+        }
+
+        GameModeHeader {
+            id: statsGameModeHeader
+            objectName: "statsGameModeHeader"
+            current: "stats"
+            uiScale: root.headerScale
+            visible: root.couchMode
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.topMargin: Math.round(32 * root.headerScale)
+            anchors.leftMargin: Math.round(54 * root.headerScale)
+            anchors.rightMargin: Math.round(54 * root.headerScale)
+            height: implicitHeight
+            onHomeRequested: root.homeRequested()
+            onLibraryRequested: root.libraryRequested()
+            onStatsRequested: root.statsRequested()
+            onSettingsRequested: root.settingsRequested()
+            onLeaveRequested: root.couchRequested()
+        }
 
         AppHeader {
             id: statsAppHeader
@@ -507,11 +589,11 @@ FocusScope {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.top: root.couchMode ? parent.top : desktopStatsHeading.bottom
-            anchors.leftMargin: root.couchMode ? 18 * root.scaleFactor : 0
-            anchors.rightMargin: root.couchMode ? 18 * root.scaleFactor : 0
-            anchors.topMargin: root.couchMode ? 18 * root.scaleFactor : 14
-            anchors.bottomMargin: root.couchMode ? 18 * root.scaleFactor : 16
+            anchors.top: root.couchMode ? statsGameModeHeader.bottom : desktopStatsHeading.bottom
+            anchors.leftMargin: root.couchMode ? Math.round(54 * root.headerScale) : 0
+            anchors.rightMargin: root.couchMode ? Math.round(54 * root.headerScale) : 0
+            anchors.topMargin: root.couchMode ? Math.round(18 * root.headerScale) : 14
+            anchors.bottomMargin: root.couchMode ? 24 : 16
             contentWidth: width
             contentHeight: content.implicitHeight
             clip: true
@@ -520,7 +602,7 @@ FocusScope {
             ColumnLayout {
                 id: content
                 objectName: "statsPageContent"
-                width: Math.min(scroller.width - 32 * root.scaleFactor, 1200)
+                width: root.couchMode ? scroller.width : Math.min(scroller.width - 32 * root.scaleFactor, 1200)
                 x: (scroller.width - width) / 2
                 spacing: UiMetrics.sectionGap * root.scaleFactor
 
@@ -635,6 +717,7 @@ FocusScope {
                     rowSpacing: 12 * root.scaleFactor
                     Stat {
                         objectName: "statsRecordedTime"
+                        featured: true
                         label: "Recorded play"
                         value: root.durationText(headline.recordedSeconds)
                         detail: "Across " + root.countText(headline.recordedSessions, "session")
@@ -656,33 +739,67 @@ FocusScope {
                     }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6 * root.scaleFactor
+                GlassSection {
+                    sectionSpacing: 10 * root.scaleFactor
                     visible: root.currentView === 0 && root.hasRecordedPlay && Stats.error.length === 0
-                    SectionTitle { text: "MOST PLAYED" }
-                    ColumnLayout {
+                    SectionTitle { text: "MOST PLAYED"; Layout.topMargin: 0 }
+                    Rectangle {
                         Layout.fillWidth: true
-                        spacing: 3 * root.scaleFactor
-                        Text {
-                            textFormat: Text.PlainText
-                            Layout.fillWidth: true
-                            text: headline.topGameTitle || ""
-                            color: Theme.brightForeground
-                            wrapMode: Text.Wrap
-                            font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.section * root.scaleFactor
-                            font.weight: Font.DemiBold
+                        implicitHeight: topGameCol.implicitHeight + 20 * root.scaleFactor
+                        radius: Math.max(8, Theme.cornerRadius + 2)
+                        color: Qt.alpha(Theme.accent, 0.10)
+                        border.width: 1
+                        border.color: Qt.alpha(Theme.accent, 0.30)
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 4
+                            radius: 2
+                            color: Theme.accent
                         }
-                        Text {
-                            textFormat: Text.PlainText
-                            Layout.fillWidth: true
-                            text: root.durationText(headline.topGameSeconds) + "  ·  "
-                                  + root.percentText(headline.topGameShare) + " of recorded play"
-                            color: Theme.mutedText
-                            wrapMode: Text.Wrap
-                            font.family: Theme.fontFamily
-                            font.pixelSize: UiMetrics.supporting * root.scaleFactor
+                        ColumnLayout {
+                            id: topGameCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.leftMargin: 16 * root.scaleFactor
+                            anchors.rightMargin: 14 * root.scaleFactor
+                            anchors.topMargin: 10 * root.scaleFactor
+                            spacing: 4 * root.scaleFactor
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                text: headline.topGameTitle || ""
+                                color: Theme.brightForeground
+                                wrapMode: Text.Wrap
+                                font.family: Theme.fontFamily
+                                font.pixelSize: (UiMetrics.section + 3) * root.scaleFactor
+                                font.weight: Font.Bold
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                text: root.durationText(headline.topGameSeconds) + "  ·  "
+                                      + root.percentText(headline.topGameShare) + " of recorded play"
+                                color: Theme.mutedText
+                                wrapMode: Text.Wrap
+                                font.family: Theme.fontFamily
+                                font.pixelSize: UiMetrics.supporting * root.scaleFactor
+                            }
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4 * root.scaleFactor
+                                implicitHeight: 6 * root.scaleFactor
+                                radius: implicitHeight / 2
+                                color: Qt.alpha(Theme.foreground, 0.12)
+                                Rectangle {
+                                    width: parent.width * Math.max(0, Math.min(1, Number(headline.topGameShare) || 0))
+                                    height: parent.height
+                                    radius: parent.radius
+                                    color: Theme.accent
+                                }
+                            }
                         }
                     }
                     // The rest of your most played, so the section is a ranking rather than a
@@ -707,11 +824,10 @@ FocusScope {
                     }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
+                GlassSection {
                     visible: root.currentView === 0 && root.hasRecordedPlay && Stats.error.length === 0
-                    spacing: 6 * root.scaleFactor
-                    SectionTitle { text: "WEEKLY PATTERN" }
+                    sectionSpacing: 8 * root.scaleFactor
+                    SectionTitle { text: "WEEKLY PATTERN"; Layout.topMargin: 0 }
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
@@ -733,11 +849,10 @@ FocusScope {
 
                 // The shape of the play itself: only recorded sessions can answer this, so the
                 // sections are absent rather than zeroed until something has been recorded.
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 8 * root.scaleFactor
+                GlassSection {
+                    sectionSpacing: 10 * root.scaleFactor
                     visible: root.currentView === 1 && root.hasRecordedPlay && Stats.error.length === 0
-                    SectionTitle { text: "WHEN YOU PLAY" }
+                    SectionTitle { text: "WHEN YOU PLAY"; Layout.topMargin: 0 }
                     Text {
                         Layout.fillWidth: true
                         text: "Recorded time by hour of day"
@@ -899,11 +1014,10 @@ FocusScope {
                     }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 8 * root.scaleFactor
+                GlassSection {
+                    sectionSpacing: 10 * root.scaleFactor
                     visible: root.currentView === 1 && root.hasRecordedPlay && Stats.error.length === 0
-                    SectionTitle { text: "SESSION SHAPE" }
+                    SectionTitle { text: "SESSION SHAPE"; Layout.topMargin: 0 }
                     GridLayout {
                         Layout.fillWidth: true
                         columns: root.width >= 720 * root.scaleFactor ? 3 : 1

@@ -1464,6 +1464,7 @@ target_compile_definitions(omakade_resident_guide_tests PRIVATE
   OMAKADE_SESSIOND="$<TARGET_FILE:omakade-sessiond>"
   OMAKADE_APP="$<TARGET_FILE:omakade>"
   OMAKADE_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  OMAKADE_VERSION="${PROJECT_VERSION}"
   OMAKADE_GUIDE_BUTTON="$<TARGET_FILE:omakade-guide-button>")
 add_dependencies(omakade_resident_guide_tests omakade-sessiond omakade omakade-guide-button)
 foreach(shard RANGE 0 2)

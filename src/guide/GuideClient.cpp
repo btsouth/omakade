@@ -66,29 +66,35 @@ void GuideClient::setUpRecorder(QObject* owner, bool recording, std::function<vo
   });
 }
 
-void GuideClient::ensureResident(QObject* owner) {
-  if (owner->property("guideStarting").toBool()) return;
+void GuideClient::ensureResident(QObject* owner, std::function<void()> done) {
+  if (owner->property("guideStarting").toBool()) { if (done) done(); return; }
   owner->setProperty("guideStarting", true);
-  request({{"action", "status"}}, owner, [owner](const QString& result, const QJsonObject& reply) {
-    const auto run = [owner](const QStringList& arguments, std::function<void(bool, QByteArray)> done) {
-      runSystemctl(owner, arguments, std::move(done));
+  auto finish = [owner, done = std::move(done)]() {
+    owner->setProperty("guideStarting", false);
+    if (done) done();
+  };
+  request({{"action", "status"}}, owner, [owner, finish](const QString& result, const QJsonObject& reply) {
+    const auto run = [owner](const QStringList& arguments, std::function<void(bool, QByteArray)> cb) {
+      runSystemctl(owner, arguments, std::move(cb));
     };
-    const auto start = [owner, run, result, reply] {
-      if (result == "handled" && reply.contains("ready")) { owner->setProperty("guideStarting", false); return; }
-      const bool oldProtocol = result == "handled" && !reply.contains("ready");
-      run({"is-active", "--quiet", "omakade-sessiond.service"}, [owner, run, oldProtocol](bool active, const QByteArray&) {
-        const auto launch = [owner, run](const QString& action) {
-          run({action, "omakade-sessiond.service"}, [owner](bool, const QByteArray&) { owner->setProperty("guideStarting", false); });
+    const auto start = [run, result, reply, finish] {
+      const bool versionMismatch =
+          result == "handled" && reply.value("version").toString() != QStringLiteral(OMAKADE_VERSION);
+      if (result == "handled" && reply.contains("ready") && !versionMismatch) { finish(); return; }
+      const bool oldProtocol = result == "handled" && (!reply.contains("ready") || versionMismatch);
+      run({"is-active", "--quiet", "omakade-sessiond.service"}, [run, oldProtocol, finish](bool active, const QByteArray&) {
+        const auto launch = [run, finish](const QString& action) {
+          run({action, "omakade-sessiond.service"}, [finish](bool, const QByteArray&) { finish(); });
         };
         if (!active) { launch("start"); return; }
         if (oldProtocol) { launch("try-restart"); return; }
         run({"show", "omakade-sessiond.service", "--property=ActiveEnterTimestampMonotonic", "--value"},
-            [owner, launch](bool ok, const QByteArray& output) {
+            [launch, finish](bool ok, const QByteArray& output) {
           bool valid = false; const auto entered = output.trimmed().toLongLong(&valid);
           timespec now{}; ::clock_gettime(CLOCK_MONOTONIC, &now);
           const qint64 current = qint64(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
           if (ok && valid && entered > 0 && current - entered > 3000000) launch("try-restart");
-          else owner->setProperty("guideStarting", false); // Type=simple may still be opening its socket.
+          else finish(); // Type=simple may still be opening its socket.
         });
       });
     };

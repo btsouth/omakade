@@ -1098,7 +1098,11 @@ import "Counts.js" as Counts
                         text: "RECORD PLAYTIME: " + (Preferences.trackPlaySessions ? "ON" : "OFF")
                         selectable: true
                         selected: Preferences.trackPlaySessions
-                        onClicked: Preferences.trackPlaySessions = !Preferences.trackPlaySessions
+                        onClicked: {
+                            Preferences.trackPlaySessions = !Preferences.trackPlaySessions
+                            if (Preferences.trackPlaySessions && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning)
+                                SessionRecorderStatus.startService()
+                        }
                     }
                     GlassButton {
                         objectName: "pauseUnfocusedToggle"
@@ -1162,14 +1166,28 @@ import "Counts.js" as Counts
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
                     wrapMode: Text.Wrap
                 }
-                Text {
+                RowLayout {
                     Layout.fillWidth: true
                     visible: !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning && Preferences.trackPlaySessions
-                    text: "Start the recorder in a terminal: systemctl --user enable --now omakade-sessiond"
-                    color: Theme.mutedText
-                    font.family: Theme.fontFamily
-                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
-                    wrapMode: Text.Wrap
+                    spacing: 12
+                    Text {
+                        Layout.fillWidth: true
+                        text: SessionRecorderStatus && SessionRecorderStatus.serviceError !== ""
+                              ? SessionRecorderStatus.serviceError
+                              : "Omakade's background service is off."
+                        color: Theme.brightForeground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                        wrapMode: Text.Wrap
+                    }
+                    GlassButton {
+                        objectName: "startRecorderServiceButton"
+                        compact: true
+                        primary: true
+                        enabled: !!SessionRecorderStatus && !SessionRecorderStatus.serviceBusy
+                        text: SessionRecorderStatus && SessionRecorderStatus.serviceBusy ? "STARTING..." : "START SERVICE"
+                        onClicked: SessionRecorderStatus.startService()
+                    }
                 }
                 }
                 ColumnLayout {
@@ -2089,8 +2107,8 @@ import "Counts.js" as Counts
                     Layout.fillWidth: true
                     visible: Preferences.barWidgetAvailable
                     text: Preferences.barWidgetEnabled
-                          ? "Omakade's status indicator is on your Omarchy top bar. Click it to open the in-game guide or resume a parked Game Mode session."
-                          : "Optionally add a lightweight live game, Game Mode, and recording indicator to your Omarchy top bar."
+                          ? "Enabled on your Omarchy top bar. Appears automatically while a game is running or recording (stays hidden when idle)."
+                          : "Show a compact live game and recording pill on your Omarchy top bar while playing (stays hidden when idle)."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
@@ -2109,7 +2127,11 @@ import "Counts.js" as Counts
                         objectName: "askEnabledButton"
                         compact: true
                         text: Preferences.ask ? "ON" : "OFF"
-                        onClicked: Preferences.ask = !Preferences.ask
+                        onClicked: {
+                            Preferences.ask = !Preferences.ask
+                            if (Preferences.ask && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning)
+                                SessionRecorderStatus.startService()
+                        }
                     }
                 }
                 Text {
@@ -2117,28 +2139,40 @@ import "Counts.js" as Counts
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
                     text: (Preferences.askAgentSupported
-                           ? "Uses " + Preferences.askAgentName + " (your default Omarchy AI agent) under your own account"
-                             + (Preferences.askAgentCanLookUp ? ", with optional Look it up web search." : ".")
+                           ? "Uses " + Preferences.askAgentName + " under your own account"
+                             + (Preferences.askAgentCanLookUp ? ", with optional web lookup." : ".")
                            : Preferences.askAgentName !== ""
                              ? "Default Omarchy agent (" + Preferences.askAgentName + ") is not supported yet. Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent."
                              : "Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent to enable Ask.")
-                          + " Off by default: each question sends a screenshot of your paused game display and its title to your agent's provider. The agent runs in an isolated empty directory with local file and shell tools disabled; screenshots are deleted automatically."
+                          + " Sends a screenshot of your paused game and its title when you ask; local file and shell access stay off, and screenshots are deleted automatically."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
                     wrapMode: Text.Wrap
                 }
-                Text {
+                RowLayout {
                     objectName: "askRequirement"
                     Layout.fillWidth: true
-                    visible: text !== ""
-                    text: Preferences.ask && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning
-                          ? "Ask runs in Omakade's background service, which is not running. Start it with: systemctl --user enable --now omakade-sessiond"
-                          : ""
-                    color: Theme.brightForeground
-                    font.family: Theme.fontFamily
-                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
-                    wrapMode: Text.Wrap
+                    visible: Preferences.ask && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning
+                    spacing: 12
+                    Text {
+                        Layout.fillWidth: true
+                        text: SessionRecorderStatus && SessionRecorderStatus.serviceError !== ""
+                              ? SessionRecorderStatus.serviceError
+                              : "Omakade's background service is off."
+                        color: Theme.brightForeground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                        wrapMode: Text.Wrap
+                    }
+                    GlassButton {
+                        objectName: "askStartServiceButton"
+                        compact: true
+                        primary: true
+                        enabled: !!SessionRecorderStatus && !SessionRecorderStatus.serviceBusy
+                        text: SessionRecorderStatus && SessionRecorderStatus.serviceBusy ? "STARTING..." : "START SERVICE"
+                        onClicked: SessionRecorderStatus.startService()
+                    }
                 }
                 Text {
                     objectName: "gameModeStatus"
@@ -2389,7 +2423,11 @@ import "Counts.js" as Counts
                         text: "HIGHLIGHTS: " + (Preferences.highlights ? "ON" : "OFF")
                         selectable: true
                         selected: Preferences.highlights
-                        onClicked: Preferences.highlights = !Preferences.highlights
+                        onClicked: {
+                            Preferences.highlights = !Preferences.highlights
+                            if (Preferences.highlights && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning)
+                                SessionRecorderStatus.startService()
+                        }
                     }
                     GlassButton {
                         objectName: "highlightAchievementsToggle"
@@ -2469,16 +2507,36 @@ import "Counts.js" as Counts
                 Text {
                     objectName: "highlightRequirement"
                     Layout.fillWidth: true
-                    visible: text !== ""
-                    text: !Preferences.highlightRecorderInstalled
-                          ? "Highlights record with gpu-screen-recorder, which is not installed. Install it with: sudo pacman -S gpu-screen-recorder"
-                          : Preferences.highlights && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning
-                            ? "Highlights run in Omakade's background service, which is not running. Start it in a terminal: systemctl --user enable --now omakade-sessiond"
-                            : ""
+                    visible: !Preferences.highlightRecorderInstalled
+                    text: "Highlights need gpu-screen-recorder. Install it from Gaming Setup or with sudo pacman -S gpu-screen-recorder."
                     color: Theme.brightForeground
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.label * settingsPanel.uiScale
                     wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: Preferences.highlightRecorderInstalled && Preferences.highlights
+                             && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning
+                    spacing: 12
+                    Text {
+                        Layout.fillWidth: true
+                        text: SessionRecorderStatus && SessionRecorderStatus.serviceError !== ""
+                              ? SessionRecorderStatus.serviceError
+                              : "Omakade's background service is off."
+                        color: Theme.brightForeground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                        wrapMode: Text.Wrap
+                    }
+                    GlassButton {
+                        objectName: "highlightsStartServiceButton"
+                        compact: true
+                        primary: true
+                        enabled: !!SessionRecorderStatus && !SessionRecorderStatus.serviceBusy
+                        text: SessionRecorderStatus && SessionRecorderStatus.serviceBusy ? "STARTING..." : "START SERVICE"
+                        onClicked: SessionRecorderStatus.startService()
+                    }
                 }
                 Text {
                     Layout.fillWidth: true

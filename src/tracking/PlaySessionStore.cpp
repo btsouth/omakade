@@ -14,6 +14,8 @@
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLockFile>
+#include <QPointer>
+#include <QProcess>
 #include <QSqlQuery>
 #include <QSysInfo>
 #include <unistd.h>
@@ -84,8 +86,61 @@ bool PlaySessionStore::recorderOwnsDatabase(const QString& databasePath) {
     return false;
   const QFileInfo process(QStringLiteral("/proc/%1").arg(pid));
   const QFileInfo executable(QStringLiteral("/proc/%1/exe").arg(pid));
+  QString exeName = QFileInfo(executable.symLinkTarget()).fileName();
+  if (exeName.endsWith(QStringLiteral(" (deleted)"))) {
+    exeName.chop(10);
+  }
   return process.ownerId() == static_cast<uint>(geteuid()) &&
-         QFileInfo(executable.symLinkTarget()).fileName() == QStringLiteral("omakade-sessiond");
+         exeName == QStringLiteral("omakade-sessiond");
+}
+
+void PlaySessionStore::startService() {
+  if (m_serviceBusy) return;
+  m_serviceBusy = true;
+  m_serviceError.clear();
+  emit serviceStatusChanged();
+
+  auto* proc = new QProcess(this);
+  auto* timer = new QTimer(proc);
+  timer->setSingleShot(true);
+  QPointer<PlaySessionStore> self(this);
+  auto finished = std::make_shared<bool>(false);
+  const auto complete = [self, proc, timer, finished](bool ok, const QString& detail) {
+    if (*finished) return;
+    *finished = true;
+    timer->stop();
+    proc->deleteLater();
+    if (!self) return;
+    self->m_serviceBusy = false;
+    self->m_serviceError = ok ? QString() : detail;
+    emit self->serviceStatusChanged();
+    self->refreshRecorderStatus();
+    if (ok) {
+      QTimer::singleShot(350, self, [self] { if (self) self->refreshRecorderStatus(); });
+      QTimer::singleShot(1100, self, [self] { if (self) self->refreshRecorderStatus(); });
+    }
+  };
+  connect(proc, &QProcess::finished, this, [proc, complete](int code, QProcess::ExitStatus status) {
+    if (status == QProcess::NormalExit && code == 0) {
+      complete(true, {});
+      return;
+    }
+    const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+    complete(false, err.isEmpty()
+                        ? QStringLiteral("Could not start Omakade's background service.")
+                        : QStringLiteral("Could not start Omakade's background service: %1").arg(err));
+  });
+  connect(proc, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError) {
+    complete(false, QStringLiteral("Could not run systemctl to start Omakade's background service."));
+  });
+  connect(timer, &QTimer::timeout, proc, [proc, complete] {
+    proc->kill();
+    complete(false, QStringLiteral("Starting Omakade's background service timed out."));
+  });
+  timer->start(5000);
+  proc->start(QStringLiteral("systemctl"),
+              {QStringLiteral("--user"), QStringLiteral("enable"), QStringLiteral("--now"),
+               QStringLiteral("omakade-sessiond.service")});
 }
 
 void PlaySessionStore::refreshRecorderStatus() {

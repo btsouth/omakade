@@ -103,6 +103,7 @@ endif()
 add_library(omakade_guide_runtime STATIC)
 target_include_directories(omakade_guide_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(omakade_guide_runtime PUBLIC omakade_guide omakade_tracking Qt6::Gui Qt6::Network Qt6::Concurrent)
+target_compile_definitions(omakade_guide_runtime PRIVATE OMAKADE_VERSION="${PROJECT_VERSION}")
 qt_add_executable(omakade-guide-guard)
 target_link_libraries(omakade-guide-guard PRIVATE omakade_guide_runtime)
 
@@ -111,6 +112,7 @@ target_link_libraries(omakade-guide-guard PRIVATE omakade_guide_runtime)
 # into the always-running background daemon.
 add_library(omakade_guide_resident STATIC)
 target_include_directories(omakade_guide_resident PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(omakade_guide_resident PRIVATE OMAKADE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(omakade_guide_resident PUBLIC
   omakade_guide_runtime
   omakade_tracking

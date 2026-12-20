@@ -50,8 +50,11 @@ bool listsIdentical(const QVector<Entry>& a, const QVector<Entry>& b) {
 bool daemonMatchesExecutable(qint64 pid) {
   const QFileInfo procInfo(QStringLiteral("/proc/%1").arg(pid));
   if (procInfo.ownerId() != static_cast<uint>(::geteuid())) return false;
-  const QFileInfo exeInfo(QStringLiteral("/proc/%1/exe").arg(pid));
-  return QFileInfo(exeInfo.symLinkTarget()).fileName() == QStringLiteral("omakade-sessiond");
+  QString exeName = QFileInfo(QFileInfo(QStringLiteral("/proc/%1/exe").arg(pid)).symLinkTarget()).fileName();
+  if (exeName.endsWith(QStringLiteral(" (deleted)"))) {
+    exeName.chop(10);
+  }
+  return exeName == QStringLiteral("omakade-sessiond");
 }
 
 } // namespace

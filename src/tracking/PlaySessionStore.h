@@ -25,6 +25,8 @@ class PlaySessionStore final : public QObject {
   Q_OBJECT
   Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
   Q_PROPERTY(bool recorderRunning READ recorderRunning NOTIFY recorderStatusChanged)
+  Q_PROPERTY(bool serviceBusy READ serviceBusy NOTIFY serviceStatusChanged)
+  Q_PROPERTY(QString serviceError READ serviceError NOTIFY serviceStatusChanged)
   Q_PROPERTY(bool storageAvailable READ storageAvailable CONSTANT)
   Q_PROPERTY(int revision READ revision NOTIFY totalsChanged)
   // Bumped by every accepted history deletion, so a view bound to the history
@@ -48,6 +50,8 @@ public:
   [[nodiscard]] bool enabled() const;
   void setEnabled(bool value);
   bool recorderRunning() const { return m_recorderRunning; }
+  bool serviceBusy() const { return m_serviceBusy; }
+  [[nodiscard]] QString serviceError() const { return m_serviceError; }
   bool storageAvailable() const { return m_valid; }
   int revision() const { return m_revision; }
   int historyRevision() const { return m_historyRevision; }
@@ -55,6 +59,7 @@ public:
   bool journalWarning() const { return m_journalWarning; }
   [[nodiscard]] QString attributionSummary() const;
   Q_INVOKABLE void refreshRecorderStatus();
+  Q_INVOKABLE void startService();
   Q_INVOKABLE QVariantList historyForPaths(const QStringList& gamePaths, int limit = 8, int offset = 0) const;
 
   // Safe deletion for the per-game history view. A deletion is only carried out
@@ -109,6 +114,7 @@ public:
 signals:
   void enabledChanged();
   void recorderStatusChanged();
+  void serviceStatusChanged();
   void totalsChanged();
   void historyChanged();
   void journalStatusChanged();
@@ -136,6 +142,8 @@ private:
   QString m_liveSnapshotPath;
   bool m_verifyLiveDaemon = true;
   bool m_recorderRunning = false;
+  bool m_serviceBusy = false;
+  QString m_serviceError;
   bool m_enabled = true;
   bool m_valid = false;
   int m_revision = 0;

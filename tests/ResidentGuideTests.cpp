@@ -33,6 +33,7 @@ private slots:
   void failedProvisionRetries();
   void justStartedResidentIsNotRestarted();
   void staleResidentIsRestarted();
+  void restartsMismatchedDaemonVersion();
   void ambiguousEnvironmentIsUnavailable();
   void gameLaunchCancelsRescan();
   void parkedGameOutOfViewKeepsResume();
@@ -574,6 +575,38 @@ void ResidentGuideTests::staleResidentIsRestarted() {
   GuideClient::ensureResident(this);
   QTRY_VERIFY(([&] { QFile file(log); return file.open(QIODevice::ReadOnly) && file.readAll().contains("try-restart"); })());
   QTRY_VERIFY(!property("guideStarting").toBool());
+}
+void ResidentGuideTests::restartsMismatchedDaemonVersion() {
+  Fixture fixture;
+  const auto log = fixture.root.filePath("systemctl.log");
+  const auto state = fixture.root.filePath("state");
+  QVERIFY(QDir().mkpath(state + "/omakade"));
+  QVERIFY(writeTestFile(state + "/omakade/sessiond-enabled", ""));
+  QVERIFY(writeTestFile(fixture.bin + "/systemctl", "#!/bin/sh\necho \"$@\" >> '" + log.toUtf8() + "'\nexit 0\n", true));
+  const auto oldRuntime = qgetenv("XDG_RUNTIME_DIR"), oldPath = qgetenv("PATH"), oldState = qgetenv("XDG_STATE_HOME");
+  qputenv("XDG_RUNTIME_DIR", fixture.runtime.toUtf8()); qputenv("PATH", fixture.environment.value("PATH").toUtf8());
+  qputenv("XDG_STATE_HOME", state.toUtf8());
+  const auto cleanup = qScopeGuard([&] { qputenv("XDG_RUNTIME_DIR", oldRuntime); qputenv("PATH", oldPath); qputenv("XDG_STATE_HOME", oldState); });
+  QByteArray replyBody = "{\"result\":\"handled\",\"ready\":true,\"version\":\"1.20.1\"}\n";
+  QLocalServer server; QVERIFY(server.listen(fixture.endpoint()));
+  connect(&server, &QLocalServer::newConnection, &server, [&] {
+    auto* peer = server.nextPendingConnection();
+    connect(peer, &QLocalSocket::readyRead, peer, [peer, &replyBody] { peer->readAll(); peer->write(replyBody); peer->flush(); });
+  });
+  bool done = false;
+  GuideClient::ensureResident(this, [&] { done = true; });
+  QTRY_VERIFY(done);
+  {
+    QFile file(log); QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains("try-restart omakade-sessiond.service"));
+  }
+  // A matching daemon version is left untouched with zero systemctl calls.
+  QFile::remove(log);
+  replyBody = QByteArray("{\"result\":\"handled\",\"ready\":true,\"version\":\"") + OMAKADE_VERSION + "\"}\n";
+  done = false;
+  GuideClient::ensureResident(this, [&] { done = true; });
+  QTRY_VERIFY(done);
+  QVERIFY(!QFileInfo::exists(log));
 }
 void ResidentGuideTests::ambiguousEnvironmentIsUnavailable() {
   Fixture fixture;
