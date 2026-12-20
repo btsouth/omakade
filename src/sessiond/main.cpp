@@ -691,10 +691,17 @@ int main(int argc, char* argv[]) {
       }
     }
     publishPresence(liveEntries);
-    // Mark queued save-sync jobs as having seen a running session so slow cold starts or
-    // undetectable emulators are never dropped before writing saves.
+    // Mark queued save-sync jobs whose source matches a live session as seenRunning so slow cold
+    // starts are never dropped prematurely and unrelated Steam games never mark an emulator job.
     if (!liveEntries.isEmpty() && toggle.saveSyncEnabled()) {
-      SaveSync::markPendingJobsRunning(SaveSync::defaultStateDir());
+      QStringList activeSources;
+      activeSources.reserve(liveEntries.size());
+      for (const LiveSessions::Entry& entry : liveEntries) {
+        if (!entry.source.isEmpty() && !activeSources.contains(entry.source)) {
+          activeSources.append(entry.source);
+        }
+      }
+      SaveSync::markPendingJobsRunning(SaveSync::defaultStateDir(), activeSources);
     }
     // Surviving exit observer runs on a single-flight background worker so slow or stalled
     // NAS/Syncthing folders never block live-session polling, Discord presence, or the guide.

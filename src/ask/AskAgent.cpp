@@ -224,8 +224,8 @@ bool supportedVersionOutput(const Agent& agent, const QString& versionOutput) {
     return major >= 2;
   }
   if (agent.id == QStringLiteral("codex")) {
-    // Codex CLI >= 0.100 supports --ephemeral, --json, -s read-only, --disable feature flags.
-    return major > 0 || minor >= 100;
+    // Codex CLI >= 0.114 supports --ephemeral, --json, -s read-only, and --disable code_mode_host.
+    return major > 0 || minor >= 114;
   }
   return false;
 }

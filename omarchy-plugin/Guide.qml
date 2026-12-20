@@ -852,16 +852,17 @@ Item {
       var screen = root.namedScreen()
       var winAddr = root.game && root.game.windowAddress ? String(root.game.windowAddress) : ""
       var gamePid = root.game && root.game.pid ? Number(root.game.pid) : 0
+      var winPid = root.game && root.game.windowPid ? Number(root.game.windowPid) : gamePid
       var gameStart = root.game && root.game.procStart !== undefined ? Number(root.game.procStart) : -1
       var folder = root.ask ? (root.ask.shots || "") : ""
-      if (!screen || !root.outputName || !winAddr || gamePid <= 0 || !folder) {
+      if (!screen || !root.outputName || !winAddr || gamePid <= 0 || winPid <= 0 || !folder) {
         if (root.captureKind === "") root.capturing = false
         root.notice("Could not capture game window", "Switch back to the game window before asking")
         return
       }
       var targetScale = screen.width > 1280 ? (1280 / screen.width) : 1
       var askToken = root.token
-      capture.askShot(root.outputName, targetScale, folder, winAddr, gamePid, function(ok, shotPath) {
+      capture.askShot(root.outputName, targetScale, folder, winAddr, winPid, function(ok, shotPath) {
         if (root.captureKind === "") root.capturing = false
         if (ok && shotPath) {
           var sameGame = root.opened && root.token === askToken && root.backend

@@ -334,8 +334,10 @@ void pruneOldSnapshots(const QString& gameDir, const QSet<QString>& keepIds) {
     QString id;
     qint64 createdAt = 0;
     bool hasParentsKey = false;
+    QStringList parents;
   };
   QVector<SnapMeta> parsed;
+  QHash<QString, QStringList> parentsById;
   QSet<QString> referencedParents;
   const QStringList dirs =
       snaps.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
@@ -349,33 +351,56 @@ void pruneOldSnapshots(const QString& gameDir, const QSet<QString>& keepIds) {
     if (!doc.isObject()) continue;
     const QJsonObject obj = doc.object();
     const bool hasParentsKey = obj.contains(QStringLiteral("parentSnapshotIds"));
+    QStringList pList;
     for (const QJsonValue& pv : obj.value(QStringLiteral("parentSnapshotIds")).toArray()) {
       const QString pid = pv.toString();
-      if (!pid.isEmpty()) referencedParents.insert(pid);
+      if (!pid.isEmpty()) {
+        referencedParents.insert(pid);
+        pList.append(pid);
+      }
     }
-    parsed.append({name, obj.value(QStringLiteral("createdAt")).toInteger(0), hasParentsKey});
+    parentsById.insert(name, pList);
+    parsed.append({name, obj.value(QStringLiteral("createdAt")).toInteger(0), hasParentsKey, pList});
   }
 
-  QVector<SnapMeta> removable;
+  // Protect every current DAG leaf head (has parentSnapshotIds and not superseded by any child).
   for (const SnapMeta& meta : parsed) {
-    // Protect every current DAG leaf head (has parentSnapshotIds and not superseded by any child).
-    const bool isDagHead = meta.hasParentsKey && !referencedParents.contains(meta.id);
-    if (protectedIds.contains(meta.id) || isDagHead) {
+    if (meta.hasParentsKey && !referencedParents.contains(meta.id)) {
       protectedIds.insert(meta.id);
-      continue;
     }
-    removable.append(meta);
   }
 
-  const int allowedNonHeads = qMax(0, kMaxSnapshotsPerGame - static_cast<int>(protectedIds.size()));
-  if (removable.size() <= allowedNonHeads) return;
-  std::sort(removable.begin(), removable.end(), [](const SnapMeta& a, const SnapMeta& b) {
+  // Keep a prefix-closed ancestry subgraph rooted at protected heads via BFS so we NEVER
+  // delete a child while leaving an older ancestor orphaned (even under severe clock skew).
+  QSet<QString> keptIds = protectedIds;
+  QStringList frontier = protectedIds.values();
+  frontier.sort();
+  for (int idx = 0; idx < frontier.size() && keptIds.size() < kMaxSnapshotsPerGame; ++idx) {
+    const QString cur = frontier.at(idx);
+    for (const QString& parentId : parentsById.value(cur)) {
+      if (keptIds.size() >= kMaxSnapshotsPerGame) break;
+      if (parentsById.contains(parentId) && !keptIds.contains(parentId)) {
+        keptIds.insert(parentId);
+        frontier.append(parentId);
+      }
+    }
+  }
+
+  // If retention budget still has room (e.g. legacy snapshots without parentSnapshotIds),
+  // keep the newest remaining snapshots by createdAt.
+  QVector<SnapMeta> remaining;
+  for (const SnapMeta& meta : parsed) {
+    if (!keptIds.contains(meta.id)) remaining.append(meta);
+  }
+  const int extraBudget = qMax(0, kMaxSnapshotsPerGame - static_cast<int>(keptIds.size()));
+  if (remaining.size() <= extraBudget) return;
+  std::sort(remaining.begin(), remaining.end(), [](const SnapMeta& a, const SnapMeta& b) {
     if (a.createdAt != b.createdAt) return a.createdAt < b.createdAt;
     return a.id < b.id;
   });
-  const int toDelete = static_cast<int>(removable.size()) - allowedNonHeads;
+  const int toDelete = static_cast<int>(remaining.size()) - extraBudget;
   for (int i = 0; i < toDelete; ++i) {
-    const QString dirPath = snaps.filePath(removable.at(i).id);
+    const QString dirPath = snaps.filePath(remaining.at(i).id);
     if (noSymlinkComponents(dirPath)) QDir(dirPath).removeRecursively();
   }
 }
@@ -664,6 +689,13 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
   if (heads.size() >= 2) {
     return RemoteReadStatus::DivergedHeads;
   }
+  if (heads.size() == 1 && heads.first() != snapId) {
+    if (error) {
+      *error = QStringLiteral(
+          "Remote latest pointer is behind a newer synced snapshot (incomplete transfer).");
+    }
+    return RemoteReadStatus::Incomplete;
+  }
   return RemoteReadStatus::Valid;
 }
 
@@ -903,6 +935,25 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
     });
   }
 
+  // Final guard AFTER staging rollback copies and IMMEDIATELY BEFORE persisting the live
+  // recovery journal or touching any live file: verify no emulator started and local files have
+  // not changed since preflight so a pre-write abort never leaves a replayable journal on disk.
+  if (emulatorRunning && emulatorRunning()) {
+    if (noSymlinkComponents(rollbackDir)) QDir(rollbackDir).removeRecursively();
+    if (emulatorStartedOut) *emulatorStartedOut = true;
+    if (error) *error = QStringLiteral("Close the running game or emulator before syncing saves.");
+    return false;
+  }
+  QString preWriteHashErr;
+  const QString currentPreWriteHash = computeLocalHash(targets.targets, &preWriteHashErr);
+  if (!preWriteHashErr.isEmpty() || currentPreWriteHash != expectedPrePullHash) {
+    if (noSymlinkComponents(rollbackDir)) QDir(rollbackDir).removeRecursively();
+    if (error) {
+      *error = QStringLiteral("Local saves changed while preparing restore; sync aborted safely.");
+    }
+    return false;
+  }
+
   const QString journalPath = recoveryDir + QLatin1Char('/') + slug + QStringLiteral(".json");
   const QJsonObject journalObj{
       {QStringLiteral("format"), 1},
@@ -912,25 +963,8 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
   };
   if (!writeFileAtomic(journalPath, QJsonDocument(journalObj).toJson(QJsonDocument::Compact),
                        true)) {
+    if (noSymlinkComponents(rollbackDir)) QDir(rollbackDir).removeRecursively();
     if (error) *error = QStringLiteral("Could not persist pre-restore recovery journal.");
-    return false;
-  }
-
-  // Final guard AFTER staging backups & journal and IMMEDIATELY BEFORE touching any live file:
-  // verify no emulator started and local files have not changed since preflight.
-  if (emulatorRunning && emulatorRunning()) {
-    QFile::remove(journalPath);
-    if (emulatorStartedOut) *emulatorStartedOut = true;
-    if (error) *error = QStringLiteral("Close the running game or emulator before syncing saves.");
-    return false;
-  }
-  QString preWriteHashErr;
-  const QString currentPreWriteHash = computeLocalHash(targets.targets, &preWriteHashErr);
-  if (!preWriteHashErr.isEmpty() || currentPreWriteHash != expectedPrePullHash) {
-    QFile::remove(journalPath);
-    if (error) {
-      *error = QStringLiteral("Local saves changed while preparing restore; sync aborted safely.");
-    }
     return false;
   }
 
@@ -1163,8 +1197,12 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
 
   auto anyTargetParentAvailable = [&]() -> bool {
     for (const RoleTarget& t : targets.targets) {
-      const QFileInfo parentInfo(t.isTree ? t.localPath : QFileInfo(t.localPath).absolutePath());
-      if (parentInfo.exists() && parentInfo.isDir()) return true;
+      const QString parentPath = t.isTree ? t.localPath : QFileInfo(t.localPath).absolutePath();
+      const QFileInfo parentInfo(parentPath);
+      if (parentInfo.exists() && parentInfo.isDir() && parentInfo.isWritable() &&
+          noSymlinkComponents(parentPath)) {
+        return true;
+      }
     }
     return false;
   };
@@ -1648,7 +1686,7 @@ bool enqueuePendingJob(const QString& stateDir, const PendingJob& job, QString* 
   return true;
 }
 
-bool markPendingJobsRunning(const QString& stateDir) {
+bool markPendingJobsRunning(const QString& stateDir, const QStringList& activeSources) {
   if (stateDir.isEmpty() || !QFileInfo::exists(pendingFilePath(stateDir))) return true;
   QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-pending.lock"));
   lock.setStaleLockTime(0);
@@ -1656,10 +1694,19 @@ bool markPendingJobsRunning(const QString& stateDir) {
   QVector<PendingJob> jobs = loadPendingJobs(stateDir);
   bool changed = false;
   for (PendingJob& j : jobs) {
-    if (!j.seenRunning) {
-      j.seenRunning = true;
-      changed = true;
+    if (j.seenRunning) continue;
+    if (!activeSources.isEmpty()) {
+      bool sourceMatches = false;
+      for (const QString& src : activeSources) {
+        if (src.compare(j.source, Qt::CaseInsensitive) == 0) {
+          sourceMatches = true;
+          break;
+        }
+      }
+      if (!sourceMatches) continue;
     }
+    j.seenRunning = true;
+    changed = true;
   }
   if (!changed) return true;
   const QJsonObject doc{{QStringLiteral("format"), kStateFormat},

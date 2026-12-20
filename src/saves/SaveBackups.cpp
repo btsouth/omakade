@@ -20,6 +20,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QUuid>
 #include <algorithm>
 
@@ -1098,26 +1099,42 @@ bool SaveBackups::ludusaviBackup(const QString& title, const QString& backupPath
     return false;
   }
   auto* proc = new QProcess(this);
+  auto* timeout = new QTimer(proc);
+  timeout->setSingleShot(true);
   m_ludusaviBusy = true;
   report(QStringLiteral("Backing up PC saves for %1 with Ludusavi…").arg(title), false);
+  connect(timeout, &QTimer::timeout, this, [this, proc] {
+    if (proc->state() == QProcess::NotRunning) return;
+    proc->kill();
+    if (m_ludusaviBusy) {
+      m_ludusaviBusy = false;
+      report(QStringLiteral("Ludusavi backup timed out."), true);
+    }
+  });
   connect(proc, &QProcess::finished, this,
-          [this, proc, title](int code, QProcess::ExitStatus status) {
+          [this, proc, timeout, title](int code, QProcess::ExitStatus status) {
+            timeout->stop();
+            const bool stillBusy = m_ludusaviBusy;
             m_ludusaviBusy = false;
-            const QString combined =
-                QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
-                    .trimmed();
-            const bool ok = status == QProcess::NormalExit && code == 0;
-            report(ok ? QStringLiteral("Ludusavi backed up saves for %1.").arg(title)
-                      : (combined.isEmpty() ? QStringLiteral("Ludusavi backup failed.") : combined),
-                   !ok);
+            if (stillBusy) {
+              const QString combined =
+                  QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
+                      .trimmed();
+              const bool ok = status == QProcess::NormalExit && code == 0;
+              report(ok ? QStringLiteral("Ludusavi backed up saves for %1.").arg(title)
+                        : (combined.isEmpty() ? QStringLiteral("Ludusavi backup failed.") : combined),
+                     !ok);
+            }
             proc->deleteLater();
           });
-  connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError) {
+  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError) {
+    timeout->stop();
     if (!m_ludusaviBusy) return;
     m_ludusaviBusy = false;
     report(QStringLiteral("Could not launch Ludusavi."), true);
     proc->deleteLater();
   });
+  timeout->start(60000);
   proc->start(exe, args);
   return true;
 }
@@ -1141,26 +1158,42 @@ bool SaveBackups::ludusaviRestore(const QString& title, const QString& backupPat
     return false;
   }
   auto* proc = new QProcess(this);
+  auto* timeout = new QTimer(proc);
+  timeout->setSingleShot(true);
   m_ludusaviBusy = true;
   report(QStringLiteral("Restoring PC saves for %1 with Ludusavi…").arg(title), false);
+  connect(timeout, &QTimer::timeout, this, [this, proc] {
+    if (proc->state() == QProcess::NotRunning) return;
+    proc->kill();
+    if (m_ludusaviBusy) {
+      m_ludusaviBusy = false;
+      report(QStringLiteral("Ludusavi restore timed out."), true);
+    }
+  });
   connect(proc, &QProcess::finished, this,
-          [this, proc, title](int code, QProcess::ExitStatus status) {
+          [this, proc, timeout, title](int code, QProcess::ExitStatus status) {
+            timeout->stop();
+            const bool stillBusy = m_ludusaviBusy;
             m_ludusaviBusy = false;
-            const QString combined =
-                QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
-                    .trimmed();
-            const bool ok = status == QProcess::NormalExit && code == 0;
-            report(ok ? QStringLiteral("Ludusavi restored saves for %1.").arg(title)
-                      : (combined.isEmpty() ? QStringLiteral("Ludusavi restore failed.") : combined),
-                   !ok);
+            if (stillBusy) {
+              const QString combined =
+                  QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
+                      .trimmed();
+              const bool ok = status == QProcess::NormalExit && code == 0;
+              report(ok ? QStringLiteral("Ludusavi restored saves for %1.").arg(title)
+                        : (combined.isEmpty() ? QStringLiteral("Ludusavi restore failed.") : combined),
+                     !ok);
+            }
             proc->deleteLater();
           });
-  connect(proc, &QProcess::errorOccurred, this, [this, proc](QProcess::ProcessError) {
+  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError) {
+    timeout->stop();
     if (!m_ludusaviBusy) return;
     m_ludusaviBusy = false;
     report(QStringLiteral("Could not launch Ludusavi."), true);
     proc->deleteLater();
   });
+  timeout->start(60000);
   proc->start(exe, args);
   return true;
 }

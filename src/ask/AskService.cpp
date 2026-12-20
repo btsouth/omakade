@@ -52,7 +52,7 @@ AskService::AskService(Environment environment, QObject* parent)
   });
   m_shotTtl.setSingleShot(true);
   connect(&m_shotTtl, &QTimer::timeout, this, [this] {
-    if (!m_image.isEmpty() && m_state != QStringLiteral("thinking")) {
+    if (!m_image.isEmpty()) {
       dropImage();
       emit statusChanged();
     }
@@ -374,8 +374,8 @@ bool AskService::verifySupportedCli(const QString& programPath, QString* error) 
   probe.start();
   if (!probe.waitForFinished(3000) || probe.exitStatus() != QProcess::NormalExit ||
       probe.exitCode() != 0) {
-    m_verifiedCliKey = cacheKey;
-    m_verifiedCliOk = false;
+    // Do not cache transient probe failures (timeout or temporary spawn error) so later retries
+    // recover automatically.
     if (error) {
       *error = QStringLiteral("Could not verify %1 CLI version.").arg(m_agent.name);
     }

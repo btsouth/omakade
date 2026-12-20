@@ -452,6 +452,8 @@ QJsonObject InGameGuide::payload() const {
     if (const qint64 pid = m_session.value("pid").toLongLong(); pid > 0) {
       game.insert("pid", pid);
       game.insert("procStart", m_session.value("procStart").toLongLong());
+      const qint64 winPid = m_session.value("windowPid", pid).toLongLong();
+      if (winPid > 0) game.insert("windowPid", winPid);
     }
     // How to reach RetroArch's own menu now that Home opens the guide.
     if (!m_retroArchCombo.isEmpty()) game.insert("retroarchMenu", m_retroArchCombo);

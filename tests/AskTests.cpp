@@ -290,6 +290,7 @@ void AskTests::readsCodexAndFailsClosedOnTools() {
 
   // Supported CLI version gate accepts current Claude/Codex releases and rejects old/unknown ones.
   QVERIFY(AskAgent::supportedVersionOutput(agent, QStringLiteral("codex-cli 0.179.0")));
+  QVERIFY(!AskAgent::supportedVersionOutput(agent, QStringLiteral("codex-cli 0.100.0")));
   QVERIFY(!AskAgent::supportedVersionOutput(agent, QStringLiteral("codex-cli 0.1.0")));
   QVERIFY(AskAgent::supportedVersionOutput(AskAgent::named(QStringLiteral("claude")),
                                            QStringLiteral("2.1.353 (Claude Code)")));

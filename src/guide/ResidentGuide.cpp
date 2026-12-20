@@ -296,6 +296,8 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     if (windowSession ? client != windowOf(result.session)
                       : client.value("pid").toInteger() != windowPid) continue;
     result.window.address = client.value("address").toString();
+    if (!result.session.isEmpty() && client.value("pid").toInteger() > 0)
+      result.session.insert("windowPid", client.value("pid").toInteger());
     const int monitor = client.value("monitor").toInt(-1);
     for (const auto& value : monitors) if (value.toObject().value("id").toInt(-2) == monitor) result.output = value.toObject().value("name").toString();
     result.window.output = result.output;

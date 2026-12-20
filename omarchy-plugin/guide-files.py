@@ -450,24 +450,32 @@ def replay_save(pid):
     return 1
 
 
-def verified_game_geometry(output, window_addr):
+def verified_game_geometry(output, window_addr, expected_win_pid):
     # Verify immediately before capture that the active Hyprland window is the exact game
-    # window, mapped, not hidden, and currently on `output`. Returns "x,y wxh" geometry so
-    # grim captures ONLY the game window itself (never neighboring windows or other displays).
-    if not output or not window_addr:
+    # window (address + owning PID + mapped + not hidden + on `output`) and that no other
+    # mapped visible window on the same workspace overlaps its rectangle.
+    if not output or not window_addr or expected_win_pid <= 0:
         return None
     try:
         aw = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=2)
         mons = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=2)
-        if aw.returncode != 0 or mons.returncode != 0:
+        cl = subprocess.run(['hyprctl', 'clients', '-j'], capture_output=True, text=True, timeout=2)
+        if aw.returncode != 0 or mons.returncode != 0 or cl.returncode != 0:
             return None
         win = json.loads(aw.stdout)
         monitors = json.loads(mons.stdout)
+        clients = json.loads(cl.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    if not isinstance(win, dict) or not isinstance(monitors, list):
+    if not isinstance(win, dict) or not isinstance(monitors, list) or not isinstance(clients, list):
         return None
-    if str(win.get('address', '')).lower() != str(window_addr).lower():
+    addr_lower = str(window_addr).lower()
+    if str(win.get('address', '')).lower() != addr_lower:
+        return None
+    try:
+        if int(win.get('pid', 0)) != expected_win_pid:
+            return None
+    except (TypeError, ValueError):
         return None
     if not win.get('mapped', False) or win.get('hidden', False):
         return None
@@ -481,23 +489,42 @@ def verified_game_geometry(output, window_addr):
         return None
     at = win.get('at')
     size = win.get('size')
-    if (isinstance(at, list) and len(at) == 2 and isinstance(size, list) and len(size) == 2
+    if not (isinstance(at, list) and len(at) == 2 and isinstance(size, list) and len(size) == 2
             and int(size[0]) > 0 and int(size[1]) > 0):
-        return f'{int(at[0])},{int(at[1])} {int(size[0])}x{int(size[1])}'
-    return None
+        return None
+    gx, gy, gw, gh = int(at[0]), int(at[1]), int(size[0]), int(size[1])
+    ws_id = (win.get('workspace') or {}).get('id')
+    # Refuse capture if another mapped, non-hidden window on the same workspace overlaps the game.
+    for other in clients:
+        if not isinstance(other, dict):
+            continue
+        if str(other.get('address', '')).lower() == addr_lower:
+            continue
+        if not other.get('mapped', False) or other.get('hidden', False):
+            continue
+        if (other.get('workspace') or {}).get('id') != ws_id:
+            continue
+        oat = other.get('at')
+        osize = other.get('size')
+        if not (isinstance(oat, list) and len(oat) == 2 and isinstance(osize, list) and len(osize) == 2):
+            continue
+        ox, oy, ow, oh = int(oat[0]), int(oat[1]), int(osize[0]), int(osize[1])
+        if ow > 0 and oh > 0 and gx < ox + ow and gx + gw > ox and gy < oy + oh and gy + gh > oy:
+            return None
+    return f'{gx},{gy} {gw}x{gh}'
 
 
-def ask_shot(output, scale, folder, window_addr='', game_pid=''):
+def ask_shot(output, scale, folder, window_addr='', window_pid=''):
     # Strictly require a verified active game window on the claimed output; never fall back
     # to capturing an arbitrary monitor or all displays.
     try:
         factor = float(scale)
-        pid_val = int(game_pid)
+        pid_val = int(window_pid)
     except ValueError:
         return 1
     if not output or not 0 < factor <= 4 or not folder or not window_addr or pid_val <= 0:
         return 1
-    geometry = verified_game_geometry(output, window_addr)
+    geometry = verified_game_geometry(output, window_addr, pid_val)
     if not geometry:
         return 1
     target = Path(folder)

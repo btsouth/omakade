@@ -127,7 +127,8 @@ struct PendingPassReport {
 
 // Marks pending jobs as having observed a running game session so post-exit sync does not
 // prematurely drop jobs during slow cold starts or before an emulator writes saves.
-bool markPendingJobsRunning(const QString& stateDir);
+// When activeSources is non-empty, only jobs matching an active source are marked.
+bool markPendingJobsRunning(const QString& stateDir, const QStringList& activeSources = {});
 
 // Performs 3-way hash sync (localHash, remoteHash, lastSyncedHash). Never uses mtime.
 Result sync(const TargetSet& targets, const QString& syncRoot, const QString& stateDir,

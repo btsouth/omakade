@@ -707,6 +707,44 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
     QCOMPARE(SaveSync::processPendingJobs(stateFirst, syncRoot, notRunning, 2).completed, 1);
     QVERIFY(SaveSync::loadPendingJobs(stateFirst).isEmpty());
   }
+
+  // 5. Source-scoped markPendingJobsRunning ignores unrelated Steam sessions and only marks
+  //    matching emulator sources; and a lagging latest.json behind a committed child returns Incomplete.
+  {
+    const QString stateScope = dir.filePath(QStringLiteral("scope-state"));
+    const QString saveScope = dir.filePath(QStringLiteral("scope.srm"));
+    writeBytes(saveScope, "SCOPE-1");
+    const SaveSync::TargetSet tScope{QStringLiteral("retroarch:scope"), QStringLiteral("Scope Game"),
+                                     false, {{QStringLiteral("sram"), saveScope, false, {}, {}}}};
+    const auto p1 = SaveSync::sync(tScope, syncRoot, stateScope, notRunning);
+    QCOMPARE(p1.outcome, SaveSync::Outcome::Pushed);
+    const QByteArray oldLatest =
+        readBytes(syncRoot + QStringLiteral("/games/retroarch_scope/latest.json"));
+    writeBytes(saveScope, "SCOPE-2");
+    const auto p2 = SaveSync::sync(tScope, syncRoot, stateScope, notRunning);
+    QCOMPARE(p2.outcome, SaveSync::Outcome::Pushed);
+
+    // Simulate child snapshot p2 arriving before latest.json updates from p1 -> RemoteIncomplete!
+    writeBytes(syncRoot + QStringLiteral("/games/retroarch_scope/latest.json"), oldLatest);
+    QCOMPARE(SaveSync::sync(tScope, syncRoot, stateScope, notRunning).outcome,
+             SaveSync::Outcome::RemoteIncomplete);
+
+    // Unrelated Steam session must NOT mark a RetroArch pending job as seenRunning!
+    SaveSync::PendingJob job;
+    job.portableId = tScope.portableId;
+    job.title = tScope.title;
+    job.source = QStringLiteral("RetroArch");
+    job.targets = tScope.targets;
+    job.launchedAt = QDateTime::currentSecsSinceEpoch();
+    job.launchHash = SaveSync::computeLocalHash(tScope.targets);
+    job.hasLaunchHash = true;
+    job.seenRunning = false;
+    QVERIFY(SaveSync::enqueuePendingJob(stateScope, job));
+    QVERIFY(SaveSync::markPendingJobsRunning(stateScope, {QStringLiteral("Steam")}));
+    QCOMPARE(SaveSync::loadPendingJobs(stateScope).first().seenRunning, false);
+    QVERIFY(SaveSync::markPendingJobsRunning(stateScope, {QStringLiteral("RetroArch")}));
+    QCOMPARE(SaveSync::loadPendingJobs(stateScope).first().seenRunning, true);
+  }
 }
 
 void SaveSyncTests::pendingJobsStabilizeAndSurviveOfflineMount() {

@@ -1072,8 +1072,11 @@ bool PowerProfilesGameModePower::holdPerformanceWithHandshake(
 bool PowerProfilesGameModePower::releaseHold(const GameModePowerHold& hold, QString* error) {
   if (!hold.valid()) return true;
   if (!ProcFs::processAlive(hold.pid, hold.procStart)) {
-    int status = 0;
-    (void)::waitpid(static_cast<pid_t>(hold.pid), &status, WNOHANG);
+    // Only reap if this PID still belongs to our hold helper (never reap an unrelated recycled PID).
+    if (isOwnedPowerHoldProcess(hold.pid)) {
+      int status = 0;
+      (void)::waitpid(static_cast<pid_t>(hold.pid), &status, WNOHANG);
+    }
     return true;
   }
   if (!isOwnedPowerHoldProcess(hold.pid)) {

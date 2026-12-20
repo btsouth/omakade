@@ -47,7 +47,13 @@ BarWidget {
         return
       }
     } catch (e) {}
-    root.live = {running: false, title: "", source: "", recording: false}
+    if (root.live.recording) {
+      // Keep recording pill up until recPoller confirms the clip stopped.
+      root.live = {running: true, title: "Recording", source: "", recording: true}
+      if (!recPoller.running) recPoller.running = true
+    } else {
+      root.live = {running: false, title: "", source: "", recording: false}
+    }
   }
 
   FileView {
@@ -57,7 +63,14 @@ BarWidget {
     watchChanges: root.sessionsPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
     onLoaded: root.applySessionsJson(text())
     onFileChanged: reload()
-    onLoadFailed: root.live = {running: false, title: "", source: "", recording: false}
+    onLoadFailed: {
+      if (root.live.recording) {
+        root.live = {running: true, title: "Recording", source: "", recording: true}
+        if (!recPoller.running) recPoller.running = true
+      } else {
+        root.live = {running: false, title: "", source: "", recording: false}
+      }
+    }
   }
 
   Process {
