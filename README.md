@@ -85,8 +85,8 @@ On Omarchy, normal system updates prefer OPR's copy. To take a newer release ear
 Or install a release package directly:
 
 ```bash
-curl -fLO https://github.com/btsouth/omakade/releases/download/v1.20.1/omakade-1.20.1-1-x86_64.pkg.tar.zst
-sudo pacman -U ./omakade-1.20.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/btsouth/omakade/releases/download/v2.0.0/omakade-2.0.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./omakade-2.0.0-1-x86_64.pkg.tar.zst
 ```
 
 For ARM64, replace `x86_64` with `aarch64`. To check a package was built by this

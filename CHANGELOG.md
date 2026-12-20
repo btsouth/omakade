@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.0.0
+
+A major release focused on making gaming on Omarchy feel complete out of the box, from first launch on a fresh install to couch, TV, and handheld sessions.
+
+### First-run setup and live game tracking
+
+- Added an Omarchy Gaming Setup panel for new installs with live readiness checks and one-click installs for Steam, RetroArch, Battle.net, Gaming Tools, and Xbox controller support.
+- Decoupled live game detection from playtime history recording. The in-game guide, Now Playing, Highlights, and optional Discord presence now recognize running games even if playtime recording is turned off. New installs default playtime recording to on while preserving any saved off setting; turning recording off writes zero database rows or journal bytes.
+- Extended live game matching across Heroic, Lutris, Faugus, Battle.net, GOG, Epic, Xodus Nexus, Manual games, and native ports using Wine prefix discovery and verified process identity.
+
+### In-game guide 2.0 and Omarchy bar widget
+
+- Added full Achievements and read-only Notes views inside the in-game guide, plus full-width cards and clickable Back controls for mouse and touch use.
+- Added a System view inside the guide for live power profile switching, night light toggling, and display brightness control without leaving the game.
+- Added an opt-in Ask AI helper (**What now?** and **Look it up**) powered by your local Claude Code or Codex CLI. Ask is off by default, requires a verified active game window with no overlapping mapped windows on the same workspace, isolates the CLI environment and tool policy, and deletes screenshots automatically.
+- Added an opt-in Omarchy shell bar widget that stays hidden and spawns zero background processes when idle, and displays a compact game or recording pill while playing.
+
+### System Game Mode and Pro Gamescope
+
+- Game Mode now integrates with Omarchy system controls: AC-only performance power profile holds (releasing automatically if unplugged on a handheld), night light suspension, and Hyprland VRR and blur controls. Every change is journaled before it runs and restored only if still owned by Game Mode.
+- Upgraded Gamescope setup with separate output resolution, internal render resolution, nested refresh rate, framerate limit, upscaling filters (FSR, NIS, SGSR, Pixel), integer scaling, sharpness, and capability-gated HDR.
+- Added per-game launch arguments and environment overrides with danger badges in backup restore previews, plus Backup v3 support while keeping v1 and v2 backups readable.
+
+### New sources and standalone emulators
+
+- Added library discovery, launching, and live tracking for Minecraft (official and Prism Launcher), GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io, and ScummVM.
+- Expanded standalone emulator support and save layouts for DuckStation, mGBA, Azahar and Citra (3DS), and xemu (original Xbox), and added session tracking profiles for standalone retro emulators.
+
+### Daily desktop features and cross-machine save sync
+
+- Added bounded background install size scanning (Steam ACF, multi-track CUE/BIN sheets, and directories) and Sort by Size.
+- Added a unified Media gallery in Game Details combining saved screenshots and highlight clips, with in-guide screenshot indexing and owned-media trash support.
+- Added per-game personal notes synced in Backup v3 and viewable read-only from the in-game guide.
+- Added opt-in cross-machine emulator save sync over any local or mounted sync folder (Syncthing, NAS, or cloud-synced directory) using 3-way SHA-256 content hashes, DAG competing-head conflict detection, immutable snapshots with ancestry-preserving retention, pre-restore rollback journals, and background post-exit stabilization in `omakade-sessiond`.
+- Added optional Ludusavi PC save backup and confirmed restore actions with running-game guards and launch locking while a restore is in progress.
+
 ## 1.20.1
 
 Faster startup, Game Mode, library browsing and scans across the board, with lower memory and background overhead.

@@ -44,6 +44,15 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.0.0" date="2026-12-20">
+      <description>
+        <p>First-run Omarchy gaming setup checklist and always-on live game tracking, decoupled from playtime history recording so the in-game guide, Now Playing, and Highlights work out of the box.</p>
+        <p>In-game guide 2.0 with full Achievements and read-only Notes views, System quick controls for power profile, night light, and display brightness, optional hardened Ask AI helper, and an opt-in Omarchy bar status widget.</p>
+        <p>System-level Game Mode controls with crash-safe journaled restore for AC performance holds, night light suspension, and Hyprland VRR and blur, plus Pro Gamescope scaling, frame limits, HDR probing, and per-game launch overrides.</p>
+        <p>Seven new sources and expanded standalone emulators: Minecraft and Prism Launcher, GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io, ScummVM, DuckStation, mGBA, Azahar and Citra, and xemu.</p>
+        <p>Install disk usage and Sort by Size, unified screenshot and highlight clip gallery, per-game personal notes, and opt-in cross-machine emulator save sync with SHA-256 verification and optional Ludusavi PC save support.</p>
+      </description>
+    </release>
     <release version="1.20.1" date="2026-12-09">
       <description>
         <p>Faster startup, search, filtering and Home loading across large game and ROM libraries.</p>
