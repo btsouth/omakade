@@ -163,7 +163,9 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
                                                  {"picodrive_libretro", "PicoDrive"},
                                                  {"pcsx_rearmed_libretro", "PCSX-ReARMed"},
                                                  {"swanstation_libretro", "SwanStation"},
-                                                 {"flycast_libretro", "Flycast"}};
+                                                 {"flycast_libretro", "Flycast"},
+                                                 {"azahar_libretro", "Azahar"},
+                                                 {"citra_libretro", "Citra"}};
     const QString name = names.value(core);
     if (name.isEmpty()) {
       l.error = "This RetroArch core has no verified save layout.";
@@ -244,6 +246,43 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
       }
       l.shared = true;
       l.description = "Dreamcast VMUs (including shared cards)";
+    }
+    if (core == "azahar_libretro" || core == "citra_libretro") {
+      l.files.clear();
+      l.relocationFiles.clear();
+      // Check RetroArch core options for citra_use_libretro_save_path; non-Libretro values
+      // (such as "Citra Default" / "Azahar Default") store saves in the standalone user dir.
+      QString useLibretro;
+      const QStringList optFiles{
+          overrides + '/' + name + '/' + name + ".opt",
+          cfg + "/retroarch/retroarch-core-options.cfg",
+      };
+      static const QRegularExpression coreOptRe(
+          QStringLiteral("(?:^|\\n)\\s*citra_use_libretro_save_path\\s*=\\s*\"([^\"]*)\""));
+      for (const QString& optFile : optFiles) {
+        if (!QFileInfo::exists(optFile)) continue;
+        const auto m = coreOptRe.match(text(optFile));
+        if (m.hasMatch()) {
+          useLibretro = m.captured(1).trimmed();
+          break;
+        }
+      }
+      const bool useStandaloneDir =
+          !useLibretro.isEmpty() &&
+          useLibretro.compare(QStringLiteral("Libretro"), Qt::CaseInsensitive) != 0 &&
+          useLibretro.compare(QStringLiteral("enabled"), Qt::CaseInsensitive) != 0 &&
+          useLibretro.compare(QStringLiteral("true"), Qt::CaseInsensitive) != 0;
+      const QString sdmcRoot =
+          useStandaloneDir
+              ? (data + (core == "azahar_libretro" ? "/azahar-emu/sdmc" : "/citra-emu/sdmc"))
+              : (folder + '/' + name + "/sdmc");
+      l.trees << sdmcRoot;
+      // Restrict 3DS SDMC walk strictly to game save data and extdata, never installed CIA content.
+      l.relativePattern = QStringLiteral(
+          "^Nintendo 3DS/[0-9a-fA-F]{32}/[0-9a-fA-F]{32}/"
+          "(?:title/[0-9a-fA-F]{8}/[0-9a-fA-F]{8}/data/.+|extdata/.+)$");
+      l.shared = true;
+      l.description = name + " 3DS SDMC save bank (all titles)";
     }
   } else if (source == "PCSX2") {
     sandbox("net.pcsx2.PCSX2");
@@ -582,11 +621,11 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
     // Native cartridge emulators use their own save directories. Preserve entire card banks
     // where filenames are hashes or internal ROM names, never guess those names from the title.
     const QString base = QFileInfo(game).absolutePath() + '/' + QFileInfo(game).completeBaseName();
-    if (source == "mgba" || source == "sameboy" || source == "bsnes") {
+    if (source == "mgba" || source == "mgba-qt" || source == "sameboy" || source == "bsnes") {
       l.files << base + ".sav" << base + ".srm" << base + ".rtc";
       for (const QString& path : l.files)
         l.relocationFiles.insert(path, "cartridge-local:" + path.mid(base.size()));
-      if (source == "mgba") {
+      if (source == "mgba" || source == "mgba-qt") {
         QSettings s(cfg + "/mgba/config.ini", QSettings::IniFormat);
         const QString p =
             expand(s.value("ports.qt/savegamePath", s.value("savegamePath")).toString(), home);
@@ -658,7 +697,8 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
       l.trees << home + "/.gens";
       l.patterns = {"*.srm", "*.brm"};
       l.shared = true;
-    } else if (source == "duckstation" || source == "duckstation-qt") {
+    } else if (source == "duckstation" || source == "duckstation-qt" ||
+               source == "duckstation-nogui") {
       const QString root = data + "/duckstation";
       QSettings s(root + "/settings.ini", QSettings::IniFormat);
       const QString cards =
@@ -689,6 +729,66 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
       }
       l.patterns = {"*vmu_save_*.bin"};
       l.shared = true;
+    } else if (source == "azahar" || source == "azahar-qt" || source == "citra" ||
+               source == "citra-qt") {
+      const QString root =
+          data + (source.startsWith("azahar") ? "/azahar-emu/sdmc" : "/citra-emu/sdmc");
+      l.trees << root;
+      // Restrict 3DS SDMC walk strictly to game save data and extdata, never installed CIA content.
+      l.relativePattern = QStringLiteral(
+          "^Nintendo 3DS/[0-9a-fA-F]{32}/[0-9a-fA-F]{32}/"
+          "(?:title/[0-9a-fA-F]{8}/[0-9a-fA-F]{8}/data/.+|extdata/.+)$");
+      l.shared = true;
+      l.description = "3DS SDMC save bank (all titles)";
+    } else if (source == "xemu") {
+      QString hdd = data + "/xemu/xemu/xbox_hdd.qcow2";
+      const QString toml = text(data + "/xemu/xemu/xemu.toml");
+      const auto decodeTomlBasicString = [](const QString& raw) -> QString {
+        QString out;
+        out.reserve(raw.size());
+        for (int i = 0; i < raw.size(); ++i) {
+          if (raw.at(i) == QLatin1Char('\\') && i + 1 < raw.size()) {
+            const QChar next = raw.at(++i);
+            switch (next.unicode()) {
+            case '\\': out.append(QLatin1Char('\\')); break;
+            case '"': out.append(QLatin1Char('"')); break;
+            case 'n': out.append(QLatin1Char('\n')); break;
+            case 'r': out.append(QLatin1Char('\r')); break;
+            case 't': out.append(QLatin1Char('\t')); break;
+            case 'b': out.append(QLatin1Char('\b')); break;
+            case 'f': out.append(QLatin1Char('\f')); break;
+            default: out.append(next); break;
+            }
+          } else {
+            out.append(raw.at(i));
+          }
+        }
+        return out;
+      };
+      const auto match =
+          QRegularExpression(
+              QStringLiteral("(?:^|\\n)\\s*hdd_path\\s*=\\s*(?:'([^']*)'|\"((?:[^\"\\\\]|\\\\.)*)\")"))
+              .match(toml);
+      if (match.hasMatch()) {
+        const QString configured = !match.captured(1).isNull()
+                                       ? match.captured(1)
+                                       : decodeTomlBasicString(match.captured(2));
+        const QString resolved = expand(configured, home, data + "/xemu/xemu");
+        if (!resolved.isEmpty()) hdd = resolved;
+      }
+      // SaveSetStore enforces a 512 MiB per-save-set cap; surface a clear explanation if
+      // the user's virtual Xbox hard-disk image has grown beyond that ceiling.
+      constexpr qint64 kSaveSetMaxBytes = 512LL * 1024 * 1024;
+      const QFileInfo hddInfo(hdd);
+      if (hddInfo.exists() && hddInfo.size() > kSaveSetMaxBytes) {
+        l.error = QStringLiteral(
+            "xemu's virtual Xbox hard-disk image exceeds Omakade's 512 MiB save-backup limit; "
+            "back up xbox_hdd.qcow2 manually.");
+        return l;
+      }
+      l.files << hdd;
+      l.shared = true;
+      l.description = "xemu Xbox hard-disk image (all titles)";
     } else {
       l.error = "This emulator has no verified save layout.";
       return l;

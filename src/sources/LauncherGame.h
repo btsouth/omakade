@@ -28,6 +28,11 @@ struct LauncherGameRecord {
   // A game that reads only the keyboard and mouse, such as a Game Vibes game that never
   // asks for a controller. Couch views say so on its card.
   bool keyboardOnly = false;
+  // Optional imported playtime counter from the source launcher (-1 means the source does
+  // not track playtime, so recorded sessions are the entire total).
+  qint64 playtimeSeconds = -1;
+  qint64 lastPlayed = 0;
+  bool flatpak = false;
 };
 
 struct LauncherScanResult {
@@ -35,4 +40,7 @@ struct LauncherScanResult {
   QStringList roots;
   QStringList warnings;
   bool incomplete = false;
+  // True when a bounded scan reached a safety cap or skipped an oversized config while
+  // still returning valid games: apply discovered games without removing cached entries.
+  bool partial = false;
 };

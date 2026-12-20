@@ -429,6 +429,13 @@ import "Counts.js" as Counts
                         { name: "NATIVE PORTS", source: "Ports", enabled: () => Preferences.nativePortsEnabled, scanner: NativePortLibrary },
                         { name: "GAME VIBES", source: "Game Vibes", enabled: () => Preferences.gameVibesEnabled, scanner: GameVibesLibrary,
                           note: "Most Game Vibes games are played with a keyboard and mouse; their couch cards say Keyboard." },
+                        { name: "MINECRAFT", source: "Minecraft", enabled: () => Preferences.minecraftEnabled, scanner: MinecraftLibrary },
+                        { name: "GEFORCE NOW", source: "GeForce NOW", enabled: () => Preferences.geforceNowEnabled, scanner: GeForceNowLibrary },
+                        { name: "XBOX CLOUD GAMING", source: "Xbox Cloud Gaming", enabled: () => Preferences.xboxCloudEnabled, scanner: XboxCloudLibrary,
+                          note: "Runs in Omarchy's web app window. Pressing the Xbox Home button also opens the Xbox guide inside the stream." },
+                        { name: "BOTTLES", source: "Bottles", enabled: () => Preferences.bottlesEnabled, scanner: BottlesLibrary },
+                        { name: "ITCH.IO", source: "Itch.io", enabled: () => Preferences.itchEnabled, scanner: ItchLibrary },
+                        { name: "SCUMMVM", source: "ScummVM", enabled: () => Preferences.scummvmEnabled, scanner: ScummvmLibrary },
                         { name: "DOLPHIN", enabled: () => Preferences.dolphinEnabled, scanner: DolphinLibrary },
                         { name: "ROMM", enabled: () => Preferences.rommEnabled, scanner: RommLibrary }
                     ]
@@ -568,6 +575,30 @@ import "Counts.js" as Counts
                                         Preferences.gameVibesEnabled = !Preferences.gameVibesEnabled
                                         nowEnabled = Preferences.gameVibesEnabled
                                         if (Preferences.gameVibesEnabled) GameVibesLibrary.refresh()
+                                    } else if (modelData.name === "MINECRAFT") {
+                                        Preferences.minecraftEnabled = !Preferences.minecraftEnabled
+                                        nowEnabled = Preferences.minecraftEnabled
+                                        if (Preferences.minecraftEnabled) MinecraftLibrary.refresh()
+                                    } else if (modelData.name === "GEFORCE NOW") {
+                                        Preferences.geforceNowEnabled = !Preferences.geforceNowEnabled
+                                        nowEnabled = Preferences.geforceNowEnabled
+                                        if (Preferences.geforceNowEnabled) GeForceNowLibrary.refresh()
+                                    } else if (modelData.name === "XBOX CLOUD GAMING") {
+                                        Preferences.xboxCloudEnabled = !Preferences.xboxCloudEnabled
+                                        nowEnabled = Preferences.xboxCloudEnabled
+                                        if (Preferences.xboxCloudEnabled) XboxCloudLibrary.refresh()
+                                    } else if (modelData.name === "BOTTLES") {
+                                        Preferences.bottlesEnabled = !Preferences.bottlesEnabled
+                                        nowEnabled = Preferences.bottlesEnabled
+                                        if (Preferences.bottlesEnabled) BottlesLibrary.refresh()
+                                    } else if (modelData.name === "ITCH.IO") {
+                                        Preferences.itchEnabled = !Preferences.itchEnabled
+                                        nowEnabled = Preferences.itchEnabled
+                                        if (Preferences.itchEnabled) ItchLibrary.refresh()
+                                    } else if (modelData.name === "SCUMMVM") {
+                                        Preferences.scummvmEnabled = !Preferences.scummvmEnabled
+                                        nowEnabled = Preferences.scummvmEnabled
+                                        if (Preferences.scummvmEnabled) ScummvmLibrary.refresh()
                                     } else if (modelData.name === "DOLPHIN") {
                                         Preferences.dolphinEnabled = !Preferences.dolphinEnabled
                                         nowEnabled = Preferences.dolphinEnabled
@@ -615,6 +646,12 @@ import "Counts.js" as Counts
                                     else if (modelData.name === "KYTY") KytyLibrary.refresh()
                                     else if (modelData.name === "NATIVE PORTS") NativePortLibrary.refresh()
                                     else if (modelData.name === "GAME VIBES" && GameVibesLibrary) GameVibesLibrary.refresh()
+                                    else if (modelData.name === "MINECRAFT" && MinecraftLibrary) MinecraftLibrary.refresh()
+                                    else if (modelData.name === "GEFORCE NOW" && GeForceNowLibrary) GeForceNowLibrary.refresh()
+                                    else if (modelData.name === "XBOX CLOUD GAMING" && XboxCloudLibrary) XboxCloudLibrary.refresh()
+                                    else if (modelData.name === "BOTTLES" && BottlesLibrary) BottlesLibrary.refresh()
+                                    else if (modelData.name === "ITCH.IO" && ItchLibrary) ItchLibrary.refresh()
+                                    else if (modelData.name === "SCUMMVM" && ScummvmLibrary) ScummvmLibrary.refresh()
                                     else if (modelData.name === "DOLPHIN") DolphinLibrary.refresh()
                                     else if (modelData.name === "ROMM") RommLibrary.refresh()
                                     else RetroArchLibrary.refresh()

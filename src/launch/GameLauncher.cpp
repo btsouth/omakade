@@ -15,6 +15,7 @@
 #include "sources/desktop/DesktopEntry.h"
 #include "sources/heroic/HeroicScanner.h"
 #include "sources/vibes/GameVibesScanner.h"
+#include "sources/xboxcloud/XboxCloudScanner.h"
 #include "tracking/WindowSession.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -745,18 +746,32 @@ bool GameLauncher::launchWindowSession(const QString& source, const QString& id,
                                        const QString& launchTarget) {
   QString program, directory, error;
   QStringList arguments;
-  // The scan names the game; the launcher's own options never come from the library.
-  if (!ManualGameModel::validateLaunch(launchTarget, id, &program, &arguments, &directory, &error) ||
-      arguments != QStringList{id} || !GameVibesScanner::validName(id)) {
-    setError(QStringLiteral("Game Vibes, or this game, is missing. Rescan Game Vibes in Settings."));
+  // Source-specific argument validation: every web app source validates its exact
+  // allowed arguments rather than accepting arbitrary launcher flags from cache.
+  const bool validBase =
+      ManualGameModel::validateLaunch(launchTarget, id, &program, &arguments, &directory, &error);
+  bool validSourceArgs = false;
+  if (source == QLatin1String("Game Vibes")) {
+    validSourceArgs = validBase && arguments == QStringList{id} && GameVibesScanner::validName(id);
+  } else if (source == QLatin1String("Xbox Cloud Gaming")) {
+    if (validBase && arguments.size() == 1) {
+      const QString& arg = arguments.first();
+      validSourceArgs = XboxCloudScanner::isAllowedUrl(arg) ||
+                        (arg.startsWith(QStringLiteral("--app=")) &&
+                         XboxCloudScanner::isAllowedUrl(arg.mid(6)));
+    }
+  }
+  if (!validSourceArgs) {
+    setError(QStringLiteral("%1, or this entry, is missing or invalid. Rescan %1 in Settings.")
+                 .arg(source));
     return false;
   }
   QProcess process;
   process.setProgram(program);
   process.setArguments(arguments);
   process.setWorkingDirectory(directory);
-  // The launcher runs under set -u and needs OMARCHY_PATH, which only Hyprland's own
-  // environment sets.
+  // Omarchy web app launchers run under set -u and need OMARCHY_PATH, which only Hyprland's
+  // own environment sets.
   auto environment = QProcessEnvironment::systemEnvironment();
   environment.insert(QStringLiteral("OMARCHY_PATH"), GameVibesScanner::omarchyRoot());
   process.setProcessEnvironment(environment);
@@ -769,7 +784,7 @@ bool GameLauncher::launchWindowSession(const QString& source, const QString& id,
   }
   process.setStandardErrorFile(logPath.isEmpty() ? QProcess::nullDevice() : logPath, QIODevice::Append);
   if (!process.startDetached()) {
-    setError(QStringLiteral("Could not start Game Vibes. Check that Omarchy's games are installed."));
+    setError(QStringLiteral("Could not start %1. Check that it is installed.").arg(source));
     return false;
   }
   // The launcher may become the browser or hand the game to one already open, so its pid
@@ -829,17 +844,24 @@ void GameLauncher::applyWindowClients(bool ok, const QJsonArray& clients) {
   const qint64 now = QDateTime::currentMSecsSinceEpoch();
   QList<WindowTracked> failed;
   bool changed = false;
+  QSet<QString> claimedAddresses;
+  for (const auto& s : std::as_const(m_windowSessions)) {
+    if (!s.address.isEmpty()) claimedAddresses.insert(s.address);
+  }
   for (auto it = m_windowSessions.begin(); it != m_windowSessions.end();) {
     const QString source = it->installation.value("source").toString();
     // A compositor that did not answer leaves everything as it was.
     if (ok) {
-      const QJsonObject client = WindowSession::find(clients, source, it->address);
+      QSet<QString> excluded = claimedAddresses;
+      excluded.remove(it->address);
+      const QJsonObject client = WindowSession::find(clients, source, it->address, excluded);
       if (!client.isEmpty()) {
         const QString address = client.value("address").toString();
         const QString windowClass = client.value("class").toString();
         changed = changed || address != it->address || windowClass != it->windowClass;
         it->address = address;
         it->windowClass = windowClass;
+        claimedAddresses.insert(address);
         ++it;
         continue;
       }
@@ -870,8 +892,10 @@ void GameLauncher::applyWindowClients(bool ok, const QJsonArray& clients) {
       lines.removeIf([](const QString& line) { return line.startsWith(QStringLiteral("--- ")); });
       printed = lines.mid(qMax(0, int(lines.size()) - 3)).join(QLatin1Char(' ')).simplified().left(300);
     }
-    const QString message = printed.isEmpty() ? QStringLiteral("Game Vibes did not open.")
-                                              : QStringLiteral("Game Vibes did not open: %1").arg(printed);
+    const QString rawSource = session.installation.value("source").toString();
+    const QString failedSource = rawSource.isEmpty() ? QStringLiteral("Game Vibes") : rawSource;
+    const QString message = printed.isEmpty() ? QStringLiteral("%1 did not open.").arg(failedSource)
+                                              : QStringLiteral("%1 did not open: %2").arg(failedSource, printed);
     setError(message);
     auto game = earlyExitGame(session.installation, session.logPath);
     game.insert("reason", QStringLiteral("notOpened"));
@@ -1297,7 +1321,12 @@ LaunchCommand GameLauncher::gogCommand(const QString& id, const QString& install
 bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak,
                           const QString& runner, const QString& installPath,
                           const QString& launchTarget, const QString& system) {
-  m_launchIdentity = {{"source", source}, {"appId", id}, {"path", (source == "Manual" || source == "Ports" || isWindowSessionSource(source)) ? id : installPath}};
+  const bool keyedById =
+      source == QLatin1String("Manual") || source == QLatin1String("Ports") ||
+      source == QLatin1String("Minecraft") || source == QLatin1String("GeForce NOW") ||
+      source == QLatin1String("Bottles") || source == QLatin1String("Itch.io") ||
+      source == QLatin1String("ScummVM") || isWindowSessionSource(source);
+  m_launchIdentity = {{"source", source}, {"appId", id}, {"path", keyedById ? id : installPath}};
   // Xodus Nexus runs its game in this prefix, outside the process Omakade starts; the
   // guide finds the game's window by it.
   if (source == QStringLiteral("Xodus Nexus") && !launchTarget.isEmpty())
@@ -1328,19 +1357,22 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
     return true;
   }
   if (isWindowSessionSource(source)) return launchWindowSession(source, id, launchTarget);
-  // Kyty games and native ports carry the command their scan found.
-  if (source == QLatin1String("Kyty") || source == QLatin1String("Ports")) {
+  // Kyty, native ports, Minecraft/Prism, GeForce NOW, Bottles, Itch.io and ScummVM carry
+  // the validated command their scan found.
+  if (source == QLatin1String("Kyty") || source == QLatin1String("Ports") ||
+      source == QLatin1String("Minecraft") || source == QLatin1String("GeForce NOW") ||
+      source == QLatin1String("Bottles") || source == QLatin1String("Itch.io") ||
+      source == QLatin1String("ScummVM")) {
     QString program, directory, error;
     QStringList arguments;
-    const bool kyty = source == QLatin1String("Kyty");
     if (!ManualGameModel::validateLaunch(launchTarget, id, &program, &arguments, &directory, &error)) {
-      setError(kyty ? QStringLiteral("Kyty, or the script that runs this game, is missing. Rescan Kyty in Settings.")
-                    : QStringLiteral("This port is missing or cannot run. Rescan native ports in Settings."));
+      setError(QStringLiteral("%1, or the command that runs this game, is missing. Rescan %1 in Settings.")
+                   .arg(source));
       return false;
     }
     if (!startTracked({program, arguments}, directory)) {
-      setError(kyty ? QStringLiteral("Could not start Kyty. Check its installation and permissions.")
-                    : QStringLiteral("Could not start this port. Check its executable and permissions."));
+      setError(QStringLiteral("Could not start %1. Check its installation and permissions.")
+                   .arg(source));
       return false;
     }
     setError({});

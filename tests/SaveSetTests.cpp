@@ -578,6 +578,23 @@ private slots:
         QVERIFY2(l.valid(), qPrintable(core + ": " + l.error));
       }
     }
+    // RetroArch Citra/Azahar core option overrides default libretro save dir when set to standalone.
+    put(f.home + "/.config/retroarch/retroarch-core-options.cfg",
+        "mupen64plus-cpucore = \"dynamic_recompiler\"\n"
+        "citra_use_libretro_save_path = \"Citra Default\"\n");
+    const auto citraOpt = resolveSaveLayout(
+        {{"source", "RetroArch"}, {"game", f.game}, {"core", "citra_libretro.so"}}, f.home, config);
+    QVERIFY(citraOpt.valid());
+    QCOMPARE(citraOpt.trees, QStringList{f.home + "/.local/share/citra-emu/sdmc"});
+    QVERIFY(!citraOpt.relativePattern.isEmpty());
+
+    // xemu decodes double-quoted TOML escape sequences while keeping single-quoted paths literal.
+    put(f.home + "/.local/share/xemu/xemu/xemu.toml",
+        "[sys.files]\nhdd_path = \"/tmp/a\\\\b/xbox_hdd.qcow2\"\n");
+    const auto xemuEscaped =
+        resolveSaveLayout({{"source", "xemu"}, {"game", f.game}}, f.home, config);
+    QVERIFY(xemuEscaped.valid());
+    QCOMPARE(xemuEscaped.files, QStringList{QStringLiteral("/tmp/a\\b/xbox_hdd.qcow2")});
   }
   void dedicatedSources_data() {
     QTest::addColumn<QString>("source");

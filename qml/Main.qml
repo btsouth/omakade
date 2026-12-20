@@ -115,6 +115,12 @@ ApplicationWindow {
                                             || (KytyLibrary ? KytyLibrary.scanning : false)
                                             || (NativePortLibrary ? NativePortLibrary.scanning : false)
                                             || (GameVibesLibrary ? GameVibesLibrary.scanning : false)
+                                            || (MinecraftLibrary ? MinecraftLibrary.scanning : false)
+                                            || (GeForceNowLibrary ? GeForceNowLibrary.scanning : false)
+                                            || (XboxCloudLibrary ? XboxCloudLibrary.scanning : false)
+                                            || (BottlesLibrary ? BottlesLibrary.scanning : false)
+                                            || (ItchLibrary ? ItchLibrary.scanning : false)
+                                            || (ScummvmLibrary ? ScummvmLibrary.scanning : false)
                                             || (BattleNetLibrary ? BattleNetLibrary.scanning : false)
                                             || (XodusLibrary ? XodusLibrary.scanning : false)
                                             || (EpicLibrary ? EpicLibrary.scanning : false)
@@ -180,6 +186,12 @@ ApplicationWindow {
         "Kyty": { label: "KYTY", value: "Kyty", enabled: () => Preferences.kytyEnabled, scanner: KytyLibrary },
         "Ports": { label: "PORTS", value: "Ports", enabled: () => Preferences.nativePortsEnabled, scanner: NativePortLibrary },
         "Game Vibes": { label: "GAME VIBES", value: "Game Vibes", enabled: () => Preferences.gameVibesEnabled, scanner: GameVibesLibrary },
+        "Minecraft": { label: "MINECRAFT", value: "Minecraft", enabled: () => Preferences.minecraftEnabled, scanner: MinecraftLibrary },
+        "GeForce NOW": { label: "GEFORCE NOW", value: "GeForce NOW", enabled: () => Preferences.geforceNowEnabled, scanner: GeForceNowLibrary },
+        "Xbox Cloud Gaming": { label: "XBOX CLOUD", value: "Xbox Cloud Gaming", enabled: () => Preferences.xboxCloudEnabled, scanner: XboxCloudLibrary },
+        "Bottles": { label: "BOTTLES", value: "Bottles", enabled: () => Preferences.bottlesEnabled, scanner: BottlesLibrary },
+        "Itch.io": { label: "ITCH.IO", value: "Itch.io", enabled: () => Preferences.itchEnabled, scanner: ItchLibrary },
+        "ScummVM": { label: "SCUMMVM", value: "ScummVM", enabled: () => Preferences.scummvmEnabled, scanner: ScummvmLibrary },
         "Dolphin": { label: "DOLPHIN", value: "Dolphin", enabled: () => Preferences.dolphinEnabled, scanner: DolphinLibrary },
         // Manual games always have a model, so this matches the desktop button directly.
         "Manual": { label: "MANUAL", value: "Manual", enabled: () => !!ManualLibrary && ManualLibrary.count > 0 }
@@ -714,8 +726,9 @@ ApplicationWindow {
     function rescanLibraries() {
         const sources = ["Steam", "Lutris", "Heroic", "Faugus", "RomM", "RetroArch", "PCSX2",
                          "RPCS3", "PPSSPP", "Ryujinx", "shadPS4", "Cemu", "melonDS", "Lichii",
-                         "Kyty", "Ports", "Game Vibes", "Dolphin", "Battle.net", "Xodus Nexus",
-                         "Epic Games"]
+                         "Kyty", "Ports", "Game Vibes", "Minecraft", "GeForce NOW",
+                         "Xbox Cloud Gaming", "Bottles", "Itch.io", "ScummVM", "Dolphin",
+                         "Battle.net", "Xodus Nexus", "Epic Games"]
         for (const source of sources) {
             const entry = root.sourceRegistry[source]
             if (entry.scanner && (entry.scanEnabled || entry.enabled)())
@@ -1758,6 +1771,12 @@ ApplicationWindow {
             "Kyty": [KytyLibrary, "detected"],
             "Ports": [NativePortLibrary, "detected"], "Battle.net": [BattleNetLibrary, "battleNetDetected"],
             "Game Vibes": [GameVibesLibrary, "detected"],
+            "Minecraft": [MinecraftLibrary, "detected"],
+            "GeForce NOW": [GeForceNowLibrary, "detected"],
+            "Xbox Cloud Gaming": [XboxCloudLibrary, "detected"],
+            "Bottles": [BottlesLibrary, "detected"],
+            "Itch.io": [ItchLibrary, "detected"],
+            "ScummVM": [ScummvmLibrary, "detected"],
             "Xodus Nexus": [XodusLibrary, "xodusDetected"], "Epic Games": [EpicLibrary, "detected"]
         }
         const entry = sources[source]
@@ -4079,6 +4098,34 @@ ApplicationWindow {
                 onSecondaryClicked: {
                     Library.toggleSource("Game Vibes")
                     libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                }
+            }
+            Repeater {
+                model: [
+                    { name: "Minecraft", label: "MINECRAFT", obj: "minecraftSourceButton" },
+                    { name: "GeForce NOW", label: "GEFORCE NOW", obj: "geforceNowSourceButton" },
+                    { name: "Xbox Cloud Gaming", label: "XBOX CLOUD", obj: "xboxCloudSourceButton" },
+                    { name: "Bottles", label: "BOTTLES", obj: "bottlesSourceButton" },
+                    { name: "Itch.io", label: "ITCH.IO", obj: "itchSourceButton" },
+                    { name: "ScummVM", label: "SCUMMVM", obj: "scummvmSourceButton" }
+                ]
+                GlassButton {
+                    required property var modelData
+                    objectName: modelData.obj
+                    text: modelData.label
+                    compact: true
+                    visible: root.sourceListed(modelData.name)
+                    property string sourceName: modelData.name
+                    selectable: true
+                    selected: Library.sourceFilters.indexOf(modelData.name) >= 0
+                    onClicked: {
+                        Library.sourceFilters = [modelData.name]
+                        libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                    }
+                    onSecondaryClicked: {
+                        Library.toggleSource(modelData.name)
+                        libraryView.currentIndex = Library.rowCount() > 0 ? 0 : -1
+                    }
                 }
             }
             GlassButton {

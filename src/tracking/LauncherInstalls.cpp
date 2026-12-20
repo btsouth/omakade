@@ -376,6 +376,16 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
     return std::nullopt;
   if (!readLauncherTable(QStringLiteral("kyty_games"), QStringLiteral("Kyty"), false))
     return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("minecraft_games"), QStringLiteral("Minecraft"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("geforcenow_games"), QStringLiteral("GeForce NOW"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("bottles_games"), QStringLiteral("Bottles"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("itch_games"), QStringLiteral("Itch.io"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("scummvm_games"), QStringLiteral("ScummVM"), true))
+    return std::nullopt;
 
   return records;
 }
@@ -403,7 +413,8 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
         "^(sh|ash|bash|zsh|dash|ksh|mksh|csh|tcsh|fish|env|python[0-9.]*|perl[0-9.]*|"
         "ruby[0-9.]*|node|nodejs|lua[0-9.]*|luajit|java|javaw|wine|wine64|wine-preloader|"
         "wine64-preloader|proton|umu-run|flatpak|flatpak-spawn|steam-run|gamemoderun|"
-        "mangohud|gamescope|bottles-cli|heroic|lutris|faugus-launcher|kyty_emulator)$"));
+        "mangohud|gamescope|bottles-cli|heroic|lutris|faugus-launcher|kyty_emulator|"
+        "prismlauncher|minecraft-launcher|scummvm)$"));
     return shared.match(name).hasMatch();
   };
 
@@ -414,6 +425,8 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
     QString canonicalInstall;
     QStringList declaredArgPaths;
     QString normalizedPrefix;
+    QString flatpakAppId;
+    bool scummvmTarget = false;
   };
   QVector<Prepared> prepared;
   prepared.reserve(records.size());
@@ -477,8 +490,24 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
         prefixCounts[norm] += 1;
       }
     }
+    if (rec.source == QLatin1String("GeForce NOW") &&
+        (rec.launchArguments.contains(QStringLiteral("com.nvidia.geforcenow")) ||
+         rec.sessionKey.contains(QStringLiteral("com.nvidia.geforcenow")))) {
+      item.flatpakAppId = QStringLiteral("com.nvidia.geforcenow");
+    }
+    if (rec.source == QLatin1String("ScummVM") && !rec.launchArguments.isEmpty()) {
+      const QString targetId = rec.launchArguments.constLast();
+      if (!targetId.isEmpty() && !targetId.startsWith(QLatin1Char('-'))) {
+        item.scummvmTarget = true;
+        if (rec.launchArguments.contains(QStringLiteral("org.scummvm.ScummVM")) ||
+            rec.sessionKey.startsWith(QStringLiteral("scummvm:flatpak:"))) {
+          item.flatpakAppId = QStringLiteral("org.scummvm.ScummVM");
+        }
+      }
+    }
     if (!item.canonicalExes.isEmpty() || !item.canonicalInstall.isEmpty() ||
-        !item.declaredArgPaths.isEmpty() || !item.normalizedPrefix.isEmpty()) {
+        !item.declaredArgPaths.isEmpty() || !item.normalizedPrefix.isEmpty() ||
+        !item.flatpakAppId.isEmpty() || item.scummvmTarget) {
       prepared.append(std::move(item));
     }
   }
@@ -520,6 +549,9 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
     {
       QVector<const Record*> hits;
       for (const Prepared& item : prepared) {
+        // ScummVM requires matching the explicit target ID argument in step 2 so the idle
+        // launcher or another target never claims a single cached ScummVM game.
+        if (item.record->source == QLatin1String("ScummVM")) continue;
         bool matched = false;
         for (const QString& candidateExe : item.canonicalExes) {
           if (exeCounts.value(candidateExe) != 1) continue;
@@ -543,6 +575,9 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
       QVector<const Record*> bestHits;
       const bool isKytyProc =
           !exePath.isEmpty() && QFileInfo(exePath).fileName().toLower().contains(QLatin1String("kyty"));
+      const QString exeBase = QFileInfo(exePath).fileName().toLower();
+      const bool isJavaProc = exeBase == QLatin1String("java") || exeBase == QLatin1String("javaw");
+      const bool isScummvmProc = exeBase == QLatin1String("scummvm");
       for (const Prepared& item : prepared) {
         const bool nativeHit = !item.canonicalInstall.isEmpty() && !exePath.isEmpty() &&
                                !isSharedInterpreterOrRunner(exePath) &&
@@ -561,6 +596,40 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
                 argHit = true;
                 break;
               }
+            }
+          } else if (item.record->source == QLatin1String("GeForce NOW") &&
+                     !item.flatpakAppId.isEmpty() &&
+                     process.flatpakAppId == item.flatpakAppId) {
+            argHit = true;
+            hitDepth = item.flatpakAppId.size();
+          } else if (item.record->source == QLatin1String("Minecraft") && isJavaProc &&
+                     !item.canonicalInstall.isEmpty()) {
+            // Dedicated Minecraft/Prism Java matcher: require the Java command line to
+            // reference this instance's canonical folder with strict path boundaries so
+            // sibling directories (e.g. FooBar vs Foo) and unrelated Java apps never match.
+            const QString prefix = item.canonicalInstall + QLatin1Char('/');
+            for (int a = 1; a < process.arguments.size(); ++a) {
+              const QString& arg = process.arguments.at(a);
+              const qsizetype eq = arg.indexOf(QLatin1Char('='));
+              const QString val = eq >= 0 ? arg.mid(eq + 1) : arg;
+              if (val == item.canonicalInstall || val.startsWith(prefix)) {
+                argHit = true;
+                break;
+              }
+            }
+          } else if (item.scummvmTarget && isScummvmProc &&
+                     !item.record->launchArguments.isEmpty()) {
+            const bool recIsFlatpak = !item.flatpakAppId.isEmpty();
+            const bool procIsFlatpak =
+                process.flatpakAppId == QLatin1String("org.scummvm.ScummVM");
+            const QString targetId = item.record->launchArguments.constLast();
+            if (recIsFlatpak == procIsFlatpak && !targetId.isEmpty() &&
+                !targetId.startsWith(QLatin1Char('-')) &&
+                process.arguments.contains(targetId)) {
+              argHit = true;
+              // Use targetId length (not install path length) so multiple configs sharing
+              // the same target ID tie and are rejected as ambiguous.
+              hitDepth = targetId.size();
             }
           } else if ((item.record->source == QLatin1String("Manual") ||
                       item.record->source == QLatin1String("Ports")) &&

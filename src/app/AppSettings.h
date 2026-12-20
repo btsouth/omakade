@@ -56,6 +56,15 @@ class AppSettings final : public QObject {
                  sourcesChanged)
   Q_PROPERTY(bool gameVibesEnabled READ gameVibesEnabled WRITE setGameVibesEnabled NOTIFY
                  sourcesChanged)
+  Q_PROPERTY(bool minecraftEnabled READ minecraftEnabled WRITE setMinecraftEnabled NOTIFY
+                 sourcesChanged)
+  Q_PROPERTY(bool geforceNowEnabled READ geforceNowEnabled WRITE setGeforceNowEnabled NOTIFY
+                 sourcesChanged)
+  Q_PROPERTY(bool xboxCloudEnabled READ xboxCloudEnabled WRITE setXboxCloudEnabled NOTIFY
+                 sourcesChanged)
+  Q_PROPERTY(bool bottlesEnabled READ bottlesEnabled WRITE setBottlesEnabled NOTIFY sourcesChanged)
+  Q_PROPERTY(bool itchEnabled READ itchEnabled WRITE setItchEnabled NOTIFY sourcesChanged)
+  Q_PROPERTY(bool scummvmEnabled READ scummvmEnabled WRITE setScummvmEnabled NOTIFY sourcesChanged)
   Q_PROPERTY(bool dolphinEnabled READ dolphinEnabled WRITE setDolphinEnabled NOTIFY sourcesChanged)
   Q_PROPERTY(
       bool battleNetEnabled READ battleNetEnabled WRITE setBattleNetEnabled NOTIFY sourcesChanged)
@@ -224,6 +233,18 @@ public:
   void setNativePortsEnabled(bool value);
   [[nodiscard]] bool gameVibesEnabled() const { return m_gameVibesEnabled; }
   void setGameVibesEnabled(bool value);
+  [[nodiscard]] bool minecraftEnabled() const { return m_minecraftEnabled; }
+  void setMinecraftEnabled(bool value);
+  [[nodiscard]] bool geforceNowEnabled() const { return m_geforceNowEnabled; }
+  void setGeforceNowEnabled(bool value);
+  [[nodiscard]] bool xboxCloudEnabled() const { return m_xboxCloudEnabled; }
+  void setXboxCloudEnabled(bool value);
+  [[nodiscard]] bool bottlesEnabled() const { return m_bottlesEnabled; }
+  void setBottlesEnabled(bool value);
+  [[nodiscard]] bool itchEnabled() const { return m_itchEnabled; }
+  void setItchEnabled(bool value);
+  [[nodiscard]] bool scummvmEnabled() const { return m_scummvmEnabled; }
+  void setScummvmEnabled(bool value);
   void setCemuEnabled(bool value);
   // True while the user has not written an explicit pcsx2_enabled/ryujinx_enabled key,
   // letting the app enable the source automatically when its emulator is detected.
@@ -249,6 +270,18 @@ public:
   void setNativePortsAutoEnabled(bool value) { m_nativePortsAuto = value; }
   [[nodiscard]] bool gameVibesAutoEnabled() const { return m_gameVibesAuto; }
   void setGameVibesAutoEnabled(bool value) { m_gameVibesAuto = value; }
+  [[nodiscard]] bool minecraftAutoEnabled() const { return m_minecraftAuto; }
+  void setMinecraftAutoEnabled(bool value) { m_minecraftAuto = value; }
+  [[nodiscard]] bool geforceNowAutoEnabled() const { return m_geforceNowAuto; }
+  void setGeforceNowAutoEnabled(bool value) { m_geforceNowAuto = value; }
+  [[nodiscard]] bool xboxCloudAutoEnabled() const { return m_xboxCloudAuto; }
+  void setXboxCloudAutoEnabled(bool value) { m_xboxCloudAuto = value; }
+  [[nodiscard]] bool bottlesAutoEnabled() const { return m_bottlesAuto; }
+  void setBottlesAutoEnabled(bool value) { m_bottlesAuto = value; }
+  [[nodiscard]] bool itchAutoEnabled() const { return m_itchAuto; }
+  void setItchAutoEnabled(bool value) { m_itchAuto = value; }
+  [[nodiscard]] bool scummvmAutoEnabled() const { return m_scummvmAuto; }
+  void setScummvmAutoEnabled(bool value) { m_scummvmAuto = value; }
   void setPcsx2AutoEnabled(bool value);
   void setRpcs3AutoEnabled(bool value);
   void setPpssppAutoEnabled(bool value);
@@ -452,6 +485,18 @@ private:
   bool m_nativePortsAuto = true;
   bool m_gameVibesEnabled = false;
   bool m_gameVibesAuto = true;
+  bool m_minecraftEnabled = false;
+  bool m_minecraftAuto = true;
+  bool m_geforceNowEnabled = false;
+  bool m_geforceNowAuto = true;
+  bool m_xboxCloudEnabled = false;
+  bool m_xboxCloudAuto = true;
+  bool m_bottlesEnabled = false;
+  bool m_bottlesAuto = true;
+  bool m_itchEnabled = false;
+  bool m_itchAuto = true;
+  bool m_scummvmEnabled = false;
+  bool m_scummvmAuto = true;
   bool m_dolphinEnabled = false;
   bool m_dolphinAuto = true;
   bool m_consolePortalsEnabled = true;

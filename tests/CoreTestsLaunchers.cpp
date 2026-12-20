@@ -1,8 +1,16 @@
 #include "CoreTests.h"
 #include "CoreTestSupport.h"
 #include "FakeHyprctl.h"
+#include "sources/bottles/BottlesScanner.h"
+#include "sources/geforcenow/GeForceNowScanner.h"
+#include "sources/itch/ItchScanner.h"
+#include "sources/minecraft/MinecraftScanner.h"
+#include "sources/scummvm/ScummvmScanner.h"
+#include "sources/xboxcloud/XboxCloudScanner.h"
 #include "tracking/GameWindowTagger.h"
+#include "tracking/LauncherInstalls.h"
 #include "tracking/ProcFs.h"
+#include "tracking/WindowSession.h"
 
 #include <csignal>
 
@@ -2728,4 +2736,321 @@ void CoreTests::nativePortsFindWrappersAndAppImages() {
             QStringLiteral("[Desktop Entry]\nType=Application\nName=My game\nExec=\"%1\"\nCategories=Game;\n")
                 .arg(editor).toUtf8());
   QCOMPARE(NativePortScanner::scan({{unrelated}, {}}, PortCatalog::bundled()).games.size(), 1);
+}
+
+void CoreTests::wave5OmarchyAndLinuxSources() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+
+  // 1. Minecraft & Prism Launcher (native + Flatpak + official + Java matcher).
+  {
+    const QString nativeInstances = root.filePath("prism-native/instances");
+    const QString flatpakInstances =
+        root.filePath(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances");
+    const QString instA = nativeInstances + "/Fabric121";
+    const QString instB = flatpakInstances + "/ModpackB";
+    QVERIFY(QDir().mkpath(instA + "/.minecraft"));
+    QVERIFY(QDir().mkpath(instB));
+    writeFile(instA + "/instance.cfg",
+              "name=Fabric 1.21\niconKey=grass\nlastLaunchTime=1700000000000\ntotalTimePlayed=7200\n");
+    writeFile(instB + "/instance.cfg", "name=Modpack B\ntotalTimePlayed=1800\n");
+    const QString officialRoot = root.filePath("official-mc");
+    QVERIFY(QDir().mkpath(officialRoot));
+    writeFile(officialRoot + "/launcher_profiles.json",
+              R"({"profiles":{"p1":{"name":"Default","lastUsed":"2026-01-01T00:00:00.000Z"}}})");
+
+    const LauncherScanResult mc = MinecraftScanner::scan({
+        .prismInstanceRoots = {nativeInstances, flatpakInstances},
+        .officialRoot = officialRoot,
+        .prismExecutable = QStringLiteral("/usr/bin/prismlauncher"),
+        .flatpakExecutable = QStringLiteral("/usr/bin/flatpak"),
+        .officialExecutable = QStringLiteral("/usr/bin/minecraft-launcher"),
+    });
+    QCOMPARE(mc.games.size(), 3);
+    QVERIFY(!mc.incomplete);
+    const auto fabric = std::find_if(mc.games.cbegin(), mc.games.cend(), [](const auto& g) {
+      return g.title == QLatin1String("Fabric 1.21");
+    });
+    QVERIFY(fabric != mc.games.cend());
+    QCOMPARE(fabric->playtimeSeconds, 7200);
+    QCOMPARE(fabric->lastPlayed, 1700000000);
+    QCOMPARE(fabric->arguments, (QStringList{QStringLiteral("--launch"), QStringLiteral("Fabric121")}));
+
+    // Dedicated Java matcher: matches Prism instance by --gameDir, ignores unrelated Java apps.
+    const QVector<LauncherInstalls::Record> mcRecs{
+        {.source = QStringLiteral("Minecraft"),
+         .sessionKey = fabric->gameId,
+         .title = fabric->title,
+         .installPath = fabric->path,
+         .executablePath = fabric->executable,
+         .extraExecutables = {},
+         .launchArguments = fabric->arguments,
+         .winePrefix = {}},
+    };
+    const QVector<ProcessSnapshot> javaProcs{
+        {.pid = 501,
+         .procStart = 5001,
+         .comm = QStringLiteral("java"),
+         .arguments = {QStringLiteral("/usr/bin/java"), QStringLiteral("-jar"),
+                       QStringLiteral("/opt/ide/app.jar")},
+         .exePath = QStringLiteral("/usr/bin/java")},
+        {.pid = 502,
+         .procStart = 5002,
+         .comm = QStringLiteral("java"),
+         .arguments = {QStringLiteral("/usr/bin/java"), QStringLiteral("--gameDir"),
+                       fabric->path + QStringLiteral("/.minecraft")},
+         .exePath = QStringLiteral("/usr/bin/java")},
+    };
+    const auto mcMatches = LauncherInstalls::matchProcesses(javaProcs, mcRecs);
+    QCOMPARE(mcMatches.size(), 1);
+    QCOMPARE(mcMatches.first().pid, 502);
+    QCOMPARE(mcMatches.first().emulator, QStringLiteral("Minecraft"));
+    QCOMPARE(mcMatches.first().gamePath, fabric->gameId);
+  }
+
+  // 2. NVIDIA GeForce NOW Flatpak.
+  {
+    const QString exportDir = root.filePath("flatpak-exports");
+    QVERIFY(QDir().mkpath(exportDir + "/share/applications"));
+    writeFile(exportDir + "/share/applications/com.nvidia.geforcenow.desktop",
+              "[Desktop Entry]\nType=Application\nName=NVIDIA GeForce NOW\n");
+    const LauncherScanResult gfn = GeForceNowScanner::scan({
+        .flatpakExportDirs = {exportDir},
+        .flatpakExecutable = QStringLiteral("/usr/bin/flatpak"),
+    });
+    QCOMPARE(gfn.games.size(), 1);
+    QVERIFY(gfn.games.first().flatpak);
+    QCOMPARE(gfn.games.first().arguments,
+             (QStringList{QStringLiteral("run"), QStringLiteral("com.nvidia.geforcenow")}));
+  }
+
+  // 3. Xbox Cloud Gaming + WindowSession isolation against Game Vibes.
+  {
+    QVERIFY(XboxCloudScanner::isAllowedUrl(QStringLiteral("https://www.xbox.com/en-US/play")));
+    QVERIFY(!XboxCloudScanner::isAllowedUrl(QStringLiteral("https://evil.example.com/en-US/play")));
+    QVERIFY(!XboxCloudScanner::isAllowedUrl(QStringLiteral("http://www.xbox.com/en-US/play")));
+    const QString appsDir = root.filePath("xbox-apps");
+    QVERIFY(QDir().mkpath(appsDir));
+    writeFile(appsDir + "/Xbox Cloud Gaming.desktop",
+              "[Desktop Entry]\nType=Application\nName=Xbox Cloud Gaming\n"
+              "Exec=omarchy-launch-webapp https://www.xbox.com/en-US/play\n");
+    const LauncherScanResult xc = XboxCloudScanner::scan({
+        .applicationDirectories = {appsDir},
+        .webappLauncher = QStringLiteral("/usr/share/omarchy/bin/omarchy-launch-webapp"),
+    });
+    QCOMPARE(xc.games.size(), 1);
+    QCOMPARE(xc.games.first().gameId, QStringLiteral("xbox-cloud-gaming"));
+    QVERIFY(WindowSession::isWindowSessionSource(QStringLiteral("Xbox Cloud Gaming")));
+    QVERIFY(WindowSession::matchesClass(QStringLiteral("chrome-www.xbox.com__en-US_play-Default"),
+                                        QStringLiteral("Xbox Cloud Gaming")));
+    QVERIFY(!WindowSession::matchesClass(QStringLiteral("chrome-www.xbox.com__en-US_games-Default"),
+                                         QStringLiteral("Xbox Cloud Gaming")));
+    QVERIFY(!WindowSession::matchesClass(QStringLiteral("chrome-127.0.0.1__game-vibes-Default"),
+                                         QStringLiteral("Xbox Cloud Gaming")));
+    // Simultaneous web apps (and non-game Xbox store web apps) keep separate window addresses.
+    const QJsonArray clients{
+        QJsonObject{{"address", "0x111"}, {"mapped", true}, {"class", "chrome-127.0.0.1__game-vibes-Default"}},
+        QJsonObject{{"address", "0x155"}, {"mapped", true}, {"class", "chrome-www.xbox.com__en-US_games-Default"}},
+        QJsonObject{{"address", "0x222"}, {"mapped", true}, {"class", "chrome-www.xbox.com__en-US_play-Default"}},
+    };
+    QCOMPARE(WindowSession::find(clients, QStringLiteral("Game Vibes")).value("address").toString(),
+             QStringLiteral("0x111"));
+    QCOMPARE(WindowSession::find(clients, QStringLiteral("Xbox Cloud Gaming"), {}, {QStringLiteral("0x111")})
+                 .value("address")
+                 .toString(),
+             QStringLiteral("0x222"));
+  }
+
+  // 4. Bottles (safe YAML parser, Battle.net dedupe, anchor refusal).
+  {
+    const QString bottlesRoot = root.filePath("bottles");
+    QVERIFY(QDir().mkpath(bottlesRoot + "/Gaming"));
+    QVERIFY(QDir().mkpath(bottlesRoot + "/UnsafeAnchor"));
+    writeFile(bottlesRoot + "/Gaming/bottle.yml",
+              "Name: Gaming\n"
+              "External_Programs:\n"
+              "  prog-1:\n"
+              "    id: prog-1\n"
+              "    name: 'Hades II'\n"
+              "    executable: Hades2.exe\n"
+              "    path: /games/hades2/Hades2.exe\n"
+              "    folder: /games/hades2\n"
+              "  prog-bnet:\n"
+              "    id: prog-bnet\n"
+              "    name: Battle.net\n"
+              "    executable: Battle.net.exe\n"
+              "    path: /games/bnet/Battle.net.exe\n");
+    writeFile(bottlesRoot + "/UnsafeAnchor/bottle.yml",
+              "Name: &bomb Evil\nExternal_Programs:\n  a: *bomb\n");
+    const LauncherScanResult bt = BottlesScanner::scan({
+        .bottleRoots = {bottlesRoot},
+        .bottlesCli = QStringLiteral("/usr/bin/bottles-cli"),
+        .flatpakExecutable = QStringLiteral("/usr/bin/flatpak"),
+    });
+    QCOMPARE(bt.games.size(), 1);
+    QCOMPARE(bt.games.first().title, QStringLiteral("Hades II"));
+    QCOMPARE(bt.games.first().arguments,
+             (QStringList{QStringLiteral("run"), QStringLiteral("-b"), QStringLiteral("Gaming"),
+                          QStringLiteral("-p"), QStringLiteral("Hades II")}));
+    QVERIFY(!bt.warnings.isEmpty());
+  }
+
+  // 5. Itch.io read-only butler.db + imported playtime.
+  {
+    const QString butlerDb = root.filePath("butler.db");
+    const QString conn = QStringLiteral("itch-test-conn");
+    {
+      QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+      db.setDatabaseName(butlerDb);
+      QVERIFY(db.open());
+      QSqlQuery q(db);
+      QVERIFY(q.exec("CREATE TABLE install_locations (id TEXT PRIMARY KEY, path TEXT)"));
+      QVERIFY(q.exec("CREATE TABLE games (id INTEGER PRIMARY KEY, title TEXT)"));
+      QVERIFY(q.exec("CREATE TABLE caves (id TEXT PRIMARY KEY, game_id INTEGER, "
+                     "install_location_id TEXT, install_folder_name TEXT, "
+                     "seconds_run INTEGER, last_touched_at TEXT)"));
+      QVERIFY(q.exec("INSERT INTO install_locations VALUES ('loc1', '/games/itch')"));
+      QVERIFY(q.exec("INSERT INTO games VALUES (999, 'A Short Hike')"));
+      QVERIFY(q.exec("INSERT INTO caves VALUES ('cave1', 999, 'loc1', 'ashorthike', 5400, "
+                     "'2026-02-02T12:00:00.000Z')"));
+      db.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+    const LauncherScanResult itch = ItchScanner::scan({
+        .databasePaths = {butlerDb},
+        .itchExecutable = QStringLiteral("/usr/bin/itch"),
+        .flatpakExecutable = QStringLiteral("/usr/bin/flatpak"),
+        .xdgOpenExecutable = QStringLiteral("/usr/bin/xdg-open"),
+    });
+    QCOMPARE(itch.games.size(), 1);
+    QCOMPARE(itch.games.first().title, QStringLiteral("A Short Hike"));
+    QCOMPARE(itch.games.first().playtimeSeconds, 5400);
+    QCOMPARE(itch.games.first().path, QStringLiteral("/games/itch/ashorthike"));
+
+    // Verify LauncherGameModel persists and surfaces imported playtimeSeconds.
+    const QString modelDb = root.filePath("itch-model.sqlite3");
+    LauncherGameModel itchModel({QStringLiteral("Itch.io"), QStringLiteral("itch"), {}, {}}, modelDb);
+    itchModel.applyScan(itch);
+    QCOMPARE(itchModel.rowCount(), 1);
+    QCOMPARE(itchModel.index(0).data(GameRoles::PlaytimeSeconds).toLongLong(), 5400);
+  }
+
+  // 6. ScummVM & standalone emulator catalog routes (3DS Azahar/Citra, OG Xbox xemu, mGBA, DuckStation).
+  {
+    const QString ini = root.filePath("scummvm.ini");
+    writeFile(ini, "[scummvm]\nversioninfo=2.8.1\n\n[monkey-vga]\ndescription=The Secret of Monkey Island\npath=/games/scummvm/mi1\n");
+    const LauncherScanResult sv = ScummvmScanner::scan({
+        .configPaths = {ini},
+        .scummvmExecutable = QStringLiteral("/usr/bin/scummvm"),
+        .flatpakExecutable = QStringLiteral("/usr/bin/flatpak"),
+    });
+    QCOMPARE(sv.games.size(), 1);
+    QCOMPARE(sv.games.first().title, QStringLiteral("The Secret of Monkey Island"));
+    QCOMPARE(sv.games.first().arguments, QStringList{QStringLiteral("monkey-vga")});
+
+    // ScummVM idle launcher must NOT match a single cached ScummVM game; target ID must match.
+    const LauncherInstalls::Record scummRec{
+        .source = QStringLiteral("ScummVM"),
+        .sessionKey = QStringLiteral("monkey-vga"),
+        .title = QStringLiteral("The Secret of Monkey Island"),
+        .installPath = QStringLiteral("/games/scummvm/mi1"),
+        .executablePath = QStringLiteral("/usr/bin/scummvm"),
+        .extraExecutables = {},
+        .launchArguments = {QStringLiteral("monkey-vga")},
+        .winePrefix = {},
+    };
+    ProcessSnapshot idleScumm;
+    idleScumm.pid = 7001;
+    idleScumm.procStart = 100;
+    idleScumm.comm = QStringLiteral("scummvm");
+    idleScumm.exePath = QStringLiteral("/usr/bin/scummvm");
+    idleScumm.arguments = {QStringLiteral("/usr/bin/scummvm")};
+    QVERIFY(LauncherInstalls::matchProcesses({idleScumm}, {scummRec}).isEmpty());
+
+    ProcessSnapshot activeScumm = idleScumm;
+    activeScumm.pid = 7002;
+    activeScumm.arguments = {QStringLiteral("/usr/bin/scummvm"), QStringLiteral("monkey-vga")};
+    const auto scummMatches = LauncherInstalls::matchProcesses({activeScumm}, {scummRec});
+    QCOMPARE(scummMatches.size(), 1);
+    QCOMPARE(scummMatches.first().gamePath, QStringLiteral("monkey-vga"));
+
+    // ScummVM disambiguates native vs Flatpak records sharing the same target ID, and
+    // rejects ambiguous multiple native configs rather than picking by path length.
+    const LauncherInstalls::Record flatpakScummRec{
+        .source = QStringLiteral("ScummVM"),
+        .sessionKey = QStringLiteral("scummvm:flatpak:abcd12345678:monkey-vga"),
+        .title = QStringLiteral("Monkey Island (Flatpak)"),
+        .installPath = QStringLiteral("/games/scummvm/much/longer/install/path/mi1"),
+        .executablePath = QStringLiteral("/usr/bin/flatpak"),
+        .extraExecutables = {},
+        .launchArguments = {QStringLiteral("run"), QStringLiteral("org.scummvm.ScummVM"),
+                            QStringLiteral("monkey-vga")},
+        .winePrefix = {},
+    };
+    const auto nativeDisambiguated =
+        LauncherInstalls::matchProcesses({activeScumm}, {scummRec, flatpakScummRec});
+    QCOMPARE(nativeDisambiguated.size(), 1);
+    QCOMPARE(nativeDisambiguated.first().gamePath, QStringLiteral("monkey-vga"));
+
+    LauncherInstalls::Record secondNativeScumm = scummRec;
+    secondNativeScumm.sessionKey = QStringLiteral("scummvm:native:ffff12345678:monkey-vga");
+    secondNativeScumm.installPath = QStringLiteral("/games/scummvm/another/longer/path/mi1");
+    QVERIFY(LauncherInstalls::matchProcesses({activeScumm}, {scummRec, secondNativeScumm}).isEmpty());
+
+    // System-wide GeForce NOW Flatpak record (/var/lib/flatpak/exports) survives preparation.
+    const LauncherInstalls::Record gfnSystemRec{
+        .source = QStringLiteral("GeForce NOW"),
+        .sessionKey = QStringLiteral("geforcenow:flatpak:com.nvidia.geforcenow"),
+        .title = QStringLiteral("GeForce NOW"),
+        .installPath = QStringLiteral("/var/lib/flatpak/exports/share/applications/com.nvidia.geforcenow.desktop"),
+        .executablePath = QStringLiteral("/usr/bin/flatpak"),
+        .extraExecutables = {},
+        .launchArguments = {QStringLiteral("run"), QStringLiteral("com.nvidia.geforcenow")},
+        .winePrefix = {},
+    };
+    ProcessSnapshot gfnProc;
+    gfnProc.pid = 7003;
+    gfnProc.procStart = 100;
+    gfnProc.comm = QStringLiteral("geforcenow");
+    gfnProc.exePath = QStringLiteral("/app/bin/geforcenow");
+    gfnProc.flatpakAppId = QStringLiteral("com.nvidia.geforcenow");
+    const auto gfnMatches = LauncherInstalls::matchProcesses({gfnProc}, {gfnSystemRec});
+    QCOMPARE(gfnMatches.size(), 1);
+    QCOMPARE(gfnMatches.first().gamePath, gfnSystemRec.sessionKey);
+
+    // Partial scans preserve previously cached games while adding newly discovered ones.
+    const QString partialDb = root.filePath("partial-model.sqlite3");
+    LauncherGameModel partialModel(
+        {QStringLiteral("Bottles"), QStringLiteral("bottles"), {}, {}}, partialDb);
+    LauncherScanResult initial;
+    initial.roots = {root.filePath("bottles")};
+    initial.games.append(LauncherGameRecord{
+        .gameId = QStringLiteral("bottles:native:g:a"),
+        .title = QStringLiteral("Cached Game"),
+        .path = root.filePath("bottles/a"),
+    });
+    partialModel.applyScan(initial);
+    QCOMPARE(partialModel.rowCount(), 1);
+
+    LauncherScanResult partialScan;
+    partialScan.roots = initial.roots;
+    partialScan.partial = true;
+    partialScan.games.append(LauncherGameRecord{
+        .gameId = QStringLiteral("bottles:native:g:b"),
+        .title = QStringLiteral("New Game"),
+        .path = root.filePath("bottles/b"),
+    });
+    partialModel.applyScan(partialScan);
+    QCOMPARE(partialModel.rowCount(), 2);
+
+    const ConsoleDefinition* n3ds = ConsoleCatalog::find(QStringLiteral("3DS"));
+    QVERIFY(n3ds != nullptr);
+    QCOMPARE(n3ds->id, QStringLiteral("3ds"));
+    QVERIFY(n3ds->standaloneExecutables.contains(QStringLiteral("azahar")));
+    QVERIFY(n3ds->standaloneExecutables.contains(QStringLiteral("citra")));
+    const ConsoleDefinition* ogXbox = ConsoleCatalog::find(QStringLiteral("Xbox"));
+    QVERIFY(ogXbox != nullptr);
+    QVERIFY(ogXbox->standaloneExecutables.contains(QStringLiteral("xemu")));
+    QVERIFY(!ogXbox->dedicatedSource);
+  }
 }

@@ -1,9 +1,9 @@
 {
   "romExtensions": [
-    "7z", "app", "bin", "ccd", "chd", "ciso", "cue", "dsk", "dol", "dmg", "elf", "fds",
-    "gb", "gba", "gbc", "gcm", "gdi", "img", "iso", "lha", "m3u", "md", "n64", "nds",
-    "nes", "nro", "nso", "nsp", "nsz", "nup", "pbp", "rpx", "rvz", "sfc", "smc", "swc", "wad",
-    "wbfs", "wua", "wud", "wux", "xci", "xcz", "xex", "z64", "zar", "zip"
+    "3ds", "7z", "app", "bin", "ccd", "cci", "chd", "ciso", "cue", "cxi", "dsk", "dol", "dmg",
+    "elf", "fds", "gb", "gba", "gbc", "gcm", "gdi", "img", "iso", "lha", "m3u", "md", "n64",
+    "nds", "nes", "nro", "nso", "nsp", "nsz", "nup", "pbp", "rpx", "rvz", "sfc", "smc", "swc",
+    "wad", "wbfs", "wua", "wud", "wux", "xci", "xcz", "xex", "xiso", "z64", "zar", "zip"
   ],
   "emulators": [
     { "name": "RetroArch", "binaries": ["retroarch", "RetroArch"], "rescanSource": "RetroArch" },
@@ -16,8 +16,11 @@
     { "name": "shadPS4", "binaries": ["shadps4", "Shadps4", "shadPS4"] },
     { "name": "melonDS", "binaries": ["melonDS", "melonds"], "rescanSource": "melonDS" },
     { "name": "mGBA", "binaries": ["mgba", "mGBA", "mgba-qt"] },
+    { "name": "DuckStation", "binaries": ["duckstation", "duckstation-qt", "duckstation-nogui"] },
+    { "name": "Azahar", "binaries": ["azahar", "azahar-qt", "citra", "citra-qt"] },
     { "name": "PPSSPP", "binaries": ["PPSSPPSDL", "ppsspp", "PPSSPP", "ppsspp-qt"], "rescanSource": "PPSSPP" },
     { "name": "RPCS3", "binaries": ["rpcs3", "RPCS3"], "executablePaths": ["/opt/rpcs3/AppRun.wrapped", "/opt/rpcs3/AppRun"], "rescanSource": "RPCS3" },
+    { "name": "ScummVM", "binaries": ["scummvm"], "rescanSource": "ScummVM" },
     { "name": "xemu", "binaries": ["xemu"] },
     { "name": "Xenia", "binaries": ["xenia_canary", "xenia-canary", "xenia_canary_linux", "xenia_canary_linux.AppImage", "xenia"] }
   ]
