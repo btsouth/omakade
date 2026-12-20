@@ -1160,7 +1160,7 @@ import "Counts.js" as Counts
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: "Recording covers emulators and installed Steam games. It runs separately from Omakade and continues when this window closes. Imported and recorded totals are reconciled: recorded time is added when the emulator's own counter cannot already include it, and a session that counter later counts is not counted twice. A Steam game keeps Steam's own total, and its recorded sessions add the dates Stats and Play History use. Switching recording off keeps your history and displays imported time. Pause when unfocused stops billing time while the game window is behind other work; it is off by default, since a game left running on purpose still counts as play. Discord status publishes the game you are playing as Rich Presence; it is off by default and sends only the game name and its source."
+                    text: "Recording covers emulators, installed Steam games, and supported desktop launchers. It runs separately from Omakade and continues when this window closes. Imported and recorded totals are reconciled: recorded time is added when the emulator's own counter cannot already include it, and a session that counter later counts is not counted twice. A Steam game keeps Steam's own total, and its recorded sessions add the dates Stats and Play History use. Switching recording off keeps your history and displays imported time. Pause when unfocused stops billing time while the game window is behind other work; it is off by default, since a game left running on purpose still counts as play. Discord status publishes the game you are playing as Rich Presence; it is off by default and sends only the game name and its source."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
@@ -2144,7 +2144,7 @@ import "Counts.js" as Counts
                            : Preferences.askAgentName !== ""
                              ? "Default Omarchy agent (" + Preferences.askAgentName + ") is not supported yet. Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent."
                              : "Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent to enable Ask.")
-                          + " Sends a screenshot of your game window, its title, unlocked achievements, playtime, and your game note when you ask; local file and shell access stay off, and screenshots are deleted automatically."
+                          + " Sends a screenshot of your verified game window, its title, unlocked achievements, and playtime to your agent's provider under your own account when you ask; personal notes and window titles are not sent, local file and shell access stay off, and screenshots are deleted automatically."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
@@ -2508,7 +2508,7 @@ import "Counts.js" as Counts
                     objectName: "highlightRequirement"
                     Layout.fillWidth: true
                     visible: !Preferences.highlightRecorderInstalled
-                    text: "Highlights need gpu-screen-recorder. Install it from Gaming Setup or with sudo pacman -S gpu-screen-recorder."
+                    text: "Highlights need gpu-screen-recorder. Install it with: sudo pacman -S gpu-screen-recorder"
                     color: Theme.brightForeground
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.label * settingsPanel.uiScale

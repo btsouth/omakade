@@ -132,6 +132,6 @@ BarWidget {
   MouseArea {
     anchors.fill: parent
     cursorShape: root.active ? Qt.PointingHandCursor : Qt.ArrowCursor
-    onClicked: if (root.active) Quickshell.execDetached(["omakade", "--guide"])
+    onClicked: if (root.active) Quickshell.execDetached(["omakade", "--guide-toggle"])
   }
 }

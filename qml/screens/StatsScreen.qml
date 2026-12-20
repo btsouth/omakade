@@ -1199,6 +1199,8 @@ FocusScope {
                         Accessible.name: "Turn on play session recording"
                         onClicked: {
                             Preferences.trackPlaySessions = true
+                            if (!!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning)
+                                SessionRecorderStatus.startService()
                             // This button goes away with the state it fixed, so focus moves back
                             // to the view selector instead of being lost.
                             root.selectView(root.currentView)

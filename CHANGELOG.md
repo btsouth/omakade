@@ -14,7 +14,7 @@ A major release focused on making gaming on Omarchy feel complete out of the box
 
 - Added full Achievements and read-only Notes views inside the in-game guide, plus full-width cards and clickable Back controls for mouse and touch use.
 - Added a System view inside the guide for live power profile switching, night light toggling, and display brightness control without leaving the game.
-- Added an opt-in Ask AI helper (**What now?** and **Look it up**) powered by your local Claude Code or Codex CLI. Ask is off by default, requires a verified active game window with no overlapping mapped windows on the same workspace, isolates the CLI environment and tool policy, and deletes screenshots automatically.
+- Added an opt-in Ask AI helper (**What now?** and **Look it up**) powered by your local Claude Code or Codex CLI. Ask is off by default, sends a verified game-window screenshot (up to 1600 px) with game title, unlocked achievements, and playtime (never personal notes or window titles), isolates the CLI environment and tool policy, and deletes screenshots automatically.
 - Added an opt-in Omarchy shell bar widget that stays hidden and spawns zero background processes when idle, and displays a compact game or recording pill while playing.
 
 ### System Game Mode and Pro Gamescope

@@ -38,17 +38,22 @@ public:
   struct Game {
     qint64 pid = 0;
     qint64 procStart = -1;
+    QString source;
+    QString appId;
     QString title;
     QString platform;
-    QString windowTitle;
     int totalPlaytimeMinutes = 0;
+    int recordedPlaytimeMinutes = 0;
     int sessionMinutes = 0;
     int achievementsUnlocked = 0;
     int achievementsTotal = 0;
     QStringList recentAchievements;
-    QString note;
     [[nodiscard]] bool sameProcess(const Game& other) const {
       return pid == other.pid && procStart == other.procStart;
+    }
+    [[nodiscard]] bool sameIdentity(const Game& other) const {
+      return sameProcess(other) && source == other.source && appId == other.appId &&
+             title == other.title;
     }
     [[nodiscard]] QString formattedContext() const;
   };

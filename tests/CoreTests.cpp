@@ -447,6 +447,25 @@ void CoreTests::playedTimesRefilterOnlyRecentAndOnceABatch() {
   QCOMPARE(library.rowCount(), 50);
   QCOMPARE(appId(0), QStringLiteral("game-0"));
   QCOMPARE(appId(49), QStringLiteral("game-11"));
+
+  // Incremental row insertion/removal on a PC-only library (no console portals) must still
+  // refresh the 50-game Recent cutoff accurately.
+  auto* inserted = new QStandardItem(QStringLiteral("Game 60"));
+  inserted->setData(QStringLiteral("Game 60"), GameRoles::Title);
+  inserted->setData(QStringLiteral("Steam"), GameRoles::Source);
+  inserted->setData(QStringLiteral("game-60"), GameRoles::AppId);
+  inserted->setData(true, GameRoles::Installed);
+  inserted->setData(true, GameRoles::Recent);
+  inserted->setData(qint64(9500), GameRoles::LastPlayed);
+  games.appendRow(inserted);
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("game-60"));
+  QCOMPARE(appId(49), QStringLiteral("game-12"));
+
+  games.removeRow(games.rowCount() - 1);
+  QCOMPARE(library.rowCount(), 50);
+  QCOMPARE(appId(0), QStringLiteral("game-0"));
+  QCOMPARE(appId(49), QStringLiteral("game-11"));
 }
 
 void CoreTests::changingSourceLeavesConsoleDrillIn() {

@@ -432,7 +432,7 @@ void startDetailsDirection(Harness&, AppContext& app) {
           return;
         }
         ProcessSnapshot runningSteam;
-        runningSteam.pid = 4242;
+        runningSteam.pid = qMax<qint64>(900000, QCoreApplication::applicationPid() + 10000);
         runningSteam.procStart = 424200;
         runningSteam.comm = QStringLiteral("game");
         runningSteam.exePath = QStringLiteral("/fixtures/steamapps/common/steam-game/bin/game");

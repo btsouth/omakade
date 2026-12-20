@@ -129,13 +129,15 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
   clearSelection();
   m_searchCache.clear();
   auto hadConsoleCardsBefore = std::make_shared<bool>(hasConsoleCards());
+  auto previousRecentCutoff = std::make_shared<qint64>(m_recentCutoff);
   if (source != nullptr) {
     // Update cached search keys and system counts BEFORE QSortFilterProxyModel handles the
     // source signal so filterAcceptsRow sees current counts during Qt's own modelReset /
     // rowsInserted / rowsRemoved pass, without emitting a redundant layoutChanged() on top of
     // modelReset (which leaves orphaned ghost delegates in Qt 6 GridView).
-    const auto prepareForSourceChange = [this, hadConsoleCardsBefore] {
+    const auto prepareForSourceChange = [this, hadConsoleCardsBefore, previousRecentCutoff] {
       *hadConsoleCardsBefore = hasConsoleCards();
+      *previousRecentCutoff = m_recentCutoff;
       m_searchCache.clear();
       recountSystems();
     };
@@ -159,12 +161,12 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
   }
   QSortFilterProxyModel::setSourceModel(source);
   if (source != nullptr) {
-    const auto syncAfterSourceChange = [this, hadConsoleCardsBefore](bool rowsDelta) {
+    const auto syncAfterSourceChange = [this, hadConsoleCardsBefore, previousRecentCutoff](bool rowsDelta) {
       const bool hadConsoleCards = *hadConsoleCardsBefore;
       refreshLibrarySources();
-      recountSystems();
       emit metadataOptionsChanged();
-      if (rowsDelta && (!m_portalSystems.isEmpty() || hadConsoleCards != hasConsoleCards())) {
+      if (rowsDelta && (!m_portalSystems.isEmpty() || hadConsoleCards != hasConsoleCards() ||
+                        (m_mode == Mode::Recent && m_recentCutoff != *previousRecentCutoff))) {
         refreshFilteredRows();
       }
       if (m_sortMode == SortMode::Size) {

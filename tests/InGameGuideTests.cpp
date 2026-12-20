@@ -17,8 +17,10 @@
 #include <QJSEngine>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QSettings>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QStandardPaths>
 #include <QtTest>
 #include <csignal>
 #include <linux/input.h>
@@ -1077,6 +1079,13 @@ void InGameGuideTests::pluginReloadsWhenItsFilesChange() {
   QVERIFY(config.open(QIODevice::WriteOnly)); config.write(R"({"plugins":[{"id":"omakade.guide"}]})"); config.close();
   QVERIFY(GuidePlugin::ensure(enabled.paths));
   QCOMPARE(enabled.calls(), (QStringList{"shell ping", "restart"}));
+  // If a file-change reload is deferred because the desktop is not calm, ensure() returns false
+  // so ResidentGuide keeps retrying until the shell actually restarts.
+  QFile qml2(enabled.paths.bundledDir + "/Guide.qml");
+  QVERIFY(qml2.open(QIODevice::WriteOnly)); qml2.write("// upgraded v2\n"); qml2.close();
+  QVERIFY(!GuidePlugin::ensure(enabled.paths, nullptr, QProcessEnvironment::systemEnvironment(), [] { return false; }));
+  QVERIFY(GuidePlugin::ensure(enabled.paths, nullptr, QProcessEnvironment::systemEnvironment(), [] { return true; }));
+  QVERIFY(GuidePlugin::ensure(enabled.paths, nullptr, QProcessEnvironment::systemEnvironment(), [] { return false; }));
 }
 
 void InGameGuideTests::pluginKeepsUserCopyAndWaitsForShell() {
@@ -1454,17 +1463,41 @@ void InGameGuideTests::barWidgetShellLayoutOptIn() {
   QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, false));
   QVERIFY(!GuidePlugin::barWidgetEnabled(paths));
   QVERIFY(GuidePlugin::usable(paths));
+
+  // Fresh automatic GuidePlugin::ensure() keeps the bar widget opt-in even when Omarchy's
+  // enablePlugin places dual overlay+bar-widget plugins into bar.layout.centerEnd.
+  PluginFixture autoEnable;
+  autoEnable.fakeShell("ok", false);
+  {
+    QFile script(autoEnable.paths.shellProgram);
+    QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    const QString body =
+        "#!/bin/sh\n"
+        "[ \"$2\" = enablePlugin ] && echo '{\"plugins\":[],\"bar\":{\"layout\":{\"centerEnd\":[{\"id\":\"omakade.guide\"}]}}}' > '"
+        + autoEnable.paths.shellConfig + "'\n"
+        "echo ok\n";
+    script.write(body.toUtf8());
+  }
+  QFile::setPermissions(autoEnable.paths.shellProgram,
+                        QFile::permissions(autoEnable.paths.shellProgram) | QFile::ExeOwner);
+  QVERIFY(GuidePlugin::ensure(autoEnable.paths));
+  QVERIFY(GuidePlugin::usable(autoEnable.paths));
+  QVERIFY(!GuidePlugin::barWidgetEnabled(autoEnable.paths));
 }
 
 void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
-  // Isolate QSettings so preferences do not touch the host user config.
+  // Isolate QSettings so preferences never touch the host user config.
   QTemporaryDir configHome;
   QVERIFY(configHome.isValid());
   const QByteArray prevConfig = qgetenv("XDG_CONFIG_HOME");
   qputenv("XDG_CONFIG_HOME", configHome.path().toUtf8());
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configHome.path());
   const auto restoreConfig = qScopeGuard([prevConfig] {
     if (prevConfig.isEmpty()) qunsetenv("XDG_CONFIG_HOME");
     else qputenv("XDG_CONFIG_HOME", prevConfig);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                       prevConfig.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                                            : QString::fromUtf8(prevConfig));
   });
 
   // IGDB MMO game mode, multiplayer-only without single player, Battle.net, and cached MMO summary
@@ -1479,18 +1512,28 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
   QVERIFY(InGameGuide::isOnlineGame(
       {{"source", "Steam"}, {"path", "1284210"}},
       {{"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}}));
-  // Singleplayer games that merely mention an optional multiplayer mode still pause by default.
+  QVERIFY(InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "39210"}},
+      {{"summary", "Final Fantasy XIV is an MMORPG set in Eorzea."}}));
+  // Singleplayer games that merely mention an optional multiplayer mode or are set in a fictional
+  // MMORPG still pause by default.
   QVERIFY(!InGameGuide::isOnlineGame(
       {{"source", "Steam"}, {"path", "2988580"}},
       {{"gameModes", QStringList{"Single player", "Multiplayer"}},
        {"summary", "Plus, the Red Light Raid online multiplayer mode lets you join forces with friends."}}));
   QVERIFY(!InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "368340"}},
+      {{"summary", "CrossCode is a retro-inspired 2D Action RPG set in a fictional MMORPG."}}));
+  QVERIFY(!InGameGuide::isOnlineGame(
       {{"source", "Steam"}, {"path", "1091500"}},
       {{"summary", "Cyberpunk 2077 is an open-world action-adventure game set in Night City."}}));
 
-  // Verify setSnapshot defaults pauseWhileOpen=false for an online MMO and toggle-pause persists.
+  // Verify setSnapshot defaults pauseWhileOpen=false for an online MMO, updates when online
+  // metadata arrives on a subsequent snapshot for the same game, and toggle-pause persists.
   InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
   const QVariantMap gw2Session{{"source", "Steam"}, {"path", "1284210"}, {"pid", 1001}, {"procStart", 500}};
+  guide.setSnapshot(gw2Session, {{"title", "Guild Wars 2"}}, QStringLiteral("DP-2"), {});
+  QVERIFY(guide.m_pauseWhileOpen);
   const QVariantMap gw2Meta{
       {"title", "Guild Wars 2"},
       {"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}};
@@ -1508,11 +1551,42 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
   guide.m_opened = true;
   guide.message({{"action", "toggle-pause"}, {"value", false}});
   QVERIFY(!guide.m_pauseWhileOpen);
+  // Attempting to re-enable pause when the process is not alive must fail without persisting true.
+  guide.message({{"action", "toggle-pause"}, {"value", true}});
+  QVERIFY(!guide.m_pauseWhileOpen);
   guide.m_opened = false;
 
   InGameGuide secondGuide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
   secondGuide.setSnapshot(spSession, spMeta, QStringLiteral("DP-2"), {});
   QVERIFY(!secondGuide.m_pauseWhileOpen);
+
+  // Personal notes loaded for the guide's Notes tab stay strictly scoped to (source, runner, app_id).
+  const QString noteDbPath = configHome.filePath(QStringLiteral("notes.sqlite3"));
+  {
+    const QString conn = QStringLiteral("omakade-note-scope-test");
+    {
+      auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+      db.setDatabaseName(noteDbPath);
+      QVERIFY(db.open());
+      QSqlQuery q(db);
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE game_notes (source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, "
+          "note TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source, runner, app_id))")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO game_notes VALUES('Heroic', 'legendary', '42', 'Heroic secret note', 100)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO game_notes VALUES('Heroic', 'gog', '42', 'GOG runner note', 200)")));
+    }
+    QSqlDatabase::removeDatabase(conn);
+  }
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Steam"), {}, QStringLiteral("42"), noteDbPath),
+           QString());
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Heroic"), QStringLiteral("legendary"),
+                                    QStringLiteral("42"), noteDbPath),
+           QStringLiteral("Heroic secret note"));
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Heroic"), QStringLiteral("gog"),
+                                    QStringLiteral("42"), noteDbPath),
+           QStringLiteral("GOG runner note"));
 }
 
 QTEST_GUILESS_MAIN(InGameGuideTests)

@@ -42,6 +42,28 @@ void writeEnabledMarker() {
   const auto marker = enabledMarker();
   if (QDir().mkpath(QFileInfo(marker).path())) { QFile file(marker); if (file.open(QIODevice::WriteOnly)) file.close(); }
 }
+
+bool runningSessiondHasDeletedBinary() {
+  const auto uid = static_cast<uint>(::geteuid());
+  QDir proc(QStringLiteral("/proc"));
+  for (const QString& entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    bool ok = false;
+    if (entry.toLongLong(&ok) <= 0 || !ok) continue;
+    const QString base = QStringLiteral("/proc/") + entry;
+    if (QFileInfo(base).ownerId() != uid) continue;
+    QFile comm(base + QStringLiteral("/comm"));
+    if (!comm.open(QIODevice::ReadOnly)) continue;
+    if (comm.readAll().trimmed() != "omakade-sessiond") continue;
+    char target[4096];
+    const ssize_t len =
+        ::readlink((base + QStringLiteral("/exe")).toUtf8().constData(), target, sizeof(target) - 1);
+    if (len > 0) {
+      target[len] = '\0';
+      if (QByteArrayView(target, len).endsWith(" (deleted)")) return true;
+    }
+  }
+  return false;
+}
 } // namespace
 
 // The package does not start the service for every account. Enable it once for the user
@@ -62,7 +84,9 @@ void GuideClient::enableResidentOnce(QObject* owner, std::function<void()> done)
 void GuideClient::setUpRecorder(QObject* owner, bool recording, std::function<void()> done) {
   enableResidentOnce(owner, [owner, recording, done] {
     if (!recording) { if (done) done(); return; }
-    runSystemctl(owner, {"start", "omakade-sessiond.service"}, [done](bool, const QByteArray&) { if (done) done(); });
+    const QString action = runningSessiondHasDeletedBinary() ? QStringLiteral("try-restart")
+                                                             : QStringLiteral("start");
+    runSystemctl(owner, {action, "omakade-sessiond.service"}, [done](bool, const QByteArray&) { if (done) done(); });
   });
 }
 
@@ -78,10 +102,13 @@ void GuideClient::ensureResident(QObject* owner, std::function<void()> done) {
       runSystemctl(owner, arguments, std::move(cb));
     };
     const auto start = [run, result, reply, finish] {
+      const bool binaryReplaced = runningSessiondHasDeletedBinary();
       const bool versionMismatch =
-          result == "handled" && reply.value("version").toString() != QStringLiteral(OMAKADE_VERSION);
+          binaryReplaced ||
+          (result == "handled" && reply.value("version").toString() != QStringLiteral(OMAKADE_VERSION));
       if (result == "handled" && reply.contains("ready") && !versionMismatch) { finish(); return; }
-      const bool oldProtocol = result == "handled" && (!reply.contains("ready") || versionMismatch);
+      const bool oldProtocol =
+          binaryReplaced || (result == "handled" && (!reply.contains("ready") || versionMismatch));
       run({"is-active", "--quiet", "omakade-sessiond.service"}, [run, oldProtocol, finish](bool active, const QByteArray&) {
         const auto launch = [run, finish](const QString& action) {
           run({action, "omakade-sessiond.service"}, [finish](bool, const QByteArray&) { finish(); });

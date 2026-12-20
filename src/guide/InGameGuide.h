@@ -141,11 +141,15 @@ private:
   };
   QString m_achievementDatabase;
   static AchievementSnapshot achievementSnapshot(const QString& appId, const QString& path);
-  static QString gameNoteFor(const QString& source, const QString& appId, const QString& path);
+  static QString gameNoteFor(const QString& source, const QString& runner, const QString& appId,
+                             const QString& path);
   static QJsonArray achievementItems(const QString& appId, const QString& path);
   GameModeWindow gameWindow(const QVariantMap& session) const;
   int m_testPadWriter = -1;
   QPointer<QProcess> m_guard;
+  QPointer<QProcess> m_stoppingGuard;
+  bool m_pendingPause = false;
+  bool m_persistPauseOnSuccess = false;
   QString m_anrToken;
   QJsonArray m_guardPins;
   QElapsedTimer m_summonClock;

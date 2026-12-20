@@ -269,7 +269,7 @@ bool InGameGuide::isOnlineGame(const QVariantMap& session, const QVariantMap& me
   // Fallback for cached IGDB payloads predating gameModes: match only explicit online-RPG/MMO descriptions.
   if (modes.isEmpty()) {
     static const QRegularExpression onlineSummary(
-        QStringLiteral(R"(\b(?:mmorpg|massively multiplayer|is an? (?:free-to-play )?online (?:role-playing|action|multiplayer|rpg|shooter|game))\b)"),
+        QStringLiteral(R"(\bis an? (?:free-to-play )?(?:mmorpg|massively multiplayer(?:\s+online)?|online (?:role-playing|action|multiplayer|rpg|shooter|game))\b)"),
         QRegularExpression::CaseInsensitiveOption);
     if (onlineSummary.match(metadata.value("summary").toString()).hasMatch()) return true;
   }
@@ -290,12 +290,19 @@ void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& met
   m_session = session; m_metadata = nextMetadata; m_output = output; m_window = window;
   if (changedGame) {
     stopGuard();
-    const bool online = isOnlineGame(session, metadata);
+    const bool online = isOnlineGame(session, nextMetadata);
     QSettings preferences("Omakade", "Omakade");
     m_pauseWhileOpen = preferences.value("guide/pause/" + preferenceKey(session), !online).toBool();
     m_retroArchCombo = RetroArchHome::menuCombo(session.value("pid").toLongLong());
     // A window session has no process to pause: it may be the user's own browser.
     if (WindowSession::isWindowSession(session)) { m_pauseWhileOpen = false; m_retroArchCombo.clear(); }
+  } else if (!WindowSession::isWindowSession(session) && !session.isEmpty()) {
+    // Re-evaluate auto-pause if game metadata arrives after initial detection and the user has
+    // not saved an explicit per-game preference yet.
+    QSettings preferences("Omakade", "Omakade");
+    if (!preferences.contains("guide/pause/" + preferenceKey(session))) {
+      m_pauseWhileOpen = !isOnlineGame(session, nextMetadata);
+    }
   }
   cacheAchievements();
   if (m_enabled && changedGame) {
@@ -381,8 +388,9 @@ QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& pa
   return achievementSnapshot(appId, path).items;
 }
 
-QString InGameGuide::gameNoteFor(const QString& source, const QString& appId, const QString& path) {
-  if (appId.isEmpty() || path.isEmpty() || !QFileInfo::exists(path)) return {};
+QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
+                                 const QString& appId, const QString& path) {
+  if (source.isEmpty() || appId.isEmpty() || path.isEmpty() || !QFileInfo::exists(path)) return {};
   const auto connection = QStringLiteral("omakade-guide-note-") + QUuid::createUuid().toString();
   const auto cleanup = qScopeGuard([connection] { QSqlDatabase::removeDatabase(connection); });
   {
@@ -393,17 +401,20 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& appId, co
     database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=200"));
     if (!database.isOpen() && !database.open()) return {};
     QSqlQuery query(database);
-    if (!source.isEmpty()) {
+    query.prepare(QStringLiteral(
+        "SELECT note FROM game_notes WHERE source = ? AND runner = ? AND app_id = ? AND note != '' LIMIT 1"));
+    query.addBindValue(source);
+    query.addBindValue(runner);
+    query.addBindValue(appId);
+    if (query.exec() && query.next()) return query.value(0).toString();
+    if (runner.isEmpty()) {
       query.prepare(QStringLiteral(
-          "SELECT note FROM game_notes WHERE source = ? AND app_id = ? AND note != '' LIMIT 1"));
+          "SELECT note FROM game_notes WHERE source = ? AND app_id = ? AND note != '' "
+          "ORDER BY updated_at DESC LIMIT 1"));
       query.addBindValue(source);
       query.addBindValue(appId);
       if (query.exec() && query.next()) return query.value(0).toString();
     }
-    query.prepare(QStringLiteral(
-        "SELECT note FROM game_notes WHERE app_id = ? AND note != '' LIMIT 1"));
-    query.addBindValue(appId);
-    if (query.exec() && query.next()) return query.value(0).toString();
   }
   return {};
 }
@@ -438,10 +449,11 @@ void InGameGuide::invalidateAchievements() {
 void InGameGuide::cacheAchievements() {
   const auto id = achievementKey(m_session.value("source").toString(), m_metadata);
   const auto source = m_session.value("source").toString();
+  const auto runner = m_metadata.value("runner", m_session.value("runner")).toString();
   const auto noteAppId = m_metadata.value("appId").toString().isEmpty()
                              ? m_session.value("path").toString()
                              : m_metadata.value("appId").toString();
-  const auto noteKey = source + QChar::Null + noteAppId;
+  const auto noteKey = source + QChar::Null + runner + QChar::Null + noteAppId;
   const auto stamp = achievementDatabaseStamp(m_achievementDatabase);
   if (id == m_achievementKey && noteKey == m_noteKey && stamp == m_achievementStamp) return;
   const bool gameChanged = id != m_achievementKey || noteKey != m_noteKey;
@@ -471,8 +483,8 @@ void InGameGuide::cacheAchievements() {
     }
     watcher->deleteLater();
   });
-  watcher->setFuture(QtConcurrent::run([id, source, noteAppId, path = m_achievementDatabase] {
-    return GuideDbSnap{achievementSnapshot(id, path), gameNoteFor(source, noteAppId, path)};
+  watcher->setFuture(QtConcurrent::run([id, source, runner, noteAppId, path = m_achievementDatabase] {
+    return GuideDbSnap{achievementSnapshot(id, path), gameNoteFor(source, runner, noteAppId, path)};
   }));
 }
 
@@ -535,15 +547,25 @@ bool InGameGuide::setPaused(bool paused) {
   if (WindowSession::isWindowSession(m_session)) return false;
   const auto pid = m_session.value("pid").toLongLong(), start = m_session.value("procStart").toLongLong();
   if (start <= 0 || !ProcFs::processAlive(pid, start)) return false;
+  // Wait for any previous stopping guard to finish its exit SIGCONT before starting a new guard.
+  if (m_stoppingGuard && m_stoppingGuard->state() != QProcess::NotRunning) {
+    m_pendingPause = true;
+    return true;
+  }
+  m_pendingPause = false;
   auto* guard = new QProcess(this); m_guard = guard; m_guardPins = {};
   m_anrToken = QUuid::createUuid().toString(QUuid::Id128);
   guard->setProcessEnvironment(m_environment);
   auto pending = std::make_shared<QByteArray>();
   const auto failed = [this, guard] {
     if (m_guard != guard) return;
+    const bool notifyFailure = m_persistPauseOnSuccess;
     stopGuard(); m_pauseWhileOpen = false;
     qWarning("Guide: pause unavailable; the game remains running.");
-    if (m_opened) send({{"type", "update"}, {"payload", payload()}});
+    if (m_opened) {
+      send({{"type", "update"}, {"payload", payload()}});
+      if (notifyFailure) toast("Could not pause this game", "It stays running while the guide is open");
+    }
   };
   connect(guard, &QProcess::started, this, [this, guard, pid, start, token = m_anrToken] {
     if (m_guard != guard) { guard->closeWriteChannel(); return; }
@@ -562,6 +584,11 @@ bool InGameGuide::setPaused(bool paused) {
       } else if (reply.contains("ok")) {
         if (!reply.value("ok").toBool()) { failed(); return; }
         m_paused = true;
+        if (std::exchange(m_persistPauseOnSuccess, false) && !m_session.isEmpty()) {
+          QSettings preferences("Omakade", "Omakade");
+          preferences.setValue("guide/pause/" + preferenceKey(m_session), true);
+          preferences.sync();
+        }
         qInfo("Guide timing: paused elapsed_ms=%lld", m_summonClock.isValid() ? m_summonClock.elapsed() : 0);
         if (m_opened) send({{"type", "update"}, {"payload", payload()}});
       }
@@ -581,6 +608,8 @@ bool InGameGuide::setPaused(bool paused) {
 
 void InGameGuide::stopGuard() {
   m_paused = false;
+  m_pendingPause = false;
+  m_persistPauseOnSuccess = false;
   m_resumeTree.signal(SIGCONT); m_resumeTree.clear(); m_guardPins = {};
   auto* guard = m_guard.data(); m_guard = nullptr;
   const auto token = std::exchange(m_anrToken, {});
@@ -589,9 +618,22 @@ void InGameGuide::stopGuard() {
   };
   // The fallback must follow guard exit. Releasing while it can still acquire
   // leaves a token behind if the shutdown deadline kills the guard afterwards.
-  if (guard && guard->state() != QProcess::NotRunning)
-    connect(guard, &QProcess::finished, guard, [release] { release(); });
-  else release();
+  if (guard && guard->state() != QProcess::NotRunning) {
+    m_stoppingGuard = guard;
+    connect(guard, &QProcess::finished, this, [this, guard, release] {
+      release();
+      if (m_stoppingGuard == guard) m_stoppingGuard = nullptr;
+      if (m_pendingPause && m_opened && m_pauseWhileOpen && !m_session.isEmpty()) {
+        m_pendingPause = false;
+        if (!setPaused(true)) {
+          m_pauseWhileOpen = false;
+          m_persistPauseOnSuccess = false;
+          send({{"type", "update"}, {"payload", payload()}});
+          toast("Could not pause this game", "It stays running while the guide is open");
+        }
+      }
+    });
+  } else release();
   if (!guard) return;
   // EOF cancels pending pin handshakes and resumes any processes the guard owns.
   guard->closeWriteChannel();
@@ -703,7 +745,12 @@ void InGameGuide::restoreWindow(std::function<void(bool)> done) {
                     .value("address").toString() == window.address;
     } else for (const auto& value : clients) {
       const auto client = value.toObject();
-      if (client.value("pid").toInteger() == game.value("pid").toLongLong() && client.value("address").toString() == window.address) matches = true;
+      const qint64 clientPid = client.value("pid").toInteger();
+      const qint64 gamePid = game.value("pid").toLongLong();
+      const qint64 windowPid = game.value("windowPid", gamePid).toLongLong();
+      if ((clientPid == gamePid || (windowPid > 0 && clientPid == windowPid)) &&
+          client.value("address").toString() == window.address)
+        matches = true;
     }
     if (!matches || !HyprlandEval::validAddress(window.address)) return false;
     QProcess focus; focus.setProcessEnvironment(environment);
@@ -806,13 +853,19 @@ void InGameGuide::message(const QJsonObject& data) {
   } else if (action == "toggle-pause" && m_opened && !m_session.isEmpty() &&
              !WindowSession::isWindowSession(m_session)) {
     const bool wantPause = data.value("value").toBool();
-    m_pauseWhileOpen = wantPause;
-    QSettings preferences("Omakade", "Omakade");
-    preferences.setValue("guide/pause/" + preferenceKey(m_session), wantPause);
-    preferences.sync();
     if (wantPause) {
-      if (!setPaused(true)) m_pauseWhileOpen = false;
+      m_pauseWhileOpen = true;
+      m_persistPauseOnSuccess = true;
+      if (!setPaused(true)) {
+        m_pauseWhileOpen = false;
+        m_persistPauseOnSuccess = false;
+        toast("Could not pause this game", "It stays running while the guide is open");
+      }
     } else {
+      m_pauseWhileOpen = false;
+      QSettings preferences("Omakade", "Omakade");
+      preferences.setValue("guide/pause/" + preferenceKey(m_session), false);
+      preferences.sync();
       stopGuard();
     }
     send({{"type", "update"}, {"payload", payload()}});

@@ -1,3 +1,4 @@
+import Quickshell
 import Quickshell.Wayland
 import qs.Ui
 
@@ -7,9 +8,9 @@ import qs.Ui
 OverlayWindow {
   property bool focusPrimed: false
   WlrLayershell.namespace: "omakade-guide"
-  // Prime with Exclusive on open so the guide grabs focus even from pointer-locked
-  // fullscreen games, then settle on OnDemand so other monitors remain clickable and typeable.
+  // Keep Exclusive on single-monitor setups; on multi-monitor desktops, prime with Exclusive
+  // briefly on open then settle on OnDemand so other monitors remain clickable and typeable.
   shownKeyboardFocus: shown
-    ? (focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
+    ? ((focusPrimed && Quickshell.screens.length > 1) ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
     : WlrKeyboardFocus.None
 }

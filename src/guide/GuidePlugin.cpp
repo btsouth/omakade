@@ -208,23 +208,26 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     QSaveFile loaded(loadedPath);
     if (loaded.open(QIODevice::WriteOnly) && loaded.write(current + '\n') > 0) loaded.commit();
   };
-  const auto reloadIfChanged = [&] {
+  const auto reloadIfChanged = [&]() -> bool {
     QFile loaded(loadedPath);
     const QByteArray recorded = loaded.open(QIODevice::ReadOnly) ? loaded.readAll().trimmed() : QByteArray{};
-    if (recorded == current) return;
+    if (recorded == current) return true;
     // Even a fresh enable can follow an earlier copy this shell still holds.
     if (shellReply(paths, {"shell", "ping"}, environment) == "ok" && (!calm || calm()) &&
-        restartShell(paths, environment))
+        restartShell(paths, environment)) {
       recordLoaded();
+      return true;
+    }
+    return false;
   };
   if (QFileInfo::exists(paths.markerPath)) {
     if (!usable(paths)) return false;
-    reloadIfChanged();
-    return true;
+    return reloadIfChanged();
   }
 
   // Enabled once. After that, `omarchy plugin disable omakade.guide` stays disabled.
-  bool enabled = usable(paths);
+  const bool wasUsable = usable(paths);
+  bool enabled = wasUsable;
   if (!enabled) {
     if (state->attempts >= 3) return false;
     // An unreachable shell is safe to retry: nothing has been reloaded.
@@ -246,12 +249,18 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     }
   }
   if (enabled) {
+    // Omarchy's enablePlugin automatically places dual overlay+bar-widget plugins into bar.layout.
+    // Keep the bar widget strictly opt-in on fresh automatic enable while keeping the overlay active
+    // in plugins[].
+    if (!wasUsable && barWidgetEnabled(paths)) {
+      setBarWidgetEnabled(paths, false);
+    }
     QDir().mkpath(QFileInfo(paths.markerPath).absolutePath());
     QFile marker(paths.markerPath);
     if (marker.open(QIODevice::WriteOnly)) marker.write("1\n");
-    reloadIfChanged();
+    return reloadIfChanged();
   }
-  return enabled;
+  return false;
 }
 
 void ensureAsync(const Paths& paths, QObject* owner, std::function<void(bool)> done,

@@ -349,6 +349,32 @@ class PackageLayoutTests(unittest.TestCase):
             )
         )
 
+        # Race cases between activewindow snapshot and latest clients list must always fail closed:
+        # 1. Game closed between activewindow and clients; only tiled app remains.
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [bg_tiled])
+        )
+        # 2. Game became hidden between activewindow and clients.
+        hidden_game = dict(fs_game, hidden=True)
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [hidden_game, bg_tiled])
+        )
+        # 3. Game resized/exited fullscreen between activewindow and clients.
+        shrunk_game = dict(fs_game, size=[400, 300], fullscreen=0)
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [shrunk_game, bg_tiled])
+        )
+        # 4. Another fullscreen application replaced the game on the same workspace.
+        other_fs = dict(bg_tiled, address="0xotherfs", pid=5555, at=[0, 0], size=[1920, 1080], fullscreen=2)
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [fs_game, other_fs])
+        )
+        # 5. Monitor with missing/empty activeWorkspace fails closed.
+        monitors_no_ws = [dict(monitors[0], activeWorkspace={}), monitors[1], monitors[2]]
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors_no_ws, [fs_game])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

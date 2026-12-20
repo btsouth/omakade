@@ -484,19 +484,25 @@ def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win
     if not mon_match:
         return None
     addr_lower = str(window_addr).lower()
-    target = win
-    if str(win.get('address', '')).lower() != addr_lower:
-        # If the user focused another window on the SAME monitor as the game, fail closed.
-        # If focus is on a DIFFERENT monitor (or empty while the guide overlay is open), look up
-        # the verified game window in clients and prove it is still on output's active workspace.
-        if win.get('address') and win.get('monitor') == mon_match.get('id'):
-            return None
-        target = None
-        for c in clients:
-            if isinstance(c, dict) and str(c.get('address', '')).lower() == addr_lower:
-                target = c
-                break
-        if target is None:
+    # Always resolve the target window from the latest clients list so a game that closed, hid,
+    # moved, resized, or was replaced after activewindow was queried can never be captured.
+    target = None
+    for c in clients:
+        if isinstance(c, dict) and str(c.get('address', '')).lower() == addr_lower:
+            target = c
+            break
+    if target is None:
+        return None
+    active_addr = str(win.get('address', '')).lower()
+    if active_addr and active_addr != addr_lower and win.get('monitor') == mon_match.get('id'):
+        # Another window is focused on the game's own monitor: fail closed.
+        return None
+    if active_addr == addr_lower:
+        # Reject inconsistent snapshots where the game moved, resized, hid, or changed fullscreen
+        # state between the activewindow query and the clients query.
+        if (win.get('at') != target.get('at') or win.get('size') != target.get('size')
+                or int(win.get('fullscreen', 0) or 0) != int(target.get('fullscreen', 0) or 0)
+                or win.get('monitor') != target.get('monitor')):
             return None
     try:
         if int(target.get('pid', 0)) != expected_win_pid:
@@ -509,7 +515,7 @@ def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win
         return None
     win_ws_tokens = _ws_tokens(target.get('workspace'))
     mon_active_tokens = _ws_tokens(mon_match.get('activeWorkspace'))
-    if mon_active_tokens and not (win_ws_tokens & mon_active_tokens):
+    if not mon_active_tokens or not (win_ws_tokens & mon_active_tokens):
         return None
     at = target.get('at')
     size = target.get('size')
@@ -569,7 +575,12 @@ def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win
             continue
         same_ws = bool(win_ws_tokens and (other_ws_tokens & win_ws_tokens))
         on_special = bool(other_ws_tokens & special_ws_tokens)
-        if is_fullscreen and same_ws and not on_special and not other.get('floating', False) and not other.get('pinned', False):
+        try:
+            other_fullscreen = int(other.get('fullscreen', 0) or 0) != 0
+        except (TypeError, ValueError):
+            other_fullscreen = bool(other.get('fullscreen'))
+        if (is_fullscreen and same_ws and not on_special and not other.get('floating', False)
+                and not other.get('pinned', False) and not other_fullscreen):
             continue
         oat = other.get('at')
         osize = other.get('size')
@@ -628,10 +639,16 @@ def ask_shot(output, scale, folder, window_addr='', window_pid=''):
     except (OSError, subprocess.SubprocessError):
         pass
     if path.is_file() and not path.is_symlink() and path.stat().st_size:
+        # Revalidate immediately after grim finishes and discard the capture if the game disappeared,
+        # moved, resized, or became covered during the capture window.
+        if verified_game_geometry(output, window_addr, pid_val) != geometry:
+            path.unlink(missing_ok=True)
+            return 1
         try:
             os.chmod(path, 0o600)
         except OSError:
-            pass
+            path.unlink(missing_ok=True)
+            return 1
         print(path)
         return 0
     path.unlink(missing_ok=True)

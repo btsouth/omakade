@@ -889,6 +889,9 @@ FocusScope {
             required property color accentEnd
             required property bool keyboardOnly
 
+            readonly property bool current: index >= 0 && gameStrip.currentIndex === index
+            visible: index >= 0
+
             width: 160 * root.uiScale
             height: gameStrip.height
             z: 1
@@ -925,8 +928,8 @@ FocusScope {
                 height: width * 1.5
                 radius: 10 * root.uiScale
                 clip: true
-                border.width: gameStrip.currentIndex === card.index ? 5 : 1
-                border.color: gameStrip.currentIndex === card.index
+                border.width: card.current ? 5 : 1
+                border.color: card.current
                               ? Theme.brightForeground : Qt.alpha(Theme.foreground, 0.16)
                 gradient: Gradient {
                     GradientStop { position: 0; color: card.accentStart }
@@ -1012,7 +1015,7 @@ FocusScope {
                 }
 
                 Rectangle {
-                    visible: gameStrip.currentIndex === card.index
+                    visible: card.current
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -1027,11 +1030,11 @@ FocusScope {
                 width: parent.width
                 text: card.title
                 textFormat: Text.PlainText
-                color: gameStrip.currentIndex === card.index
+                color: card.current
                        ? Theme.brightForeground : Theme.foreground
                 font.family: Theme.fontFamily
                 font.pixelSize: 14 * root.uiScale
-                font.weight: gameStrip.currentIndex === card.index ? Font.Bold : Font.Medium
+                font.weight: card.current ? Font.Bold : Font.Medium
                 elide: Text.ElideRight
             }
 
@@ -1040,13 +1043,15 @@ FocusScope {
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    gameStrip.currentIndex = card.index
-                    gameStrip.forceActiveFocus(Qt.MouseFocusReason)
+                    if (card.index >= 0) {
+                        gameStrip.currentIndex = card.index
+                        gameStrip.forceActiveFocus(Qt.MouseFocusReason)
+                    }
                 }
                 onDoubleClicked: if (card.index >= 0) root.gameActivated(card.index)
             }
 
-            opacity: gameStrip.currentIndex === card.index ? 1 : 0.58
+            opacity: card.current ? 1 : 0.58
             Behavior on opacity {
                 enabled: !Preferences.reducedMotion
                 NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
@@ -1145,7 +1150,8 @@ FocusScope {
             required property color accentEnd
             required property bool keyboardOnly
 
-            readonly property bool current: gameGrid.currentIndex === index
+            readonly property bool current: index >= 0 && gameGrid.currentIndex === index
+            visible: index >= 0
 
             width: 196 * gameGrid.coverScale * root.uiScale
             height: (258 * gameGrid.coverScale + 72) * root.uiScale

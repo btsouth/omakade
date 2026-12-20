@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QStandardPaths>
 
 #include <csignal>
@@ -90,49 +92,33 @@ AskService::Environment AskService::defaultEnvironment() {
 }
 
 QString AskService::Game::formattedContext() const {
-  QStringList parts;
+  QJsonObject obj;
   auto fmtMinutes = [](int mins) {
     if (mins >= 60) return QStringLiteral("%1h %2m").arg(mins / 60).arg(mins % 60);
     return QStringLiteral("%1m").arg(mins);
   };
-  if (totalPlaytimeMinutes > 0 && sessionMinutes > 0) {
-    parts << QStringLiteral("%1 total playtime (%2 this session)")
-                 .arg(fmtMinutes(totalPlaytimeMinutes), fmtMinutes(sessionMinutes));
-  } else if (totalPlaytimeMinutes > 0) {
-    parts << QStringLiteral("%1 total playtime").arg(fmtMinutes(totalPlaytimeMinutes));
-  } else if (sessionMinutes > 0) {
-    parts << QStringLiteral("%1 this session").arg(fmtMinutes(sessionMinutes));
-  }
+  if (totalPlaytimeMinutes > 0) obj.insert(QStringLiteral("totalPlaytime"), fmtMinutes(totalPlaytimeMinutes));
+  else if (recordedPlaytimeMinutes > 0)
+    obj.insert(QStringLiteral("recordedPlaytime"), fmtMinutes(recordedPlaytimeMinutes));
+  if (sessionMinutes > 0) obj.insert(QStringLiteral("sessionPlaytime"), fmtMinutes(sessionMinutes));
   if (achievementsTotal > 0) {
-    QString ach = QStringLiteral("%1/%2 achievements unlocked")
-                      .arg(achievementsUnlocked)
-                      .arg(achievementsTotal);
+    obj.insert(QStringLiteral("achievementsUnlocked"), achievementsUnlocked);
+    obj.insert(QStringLiteral("achievementsTotal"), achievementsTotal);
     if (!recentAchievements.isEmpty()) {
-      QStringList kept;
+      QJsonArray kept;
       int budget = 900;
       for (const QString& item : recentAchievements) {
         const QString clean = item.simplified().left(140);
         if (clean.isEmpty()) continue;
         if (kept.size() >= 10 || budget - clean.size() < 0) break;
-        kept << clean;
-        budget -= clean.size() + 2;
+        kept.append(clean);
+        budget -= clean.size() + 4;
       }
-      if (!kept.isEmpty()) {
-        ach += QStringLiteral(" (most recently unlocked: %1)").arg(kept.join(QStringLiteral("; ")));
-      }
+      if (!kept.isEmpty()) obj.insert(QStringLiteral("recentUnlockedAchievements"), kept);
     }
-    parts << ach;
   }
-  const QString wt = windowTitle.simplified().left(120);
-  if (!wt.isEmpty() && wt.compare(title.simplified(), Qt::CaseInsensitive) != 0) {
-    parts << QStringLiteral("Window title: \"%1\"").arg(wt);
-  }
-  const QString n = note.simplified().left(400);
-  if (!n.isEmpty()) {
-    parts << QStringLiteral("Player note: \"%1\"").arg(n);
-  }
-  if (parts.isEmpty()) return {};
-  return QStringLiteral("Player progression context: %1.").arg(parts.join(QStringLiteral(". ")));
+  if (obj.isEmpty()) return {};
+  return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 }
 
 AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariantMap& metadata) {
@@ -140,6 +126,9 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
   if (session.isEmpty()) return game;
   game.pid = session.value(QStringLiteral("pid")).toLongLong();
   game.procStart = session.value(QStringLiteral("procStart")).toLongLong();
+  game.source = session.value(QStringLiteral("source")).toString().trimmed();
+  game.appId = metadata.value(QStringLiteral("appId")).toString().trimmed();
+  if (game.appId.isEmpty()) game.appId = session.value(QStringLiteral("path")).toString().trimmed();
   game.title = metadata.value(QStringLiteral("title")).toString().trimmed();
   if (game.title.isEmpty()) game.title = session.value(QStringLiteral("name")).toString().trimmed();
   for (const auto& key : {QStringLiteral("platform"), QStringLiteral("system")}) {
@@ -149,15 +138,15 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
       break;
     }
   }
-  game.windowTitle = metadata.value(QStringLiteral("windowTitle")).toString().trimmed();
   const qint64 elapsedSec = session.value(QStringLiteral("elapsedSeconds")).toLongLong();
   if (elapsedSec > 0) game.sessionMinutes = static_cast<int>(elapsedSec / 60);
   const qint64 totalSec = metadata.value(QStringLiteral("playtimeSeconds")).toLongLong();
   if (totalSec > 0) game.totalPlaytimeMinutes = static_cast<int>(totalSec / 60);
+  const qint64 recordedSec = metadata.value(QStringLiteral("recordedPlaytimeSeconds")).toLongLong();
+  if (recordedSec > 0) game.recordedPlaytimeMinutes = static_cast<int>(recordedSec / 60);
   game.achievementsUnlocked = metadata.value(QStringLiteral("achievementsUnlocked")).toInt();
   game.achievementsTotal = metadata.value(QStringLiteral("achievementsTotal")).toInt();
   game.recentAchievements = metadata.value(QStringLiteral("recentUnlockedAchievements")).toStringList();
-  game.note = metadata.value(QStringLiteral("note")).toString().trimmed();
   if (game.pid <= 0) return {};
   return game;
 }
@@ -182,22 +171,21 @@ void AskService::follow(const Game& game) {
   const auto agent = m_agent;
   reload();
   bool changed = before != available() || agent != m_agent;
-  if (game.pid > 0 && (m_game.pid <= 0 || !game.sameProcess(m_game))) {
+  if (game.pid > 0 && (m_game.pid <= 0 || !game.sameIdentity(m_game))) {
     reset();
     m_game = game;
     changed = true;
   } else if (game.pid > 0) {
+    // Replace progression fields unconditionally on every authoritative snapshot so deleted or
+    // cleared fields never remain stale.
     if (!game.title.isEmpty()) m_game.title = game.title;
     if (!game.platform.isEmpty()) m_game.platform = game.platform;
-    if (!game.windowTitle.isEmpty()) m_game.windowTitle = game.windowTitle;
-    if (game.totalPlaytimeMinutes > 0) m_game.totalPlaytimeMinutes = game.totalPlaytimeMinutes;
-    if (game.sessionMinutes > 0) m_game.sessionMinutes = game.sessionMinutes;
-    if (game.achievementsTotal > 0) {
-      m_game.achievementsUnlocked = game.achievementsUnlocked;
-      m_game.achievementsTotal = game.achievementsTotal;
-    }
-    if (!game.recentAchievements.isEmpty()) m_game.recentAchievements = game.recentAchievements;
-    if (!game.note.isEmpty()) m_game.note = game.note;
+    m_game.totalPlaytimeMinutes = game.totalPlaytimeMinutes;
+    m_game.recordedPlaytimeMinutes = game.recordedPlaytimeMinutes;
+    m_game.sessionMinutes = game.sessionMinutes;
+    m_game.achievementsUnlocked = game.achievementsUnlocked;
+    m_game.achievementsTotal = game.achievementsTotal;
+    m_game.recentAchievements = game.recentAchievements;
   } else if (m_game.pid > 0 && m_environment.alive &&
              !m_environment.alive(m_game.pid, m_game.procStart)) {
     reset();
