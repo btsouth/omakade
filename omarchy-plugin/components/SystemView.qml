@@ -47,13 +47,14 @@ Column {
           }
         }
 
-        Row {
+        Item {
           anchors.fill: parent
           anchors.leftMargin: view.g.sized(Style.space(16))
           anchors.rightMargin: view.g.sized(Style.space(16))
-          spacing: view.g.sized(Style.space(12))
 
           Text {
+            id: iconText
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: spec.icon || ""
@@ -62,23 +63,27 @@ Column {
             font.pixelSize: view.g.sized(Style.font.icon)
           }
           Text {
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - valText.implicitWidth - view.g.sized(Style.space(54))
-            textFormat: Text.PlainText
-            elide: Text.ElideRight
-            text: spec.label || modelData
-            color: view.g.text
-            font.family: view.g.fontFamily
-            font.pixelSize: view.g.sized(Style.font.title)
-          }
-          Text {
             id: valText
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: spec.value || ""
             color: selected ? view.g.accentInk : view.g.dim
             font.family: view.g.fontFamily
             font.pixelSize: view.g.sized(Style.font.body)
+          }
+          Text {
+            anchors.left: iconText.right
+            anchors.leftMargin: view.g.sized(Style.space(12))
+            anchors.right: valText.text.length > 0 ? valText.left : parent.right
+            anchors.rightMargin: valText.text.length > 0 ? view.g.sized(Style.space(12)) : 0
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            text: spec.label || modelData
+            color: view.g.text
+            font.family: view.g.fontFamily
+            font.pixelSize: view.g.sized(Style.font.title)
           }
         }
       }

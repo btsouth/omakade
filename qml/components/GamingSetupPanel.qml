@@ -239,7 +239,7 @@ Rectangle {
                         checked: Preferences.gameModeByDefault
                         text: GamingSetup !== null && GamingSetup.gamemodeInstalled
                               ? "Feral GameMode (CPU boost) for Omakade-started games"
-                              : "Feral GameMode (CPU boost) — install Gaming Tools below"
+                              : "Feral GameMode (CPU boost; install Gaming Tools below)"
                         onClicked: Preferences.gameModeByDefault = checked
                     }
 

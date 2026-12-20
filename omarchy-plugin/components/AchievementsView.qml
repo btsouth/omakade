@@ -67,10 +67,15 @@ Column {
         anchors.rightMargin: view.g.sized(Style.space(12))
         spacing: view.g.sized(Style.space(4))
 
-        Row {
+        Item {
+          id: headerRow
           width: parent.width
-          spacing: view.g.sized(Style.space(8))
+          implicitHeight: Math.max(iconText.implicitHeight, titleText.implicitHeight, metaText.implicitHeight)
+
           Text {
+            id: iconText
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: unlockedItem ? "\u{f012c}" : "\u{f033e}"
             color: unlockedItem ? view.g.accentInk : view.g.quiet
@@ -78,7 +83,23 @@ Column {
             font.pixelSize: view.g.sized(Style.font.body)
           }
           Text {
-            width: parent.width - view.g.sized(Style.space(90))
+            id: metaText
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: modelData.when ? modelData.when
+                  : (modelData.rarity > 0 ? Number(modelData.rarity).toFixed(1) + "%" : "")
+            color: view.g.quiet
+            font.family: view.g.fontFamily
+            font.pixelSize: view.g.sized(Style.font.small)
+          }
+          Text {
+            id: titleText
+            anchors.left: iconText.right
+            anchors.leftMargin: view.g.sized(Style.space(8))
+            anchors.right: metaText.text.length > 0 ? metaText.left : parent.right
+            anchors.rightMargin: metaText.text.length > 0 ? view.g.sized(Style.space(10)) : 0
+            anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             elide: Text.ElideRight
             text: modelData.title || ""
@@ -86,14 +107,6 @@ Column {
             font.family: view.g.fontFamily
             font.pixelSize: view.g.sized(Style.font.body)
             font.weight: unlockedItem ? Font.DemiBold : Font.Normal
-          }
-          Text {
-            textFormat: Text.PlainText
-            text: modelData.when ? modelData.when
-                  : (modelData.rarity > 0 ? Number(modelData.rarity).toFixed(1) + "%" : "")
-            color: view.g.quiet
-            font.family: view.g.fontFamily
-            font.pixelSize: view.g.sized(Style.font.small)
           }
         }
 
