@@ -89,6 +89,7 @@ struct PendingJob {
   qint64 queuedAt = 0;
   qint64 launchedAt = 0;
   QString launchHash;
+  bool hasLaunchHash = false;
   bool seenRunning = false;
   QString lastObservedHash;
   int stablePolls = 0;

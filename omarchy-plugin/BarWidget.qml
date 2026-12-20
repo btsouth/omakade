@@ -28,14 +28,14 @@ BarWidget {
   function applySessionsJson(raw) {
     try {
       var parsed = JSON.parse((raw || "").trim() || "{}")
-      var entries = Array.isArray(parsed.entries) ? parsed.entries : []
+      var entries = Array.isArray(parsed.sessions) ? parsed.sessions : []
       var updated = Number(parsed.updatedAt || 0)
       var nowSec = Math.floor(Date.now() / 1000)
       if (entries.length > 0 && (updated === 0 || nowSec - updated <= 30)) {
         var first = entries[0] || {}
         var title = String(first.name || "").trim()
-        if (!title && first.gamePath) {
-          var parts = String(first.gamePath).split("/")
+        if (!title && first.path) {
+          var parts = String(first.path).split("/")
           title = parts[parts.length - 1] || "Playing"
         }
         root.live = {

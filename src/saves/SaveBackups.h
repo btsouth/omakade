@@ -27,6 +27,7 @@ public:
   // True when a process name or argv[0] belongs to an emulator whose saves restore must not touch.
   static bool isEmulatorProcess(const QString& comm, const QString& argv0);
   void setEnabled(bool enabled) { m_enabled = enabled; }
+  void setAnyGameRunning(std::function<bool()> checker) { m_anyGameRunning = std::move(checker); }
   void setSyncConfig(bool enabled, const QString& folder) {
     m_syncEnabled = enabled;
     m_syncFolder = folder;
@@ -94,6 +95,7 @@ private:
   QString m_home, m_config, m_root, m_game, m_message;
   QJsonObject m_context;
   std::function<bool()> m_running;
+  std::function<bool()> m_anyGameRunning;
   SaveSetStore m_sets;
   bool m_enabled = true;
   bool m_syncEnabled = false;

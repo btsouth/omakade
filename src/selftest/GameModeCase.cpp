@@ -936,7 +936,7 @@ void driveGameMode(Harness& harness, AppContext& app) {
     // focused: switching modes still asks for the overlay in front.
     {
       rootWindow->requestActivate();
-      gameStop.refreshLiveGames();
+      gameStop.refreshLiveGames(true);
       if (!settled([rootWindow, &gameStop] {
             return rootWindow->isActive() && !gameStop.scanning() && !gameStop.runningGames().isEmpty();
           })) {

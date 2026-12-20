@@ -1,6 +1,7 @@
 #include "saves/SaveBackups.h"
 #include "saves/SaveLayouts.h"
 #include "saves/SaveSync.h"
+#include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -191,7 +192,11 @@ SaveBackups::SaveBackups(QObject* parent)
                       "/retroarch/retroarch.cfg",
                   QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
                       "/omakade/save-backups",
-                  retroArchRunning, parent) {}
+                  retroArchRunning, parent) {
+  m_anyGameRunning = [] {
+    return !LiveSessions::readSnapshot(LiveSessions::defaultSnapshotPath()).isEmpty();
+  };
+}
 SaveBackups::SaveBackups(QString home, QString configPath, QString root,
                          std::function<bool()> running, QObject* parent)
     : QObject(parent), m_home(std::move(home)), m_config(std::move(configPath)),
@@ -834,6 +839,11 @@ bool SaveBackups::keepCurrentSaves() {
 bool SaveBackups::protectLaunch(const QString& source, const QString& game, const QString& core,
                                 bool flatpak, const QString& id, const QString& runner,
                                 const QString& target) {
+  if (m_ludusaviBusy) {
+    report(QStringLiteral("Wait for the Ludusavi save restore to finish before launching a game."),
+           true);
+    return false;
+  }
   const QJsonObject context{{"source", source},   {"game", game}, {"core", core},
                             {"flatpak", flatpak}, {"id", id},     {"runner", runner},
                             {"target", target}};
@@ -894,11 +904,19 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
              true);
       return false;
     } else if (preSync.outcome == SaveSync::Outcome::InvalidTarget ||
-               preSync.outcome == SaveSync::Outcome::SharedRefused ||
-               preSync.outcome == SaveSync::Outcome::Error) {
+               preSync.outcome == SaveSync::Outcome::SharedRefused) {
       report(preSync.message, true);
       // Do not enqueue a background loop for a permanent non-retryable local sync error.
       return true;
+    } else if (preSync.outcome == SaveSync::Outcome::Error) {
+      report(preSync.message, true);
+      const bool permanent =
+          preSync.message.contains(QStringLiteral("symbolic link"), Qt::CaseInsensitive) ||
+          preSync.message.contains(QStringLiteral("exceeds sync size limit"), Qt::CaseInsensitive) ||
+          preSync.message.contains(QStringLiteral("Invalid save sync role"), Qt::CaseInsensitive);
+      if (permanent) return true;
+      // Transient errors (lock contention, temporary I/O failure) still enqueue post-exit sync
+      // so the daemon retries after the game exits.
     }
     // Persist a post-exit sync job for omakade-sessiond so headless launches (--play / auto-close)
     // still stabilize and push saves after the emulator exits.
@@ -911,7 +929,12 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
     job.targets = targets.targets;
     job.queuedAt = now;
     job.launchedAt = now;
-    job.launchHash = preSync.localHash;
+    QString baselineErr;
+    const QString baseline = SaveSync::computeLocalHash(targets.targets, &baselineErr);
+    if (baselineErr.isEmpty()) {
+      job.launchHash = baseline;
+      job.hasLaunchHash = true;
+    }
     QString enqueueErr;
     if (!SaveSync::enqueuePendingJob(SaveSync::defaultStateDir(), job, &enqueueErr)) {
       report(QStringLiteral("Could not queue post-exit save sync: %1").arg(enqueueErr), true);
@@ -1104,7 +1127,7 @@ bool SaveBackups::ludusaviRestore(const QString& title, const QString& backupPat
     report(QStringLiteral("Another Ludusavi operation is already running."), true);
     return false;
   }
-  if (m_running && m_running()) {
+  if ((m_running && m_running()) || (m_anyGameRunning && m_anyGameRunning())) {
     report(QStringLiteral("Close the running game or emulator before restoring PC saves."), true);
     return false;
   }

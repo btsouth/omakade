@@ -316,24 +316,58 @@ void pruneOldSnapshots(const QString& gameDir, const QSet<QString>& keepIds) {
   const QString snapsPath = gameDir + QStringLiteral("/snapshots");
   if (!QFileInfo::exists(snapsPath) || !noSymlinkComponents(snapsPath)) return;
   const QDir snaps(snapsPath);
+
+  // Re-read latest.json and all current manifests so a competing head that arrived from
+  // another replica after our initial read is NEVER pruned.
+  QSet<QString> protectedIds = keepIds;
+  const QString latestPath = gameDir + QStringLiteral("/latest.json");
+  if (QFileInfo::exists(latestPath) && noSymlinkComponents(latestPath)) {
+    QFile lf(latestPath);
+    if (lf.open(QIODevice::ReadOnly) && lf.size() <= 256 * 1024) {
+      const QJsonDocument ldoc = QJsonDocument::fromJson(lf.readAll());
+      const QString latestId = ldoc.object().value(QStringLiteral("snapshotId")).toString();
+      if (!latestId.isEmpty()) protectedIds.insert(latestId);
+    }
+  }
+
   struct SnapMeta {
     QString id;
     qint64 createdAt = 0;
+    bool hasParentsKey = false;
   };
-  QVector<SnapMeta> removable;
+  QVector<SnapMeta> parsed;
+  QSet<QString> referencedParents;
   const QStringList dirs =
       snaps.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
   for (const QString& name : dirs) {
     if (name.startsWith(QStringLiteral(".staging-"))) continue;
-    if (keepIds.contains(name)) continue;
     const QString manifestPath = snaps.filePath(name) + QStringLiteral("/manifest.json");
+    if (!noSymlinkComponents(manifestPath)) continue;
     QFile mf(manifestPath);
     if (!mf.open(QIODevice::ReadOnly) || mf.size() > 4 * 1024 * 1024) continue;
     const QJsonDocument doc = QJsonDocument::fromJson(mf.readAll());
     if (!doc.isObject()) continue;
-    removable.append({name, doc.object().value(QStringLiteral("createdAt")).toInteger(0)});
+    const QJsonObject obj = doc.object();
+    const bool hasParentsKey = obj.contains(QStringLiteral("parentSnapshotIds"));
+    for (const QJsonValue& pv : obj.value(QStringLiteral("parentSnapshotIds")).toArray()) {
+      const QString pid = pv.toString();
+      if (!pid.isEmpty()) referencedParents.insert(pid);
+    }
+    parsed.append({name, obj.value(QStringLiteral("createdAt")).toInteger(0), hasParentsKey});
   }
-  const int allowedNonHeads = qMax(0, kMaxSnapshotsPerGame - static_cast<int>(keepIds.size()));
+
+  QVector<SnapMeta> removable;
+  for (const SnapMeta& meta : parsed) {
+    // Protect every current DAG leaf head (has parentSnapshotIds and not superseded by any child).
+    const bool isDagHead = meta.hasParentsKey && !referencedParents.contains(meta.id);
+    if (protectedIds.contains(meta.id) || isDagHead) {
+      protectedIds.insert(meta.id);
+      continue;
+    }
+    removable.append(meta);
+  }
+
+  const int allowedNonHeads = qMax(0, kMaxSnapshotsPerGame - static_cast<int>(protectedIds.size()));
   if (removable.size() <= allowedNonHeads) return;
   std::sort(removable.begin(), removable.end(), [](const SnapMeta& a, const SnapMeta& b) {
     if (a.createdAt != b.createdAt) return a.createdAt < b.createdAt;
@@ -353,10 +387,15 @@ bool publishRemoteSnapshot(const QString& syncRoot, const QString& portableId,
                            QString* snapshotIdOut, QString* error) {
   const QString gameDir = remoteGameDir(syncRoot, portableId);
   const QString snapshotsDir = gameDir + QStringLiteral("/snapshots");
+  const QString effectiveMachine = machineId.isEmpty() ? defaultMachineId() : machineId;
+  const QString safeMachine = sanitizeSlug(effectiveMachine, 32);
+  const QString ownStagingPrefix = QStringLiteral(".staging-") +
+                                   (safeMachine.isEmpty() ? QStringLiteral("local") : safeMachine) +
+                                   QLatin1Char('-');
   const QString snapshotId =
       QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddTHHmmsszzzZ")) +
       QLatin1Char('-') + QUuid::createUuid().toString(QUuid::Id128).left(8);
-  const QString stageDir = snapshotsDir + QStringLiteral("/.staging-") + snapshotId +
+  const QString stageDir = snapshotsDir + QLatin1Char('/') + ownStagingPrefix + snapshotId +
                            QLatin1Char('-') + QUuid::createUuid().toString(QUuid::Id128).left(6);
   const QString finalSnapDir = snapshotsDir + QLatin1Char('/') + snapshotId;
   const QString filesRoot = stageDir + QStringLiteral("/files");
@@ -445,13 +484,20 @@ bool publishRemoteSnapshot(const QString& syncRoot, const QString& portableId,
     return false;
   }
 
-  // Clean up any abandoned .staging-* leftovers and prune superseded snapshots beyond retention.
+  // Clean up abandoned staging directories belonging to THIS machine (safe under our local
+  // save-sync.lock) plus foreign staging dirs untouched for >24h, without ever deleting
+  // another machine's active upload on a shared NAS.
+  const qint64 nowSec = QDateTime::currentSecsSinceEpoch();
   const QDir snapsDir(snapshotsDir);
   for (const QString& d :
        snapsDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name)) {
-    if (d.startsWith(QStringLiteral(".staging-"))) {
-      const QString stale = snapsDir.filePath(d);
-      if (noSymlinkComponents(stale)) QDir(stale).removeRecursively();
+    if (!d.startsWith(QStringLiteral(".staging-"))) continue;
+    const QString stale = snapsDir.filePath(d);
+    if (!noSymlinkComponents(stale)) continue;
+    const bool ownStale = d.startsWith(ownStagingPrefix);
+    const qint64 ageSec = nowSec - QFileInfo(stale).lastModified().toSecsSinceEpoch();
+    if (ownStale || ageSec > 24 * 60 * 60) {
+      QDir(stale).removeRecursively();
     }
   }
   pruneOldSnapshots(gameDir, {snapshotId});
@@ -517,7 +563,10 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
 
   // Inspect snapshot DAG manifests to detect competing heads published concurrently on
   // disconnected machines (e.g. Syncthing replicas where latest.json was overwritten).
+  // Legacy snapshots created before parentSnapshotIds existed do NOT participate as
+  // independent competing heads (only latest.json's head does until upgraded).
   QSet<QString> validIds;
+  QSet<QString> dagIds;
   QSet<QString> referencedParents;
   for (const QString& dirName : nonStagingDirs) {
     const QString mPath = snapsPath + QLatin1Char('/') + dirName + QStringLiteral("/manifest.json");
@@ -543,16 +592,24 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
       return RemoteReadStatus::Incomplete;
     }
     validIds.insert(mid);
-    const QJsonArray parents = mobj.value(QStringLiteral("parentSnapshotIds")).toArray();
-    for (const QJsonValue& pv : parents) {
-      const QString pid = pv.toString();
-      if (!pid.isEmpty()) referencedParents.insert(pid);
+    if (mobj.contains(QStringLiteral("parentSnapshotIds"))) {
+      dagIds.insert(mid);
+      const QJsonArray parents = mobj.value(QStringLiteral("parentSnapshotIds")).toArray();
+      for (const QJsonValue& pv : parents) {
+        const QString pid = pv.toString();
+        if (!pid.isEmpty()) referencedParents.insert(pid);
+      }
     }
   }
 
   QStringList heads;
-  for (const QString& id : validIds) {
+  for (const QString& id : dagIds) {
     if (!referencedParents.contains(id)) heads.append(id);
+  }
+  // If latest.json points to a legacy (pre-DAG) snapshot that has not been superseded by a
+  // newer DAG snapshot, include it as a head so pure-legacy repos have exactly one head.
+  if (validIds.contains(snapId) && !dagIds.contains(snapId) && !referencedParents.contains(snapId)) {
+    heads.append(snapId);
   }
   heads.sort();
   if (headIdsOut) *headIdsOut = heads;
@@ -1223,9 +1280,13 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
   }
 
   // Pure 3-way hash comparison (never uses file modification timestamps).
+  // Use one consistent empty-save token whenever an empty-deletion baseline or target is involved
+  // so creating a new save after a synced deletion cleanly pulls on unchanged empty machines.
+  const bool emptyBaseline = lastSyncedHash == QLatin1String(kEmptyDeletionHash);
   const QString effectiveLocal =
-      (localHash.isEmpty() && remoteIsEmptyDeletion) ? QString::fromLatin1(kEmptyDeletionHash)
-                                                     : localHash;
+      (localHash.isEmpty() && (remoteIsEmptyDeletion || emptyBaseline))
+          ? QString::fromLatin1(kEmptyDeletionHash)
+          : localHash;
   if (effectiveLocal == remoteHash) {
     if (!remoteHash.isEmpty() && !saveSuccessState(remoteHash, remoteSnapId)) {
       res.outcome = Outcome::Error;
@@ -1242,13 +1303,14 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
   }
 
   if (localHash.isEmpty() && !remoteHash.isEmpty()) {
-    if (lastSyncedHash.isEmpty()) {
+    if (lastSyncedHash.isEmpty() ||
+        (effectiveLocal == lastSyncedHash && remoteHash != lastSyncedHash)) {
       return doPull();
     }
-    // Local saves disappeared after a prior sync; treat as conflict instead of silently restoring.
-  } else if (localHash == lastSyncedHash && remoteHash != lastSyncedHash) {
+    // Local saves disappeared after a prior non-empty sync; treat as conflict instead of silently restoring.
+  } else if (effectiveLocal == lastSyncedHash && remoteHash != lastSyncedHash) {
     return doPull();
-  } else if (remoteHash == lastSyncedHash && localHash != lastSyncedHash) {
+  } else if (remoteHash == lastSyncedHash && effectiveLocal != lastSyncedHash) {
     return doPush();
   }
 
@@ -1520,6 +1582,7 @@ QJsonArray pendingJobsToJson(const QVector<PendingJob>& jobs) {
         {QStringLiteral("queuedAt"), j.queuedAt},
         {QStringLiteral("launchedAt"), j.launchedAt},
         {QStringLiteral("launchHash"), j.launchHash},
+        {QStringLiteral("hasLaunchHash"), j.hasLaunchHash},
         {QStringLiteral("seenRunning"), j.seenRunning},
         {QStringLiteral("lastObservedHash"), j.lastObservedHash},
         {QStringLiteral("stablePolls"), j.stablePolls},
@@ -1552,6 +1615,7 @@ bool enqueuePendingJob(const QString& stateDir, const PendingJob& job, QString* 
   for (PendingJob& existing : jobs) {
     if (existing.portableId == job.portableId) {
       existing = job;
+      if (!existing.launchHash.isEmpty()) existing.hasLaunchHash = true;
       existing.stablePolls = 0;
       existing.lastObservedHash.clear();
       existing.failedAttempts = 0;
@@ -1564,6 +1628,7 @@ bool enqueuePendingJob(const QString& stateDir, const PendingJob& job, QString* 
   }
   if (!replaced) {
     PendingJob copy = job;
+    if (!copy.launchHash.isEmpty()) copy.hasLaunchHash = true;
     copy.stablePolls = 0;
     copy.lastObservedHash.clear();
     copy.failedAttempts = 0;
@@ -1626,6 +1691,9 @@ QVector<PendingJob> loadPendingJobs(const QString& stateDir) {
     j.queuedAt = o.value(QStringLiteral("queuedAt")).toInteger(0);
     j.launchedAt = o.value(QStringLiteral("launchedAt")).toInteger(j.queuedAt);
     j.launchHash = o.value(QStringLiteral("launchHash")).toString();
+    j.hasLaunchHash = o.contains(QStringLiteral("hasLaunchHash"))
+                          ? o.value(QStringLiteral("hasLaunchHash")).toBool(false)
+                          : !j.launchHash.isEmpty();
     j.seenRunning = o.value(QStringLiteral("seenRunning")).toBool(false);
     j.lastObservedHash = o.value(QStringLiteral("lastObservedHash")).toString();
     j.stablePolls = o.value(QStringLiteral("stablePolls")).toInt(0);
@@ -1704,9 +1772,10 @@ PendingPassReport processPendingJobs(const QString& stateDir, const QString& syn
     }
 
     // If sessiond has not observed the game running yet (slow Flatpak cold start or an
-    // undetectable emulator) and saves have not changed from launchHash yet, keep waiting
-    // during the grace window rather than dropping the job prematurely as UpToDate.
-    if (!job.seenRunning && !job.launchHash.isEmpty() && observedHash == job.launchHash) {
+    // undetectable emulator) and saves have not changed from the launch baseline yet (including
+    // an empty baseline on a game's first launch), keep waiting during the grace window rather
+    // than dropping the job prematurely as UpToDate.
+    if (!job.seenRunning && job.hasLaunchHash && observedHash == job.launchHash) {
       if (job.launchedAt > 0 && (now - job.launchedAt) < kMinLaunchIdleGraceSecs) {
         remaining.append(job);
         ++report.deferred;
@@ -1751,9 +1820,19 @@ PendingPassReport processPendingJobs(const QString& stateDir, const QString& syn
       break;
     case Outcome::SharedRefused:
     case Outcome::InvalidTarget:
-    case Outcome::Error:
       report.errors.append(r.message);
       break;
+    case Outcome::Error: {
+      report.errors.append(r.message);
+      const bool permanent =
+          r.message.contains(QStringLiteral("symbolic link"), Qt::CaseInsensitive) ||
+          r.message.contains(QStringLiteral("exceeds sync size limit"), Qt::CaseInsensitive) ||
+          r.message.contains(QStringLiteral("Invalid save sync role"), Qt::CaseInsensitive);
+      if (!permanent && job.failedAttempts < 5) {
+        scheduleBackoff(job);
+      }
+      break;
+    }
     }
   }
 

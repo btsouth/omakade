@@ -708,6 +708,30 @@ int main(int argc, char* argv[]) {
       saveSyncWatcher.setFuture(QtConcurrent::run([stateDir, syncFolder, profilesCopy, launchersCopy] {
         const auto freshRunning = [&] {
           const QVector<ProcessSnapshot> procs = ProcFs::listProcesses();
+          // Conservatively treat any running configured emulator binary as active so games
+          // opened through an emulator's file picker (no ROM path in argv) are never overwritten.
+          for (const ProcessSnapshot& proc : procs) {
+            const QString commLower = proc.comm.toLower();
+            const QString exeName = QFileInfo(proc.exePath).fileName().toLower();
+            const QString arg0Name =
+                proc.arguments.isEmpty() ? QString() : QFileInfo(proc.arguments.first()).fileName().toLower();
+            for (const SessionProcessProfile& profile : profilesCopy.emulators) {
+              for (const QString& bin : profile.binaries) {
+                const QString binLower = bin.toLower();
+                if ((!commLower.isEmpty() && commLower == binLower) ||
+                    (!exeName.isEmpty() && exeName == binLower) ||
+                    (!arg0Name.isEmpty() && arg0Name == binLower)) {
+                  return true;
+                }
+              }
+              for (const QString& ep : profile.executablePaths) {
+                if (!ep.isEmpty() && (proc.exePath == ep ||
+                                      (!proc.arguments.isEmpty() && proc.arguments.first() == ep))) {
+                  return true;
+                }
+              }
+            }
+          }
           const auto emuMatches = ProcessMatcher::match(procs, profilesCopy);
           if (!emuMatches.isEmpty()) return true;
           return !LauncherInstalls::matchProcesses(procs, launchersCopy).isEmpty();
