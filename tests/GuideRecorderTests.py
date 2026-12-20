@@ -86,8 +86,7 @@ class GuideRecorderTests(unittest.TestCase):
     def module(self):
         module = types.ModuleType('guide_files')
         with mock.patch.dict(os.environ, self.env):
-            exec(compile(HELPER.read_text().split("command = sys.argv[1]")[0],
-                         str(HELPER), 'exec'), module.__dict__)
+            exec(compile(HELPER.read_text(), str(HELPER), 'exec'), module.__dict__)
         module.notify = mock.Mock()
         module.refresh_indicators = mock.Mock()
         return module
