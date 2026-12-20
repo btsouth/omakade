@@ -1,12 +1,23 @@
 {
   "schemaVersion": 1,
   "id": "omakade.guide",
-  "name": "In-game guide",
-  "version": "0.1.0",
+  "name": "Omakade Guide",
+  "version": "1.20.1",
   "author": "Omakade",
   "license": "GPL-3.0-or-later",
-  "description": "A theme-matched card over any running game: resume, capture, volume and quit, one button away.",
-  "kinds": ["overlay"],
-  "keepLoaded": true,
-  "entryPoints": { "overlay": "Guide.qml" }
+  "description": "In-game guide overlay and optional bar status widget for Omakade",
+  "kinds": [
+    "overlay",
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "overlay": "Guide.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omakade",
+    "description": "Live game, Game Mode, and recording status indicator",
+    "category": "Gaming",
+    "allowMultiple": false
+  }
 }

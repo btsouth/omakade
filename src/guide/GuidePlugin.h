@@ -28,6 +28,11 @@ Paths defaultPaths(const QString& configRoot, const QString& stateRoot, const QS
 // The plugin can be summoned: its manifest resolves and the shell has it enabled.
 bool usable(const Paths& paths);
 
+// Opt-in Omarchy bar status widget (`bar.layout` entry in ~/.config/omarchy/shell.json).
+bool barWidgetAvailable(const Paths& paths);
+bool barWidgetEnabled(const Paths& paths);
+bool setBarWidgetEnabled(const Paths& paths, bool enabled);
+
 // Links the packaged plugin when nothing occupies its folder (a user's own copy or link is
 // never replaced) and enables it once. Without Omarchy's shell running it enables nothing
 // and tries again on the next launch. Blocks for at most a few seconds. Returns usable().

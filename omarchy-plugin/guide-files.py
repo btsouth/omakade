@@ -450,6 +450,194 @@ def replay_save(pid):
     return 1
 
 
+def ask_shot(output, scale, folder):
+    # Strictly require a verified single output name so Ask never captures all monitors.
+    try:
+        factor = float(scale)
+    except ValueError:
+        return 1
+    if not output or not 0 < factor <= 4 or not folder:
+        return 1
+    target = Path(folder)
+    if target.is_symlink():
+        return 1
+    try:
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(target, 0o700)
+    except OSError:
+        return 1
+    if target.is_symlink() or not target.is_dir():
+        return 1
+    path = target / ('ask-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.jpg')
+    command = ['grim', '-t', 'jpeg', '-q', '80', '-s', format(factor, '.4f'), '-o', output, str(path)]
+    try:
+        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if path.is_file() and not path.is_symlink() and path.stat().st_size:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        print(path)
+        return 0
+    path.unlink(missing_ok=True)
+    return 1
+
+
+def ask_drop(path_str, folder):
+    if not path_str or not folder:
+        return 1
+    try:
+        root = Path(folder).resolve(strict=True)
+        target = Path(path_str)
+        if target.is_symlink():
+            return 1
+        resolved = target.resolve(strict=True)
+        if resolved.parent != root or not resolved.is_file():
+            return 1
+        resolved.unlink(missing_ok=True)
+        return 0
+    except OSError:
+        return 1
+
+
+def system_status(output):
+    info = dict(
+        powerAvailable=False,
+        powerProfile='',
+        powerProfiles=[],
+        holdActive=False,
+        nightLightAvailable=False,
+        nightLightEnabled=False,
+        nightLightTemp=4000,
+        brightnessAvailable=False,
+        brightness=-1,
+    )
+    if shutil.which('powerprofilesctl'):
+        try:
+            cur = subprocess.run(['powerprofilesctl', 'get'], capture_output=True, text=True, timeout=1)
+            if cur.returncode == 0 and cur.stdout.strip():
+                info['powerAvailable'] = True
+                info['powerProfile'] = cur.stdout.strip()
+            listed = subprocess.run(['powerprofilesctl', 'list'], capture_output=True, text=True, timeout=1)
+            if listed.returncode == 0:
+                found = []
+                for line in listed.stdout.splitlines():
+                    stripped = line.lstrip(' *').strip()
+                    if stripped.endswith(':'):
+                        name = stripped[:-1].strip()
+                        if name in ('power-saver', 'balanced', 'performance') and name not in found:
+                            found.append(name)
+                # Keep logical order power-saver -> balanced -> performance.
+                info['powerProfiles'] = [p for p in ('power-saver', 'balanced', 'performance') if p in found]
+            holds = subprocess.run(['powerprofilesctl', 'list-holds'], capture_output=True, text=True, timeout=1)
+            if holds.returncode == 0 and 'omakade' in holds.stdout.lower():
+                info['holdActive'] = True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if shutil.which('omarchy-toggle-nightlight') and shutil.which('hyprctl'):
+        try:
+            nl = subprocess.run(['omarchy-toggle-nightlight', '--status'], capture_output=True, text=True, timeout=1)
+            if nl.returncode == 0:
+                parsed = json.loads(nl.stdout.strip() or '{}')
+                if 'enabled' in parsed:
+                    info['nightLightAvailable'] = True
+                    info['nightLightEnabled'] = bool(parsed.get('enabled'))
+                    temp = parsed.get('temperature')
+                    if isinstance(temp, (int, float)) and 1000 <= int(temp) <= 20000:
+                        info['nightLightTemp'] = int(temp)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    if output and shutil.which('omarchy-brightness-display'):
+        try:
+            br = subprocess.run(['omarchy-brightness-display', '--no-osd', '--monitor', output],
+                                capture_output=True, text=True, timeout=1)
+            if br.returncode == 0:
+                text = br.stdout.strip().rstrip('%')
+                if text.isdigit():
+                    info['brightnessAvailable'] = True
+                    info['brightness'] = int(text)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return info
+
+
+def system_power(profile):
+    if profile not in ('power-saver', 'balanced', 'performance'):
+        return 1
+    if not shutil.which('powerprofilesctl'):
+        return 1
+    try:
+        r = subprocess.run(['powerprofilesctl', 'set', profile], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=2)
+        return r.returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+def system_nightlight(target):
+    if target not in ('on', 'off') or not shutil.which('hyprctl'):
+        return 1
+    args = ['hyprctl', 'hyprsunset', 'identity'] if target == 'off' else ['hyprctl', 'hyprsunset', 'temperature', '4000']
+    try:
+        r = subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        if shutil.which('omarchy-shell'):
+            subprocess.run(['omarchy-shell', '-q', 'nightlight', 'refresh'], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=1)
+        return r.returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+def system_brightness(output, value):
+    if not output or not shutil.which('omarchy-brightness-display'):
+        return 1
+    try:
+        pct = int(value)
+    except ValueError:
+        return 1
+    if not 10 <= pct <= 100:
+        return 1
+    try:
+        r = subprocess.run(['omarchy-brightness-display', '--no-osd', '--monitor', output, f'{pct}%'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+        return r.returncode
+    except (OSError, subprocess.SubprocessError):
+        return 1
+
+
+def bar_status():
+    result = dict(running=False, title='', source='', recording=False)
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    if runtime:
+        snap = Path(runtime) / 'omakade' / 'live-sessions.json'
+        try:
+            st = snap.lstat()
+            if not snap.is_symlink() and snap.is_file() and st.st_uid == os.getuid() and st.st_size <= 512 * 1024:
+                data = json.loads(snap.read_text())
+                dpid = int(data.get('daemonPid', 0))
+                dstart = int(data.get('daemonProcStart', -1))
+                if dpid > 0 and dstart >= 0 and process_start(dpid) == dstart:
+                    sessions = data.get('sessions') or []
+                    if sessions:
+                        first = sessions[0]
+                        result['running'] = True
+                        result['title'] = str(first.get('name') or Path(str(first.get('path', ''))).stem or 'Playing')
+                        result['source'] = str(first.get('source') or '')
+        except (OSError, ValueError, TypeError):
+            pass
+    try:
+        if locked_clip():
+            result['recording'] = True
+            if not result['running']:
+                result['running'] = True
+                result['title'] = 'Recording'
+    except OSError:
+        pass
+    return result
+
+
 def watch_status(interval):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
@@ -477,6 +665,22 @@ elif command == 'record-stop':
     sys.exit(record_stop(int(sys.argv[2])))
 elif command == 'replay-save':
     sys.exit(replay_save(int(sys.argv[2])))
+elif command == 'ask-shot':
+    sys.exit(ask_shot(sys.argv[2], sys.argv[3], sys.argv[4]) if len(sys.argv) > 4 else 1)
+elif command == 'ask-drop':
+    sys.exit(ask_drop(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
+elif command == 'system-status':
+    print(json.dumps(system_status(sys.argv[2] if len(sys.argv) > 2 else '')))
+    sys.exit(0)
+elif command == 'system-power':
+    sys.exit(system_power(sys.argv[2]) if len(sys.argv) > 2 else 1)
+elif command == 'system-nightlight':
+    sys.exit(system_nightlight(sys.argv[2]) if len(sys.argv) > 2 else 1)
+elif command == 'system-brightness':
+    sys.exit(system_brightness(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
+elif command == 'bar-status':
+    print(json.dumps(bar_status()))
+    sys.exit(0)
 elif command == 'watch':
     interval = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0
     sys.exit(watch_status(interval))

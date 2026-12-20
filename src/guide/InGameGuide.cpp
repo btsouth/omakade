@@ -277,29 +277,47 @@ void InGameGuide::setHighlights(const QJsonObject& status) {
   if (m_opened) send({{"type", "update"}, {"payload", payload()}});
 }
 
+void InGameGuide::setAsk(const QJsonObject& status) {
+  if (status == m_ask) return;
+  m_ask = status;
+  if (m_opened) send({{"type", "update"}, {"payload", payload()}});
+}
+
 bool InGameGuide::hasGame() {
   if (!m_enabled) return false;
   return !m_session.isEmpty();
 }
 
 // The running game's achievements for the guide's list: unlocked newest first, then
-// locked by how common they are. Read-only, so the library's own model is left alone.
-QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& path) {
-  QJsonArray items;
-  if (appId.isEmpty() || path.isEmpty() || !QFileInfo::exists(path)) return items;
+// locked by how common they are. Counts are queried independently before LIMIT 300 so
+// games with >300 achievements report exact unlocked/total counts.
+InGameGuide::AchievementSnapshot InGameGuide::achievementSnapshot(const QString& appId,
+                                                                  const QString& path) {
+  AchievementSnapshot snap;
+  if (appId.isEmpty() || path.isEmpty() || !QFileInfo::exists(path)) return snap;
   const auto connection = "omakade-guide-achievements-" + QUuid::createUuid().toString();
   const auto cleanup = qScopeGuard([connection] { QSqlDatabase::removeDatabase(connection); });
   {
-    auto database = QSqlDatabase::contains(connection) ? QSqlDatabase::database(connection, false)
-                                                       : QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+    auto database = QSqlDatabase::contains(connection)
+                        ? QSqlDatabase::database(connection, false)
+                        : QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
     database.setDatabaseName(path);
     database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=200"));
-    if (!database.isOpen() && !database.open()) return items;
+    if (!database.isOpen() && !database.open()) return snap;
+    QSqlQuery countQuery(database);
+    countQuery.prepare(QStringLiteral(
+        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN unlocked != 0 THEN 1 ELSE 0 END), 0) "
+        "FROM achievements WHERE app_id = ?"));
+    countQuery.addBindValue(appId);
+    if (countQuery.exec() && countQuery.next()) {
+      snap.total = countQuery.value(0).toInt();
+      snap.unlocked = countQuery.value(1).toInt();
+    }
     QSqlQuery query(database);
     query.prepare(QStringLiteral("SELECT title, description, icon_url, icon_path, unlocked, unlock_time, rarity, hidden "
                                  "FROM achievements WHERE app_id = ? ORDER BY unlocked DESC, unlock_time DESC, rarity DESC, title LIMIT 300"));
     query.addBindValue(appId);
-    if (!query.exec()) return items;
+    if (!query.exec()) return snap;
     while (query.next()) {
       const bool unlocked = query.value(4).toBool();
       const bool hidden = query.value(7).toBool();
@@ -313,10 +331,14 @@ QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& pa
       else if (acceptsAchievementIconUrl(iconUrl)) item.insert("icon", iconUrl.toString());
       const auto time = query.value(5).toLongLong();
       if (unlocked && time > 0) item.insert("when", QLocale().toString(QDateTime::fromSecsSinceEpoch(time).date(), QStringLiteral("d MMM yyyy")));
-      items.append(item);
+      snap.items.append(item);
     }
   }
-  return items;
+  return snap;
+}
+
+QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& path) {
+  return achievementSnapshot(appId, path).items;
 }
 
 // Where the running game's achievements are cached: Steam by app ID, RetroAchievements by
@@ -331,16 +353,48 @@ static QString achievementKey(const QString& source, const QVariantMap& metadata
   return GuideArt::appId(source, metadata);
 }
 
+static QString achievementDatabaseStamp(const QString& path) {
+  if (path.isEmpty()) return {};
+  const QFileInfo db(path), wal(path + QStringLiteral("-wal"));
+  return QStringLiteral("%1:%2:%3:%4")
+      .arg(db.lastModified().toMSecsSinceEpoch())
+      .arg(db.size())
+      .arg(wal.lastModified().toMSecsSinceEpoch())
+      .arg(wal.size());
+}
+
+void InGameGuide::invalidateAchievements() {
+  m_achievementStamp.clear();
+  if (!m_session.isEmpty()) cacheAchievements();
+}
+
 void InGameGuide::cacheAchievements() {
   const auto id = achievementKey(m_session.value("source").toString(), m_metadata);
-  if (id == m_achievementKey) return;
-  m_achievementKey = id; m_achievements = {};
-  auto* watcher = new QFutureWatcher<QJsonArray>(this);
-  connect(watcher, &QFutureWatcher<QJsonArray>::finished, this, [this, watcher, id] {
-    if (id == m_achievementKey) { m_achievements = watcher->result(); if (m_opened) send({{"type", "update"}, {"payload", payload()}}); }
+  const auto stamp = achievementDatabaseStamp(m_achievementDatabase);
+  if (id == m_achievementKey && stamp == m_achievementStamp) return;
+  const bool gameChanged = id != m_achievementKey;
+  m_achievementKey = id;
+  m_achievementStamp = stamp;
+  if (gameChanged) {
+    m_achievements = {};
+    m_achievementsTotal = 0;
+    m_achievementsUnlocked = 0;
+  }
+  if (id.isEmpty()) return;
+  auto* watcher = new QFutureWatcher<AchievementSnapshot>(this);
+  connect(watcher, &QFutureWatcher<AchievementSnapshot>::finished, this, [this, watcher, id] {
+    if (id == m_achievementKey) {
+      const auto snap = watcher->result();
+      m_achievements = snap.items;
+      m_achievementsTotal = snap.total;
+      m_achievementsUnlocked = snap.unlocked;
+      if (m_opened) send({{"type", "update"}, {"payload", payload()}});
+    }
     watcher->deleteLater();
   });
-  watcher->setFuture(QtConcurrent::run([id, path = m_achievementDatabase] { return achievementItems(id, path); }));
+  watcher->setFuture(QtConcurrent::run([id, path = m_achievementDatabase] {
+    return achievementSnapshot(id, path);
+  }));
 }
 
 // The game's window: by its process, or for Steam games by the steam_app_<id> class.
@@ -358,12 +412,15 @@ QJsonObject InGameGuide::payload() const {
     // How to reach RetroArch's own menu now that Home opens the guide.
     if (!m_retroArchCombo.isEmpty()) game.insert("retroarchMenu", m_retroArchCombo);
     const auto items = m_achievements;
-    if (!items.isEmpty()) {
+    if (!items.isEmpty() || m_achievementsTotal > 0) {
       auto achievements = game.value("achievements").toObject();
       int unlocked = 0;
       for (const auto& item : items) unlocked += item.toObject().value("unlocked").toBool() ? 1 : 0;
-      achievements.insert("total", achievements.value("total").toInt(int(items.size())));
-      achievements.insert("unlocked", achievements.value("unlocked").toInt(unlocked));
+      const int total = m_achievementsTotal > 0 ? m_achievementsTotal : int(items.size());
+      const int unlockedCount = m_achievementsTotal > 0 ? m_achievementsUnlocked : unlocked;
+      achievements.insert("total", achievements.value("total").toInt(total));
+      achievements.insert("unlocked", achievements.value("unlocked").toInt(unlockedCount));
+      achievements.insert("truncated", total > int(items.size()));
       achievements.insert("items", items);
       game.insert("achievements", achievements);
     }
@@ -372,6 +429,7 @@ QJsonObject InGameGuide::payload() const {
     if (!stats.isEmpty()) model.insert("performance", stats);
   }
   if (!m_session.isEmpty() && !m_highlights.isEmpty()) model.insert("highlights", m_highlights);
+  if (!m_session.isEmpty() && !m_ask.isEmpty()) model.insert("ask", m_ask);
   // Desktop is Game Mode's park; a game outside Game Mode or parked is already on the desktop.
   model.insert("desktop", !m_session.isEmpty() && m_context.value("gameModeActive").toBool() &&
                               !m_context.value("gameModeParked").toBool());
@@ -622,6 +680,23 @@ void InGameGuide::message(const QJsonObject& data) {
     }
   } else if (action == "save-highlight" && m_opened && !m_session.isEmpty() && !m_highlights.isEmpty()) {
     emit highlightRequested(summonElapsedMs());
+  } else if (action == "ask") {
+    const auto request = data.value("value").toObject();
+    const QString image = request.value("image").toString();
+    if (m_opened && !m_session.isEmpty() && !m_ask.isEmpty()) {
+      emit askRequested(request.value("mode").toString(), image);
+    } else if (!image.isEmpty()) {
+      // Clean up a late Ask screenshot if the guide closed or the game exited before arrival.
+      const QString shotsRoot = m_ask.value("shots").toString();
+      if (!shotsRoot.isEmpty()) {
+        const QFileInfo rootInfo(shotsRoot), fileInfo(image);
+        const QString canonRoot = rootInfo.canonicalFilePath();
+        if (!canonRoot.isEmpty() && fileInfo.isFile() && !fileInfo.isSymLink() &&
+            fileInfo.canonicalFilePath().startsWith(canonRoot + QLatin1Char('/'))) {
+          QFile::remove(fileInfo.canonicalFilePath());
+        }
+      }
+    }
   } else if (action == "desktop" && m_opened && !m_session.isEmpty() &&
              m_context.value("gameModeActive").toBool()) {
     // Leave the way holding Home does: close the guide, resume the game and let go of
@@ -797,6 +872,10 @@ void InGameGuide::poll() {
     }
     if (!m_session.isEmpty() && m_quitSession.isEmpty() && !sessionLive(m_session)) {
       stopGuard(); m_session.clear(); m_metadata.clear(); m_window = {}; m_achievements = {};
+      m_achievementsTotal = 0; m_achievementsUnlocked = 0;
+      emit gameExited();
+    } else if (!m_session.isEmpty()) {
+      cacheAchievements();
     }
     send({{"type", "update"}, {"payload", payload()}});
   });

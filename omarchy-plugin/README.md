@@ -46,8 +46,11 @@ through Omakade, CPU and GPU load and temperature from the drivers (nvidia-smi
 on NVIDIA); with none the section is not shown. The output row cycles the
 outputs. Quit asks in Quit's place, starting on Keep playing. Sections that do not apply are left out.
 
-Layout is `components/GuideCard.qml`; the cursor's moves are `GuideFocus.js`;
-what each control does is `activate()` and `act()` in `Guide.qml`.
+Layout is `components/GuideCard.qml`, `components/AskBlock.qml`,
+`components/AchievementsView.qml`, and `components/SystemView.qml`; the
+cursor's moves are `GuideFocus.js`; what each control does is `activate()` and
+`act()` in `Guide.qml`. The optional Omarchy top bar indicator lives in
+`BarWidget.qml` (enabled only when toggled on in Omakade Settings).
 
 A payload `scale` (1.7 in Omakade's Couch Mode) multiplies every size and gap of the
 card, so it reads from a couch; 1 is exactly Omarchy's sizes. Where the scaled

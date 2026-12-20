@@ -384,10 +384,25 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
     }
   });
   m_highlights = std::make_unique<HighlightService>(HighlightService::defaultEnvironment());
-  // An open Omakade window lists the new clip on the game's page.
-  connect(m_highlights.get(), &HighlightService::clipSaved, this, [] { AppNotify::send("clips-changed"); });
+  // An open Omakade window lists the new clip on the game's page; also refresh guide
+  // achievements in case an achievement unlock triggered the clip.
+  connect(m_highlights.get(), &HighlightService::clipSaved, this, [this] {
+    AppNotify::send("clips-changed");
+    m_guide.invalidateAchievements();
+  });
   connect(m_highlights.get(), &HighlightService::statusChanged, this, [this] {
     m_guide.setHighlights(m_highlights->guideStatus());
+  });
+  m_ask = std::make_unique<AskService>(AskService::defaultEnvironment());
+  connect(m_ask.get(), &AskService::statusChanged, this, [this] {
+    m_guide.setAsk(m_ask->guideStatus());
+  });
+  connect(&m_guide, &InGameGuide::askRequested, this, [this](const QString& mode, const QString& image) {
+    if (m_ask) m_ask->ask(mode, image);
+  });
+  connect(&m_guide, &InGameGuide::gameExited, this, [this] {
+    if (m_ask) m_ask->follow({});
+    if (m_highlights) m_highlights->follow({});
   });
   connect(&m_guide, &InGameGuide::highlightRequested, this, [this](qint64 openMs) {
     // The clip ends where the game was when the guide was summoned, not on the card.
@@ -556,6 +571,7 @@ void ResidentGuide::refresh() {
         const auto result = watcher->result(); watcher->deleteLater(); m_refreshing = false; m_ready = true; m_locked = result.locked; m_gameFocused = result.focused;
         m_guide.setSnapshot(result.session, result.metadata, result.output, result.window);
         if (m_highlights) m_highlights->follow(HighlightService::gameFrom(result.session, result.metadata, result.output));
+        if (m_ask) m_ask->follow(AskService::gameFrom(result.session, result.metadata));
         if (m_guide.hasGame()) m_refresh.start(); else m_refresh.stop();
         emit snapshotReady();
         if (m_refreshPending) { m_refreshPending = false; m_debounce.start(); }

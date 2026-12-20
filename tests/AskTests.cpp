@@ -1,0 +1,595 @@
+#include "ask/AskAgent.h"
+#include "ask/AskService.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <unistd.h>
+
+namespace {
+
+const QString kFakeCodex = QStringLiteral(OMAKADE_FIXTURE_DIR "/fake-ask-codex");
+const QString kFakeClaude = QStringLiteral(OMAKADE_FIXTURE_DIR "/fake-ask-claude");
+
+void write(const QString& path, const QByteArray& contents) {
+  QDir().mkpath(QFileInfo(path).absolutePath());
+  QFile file(path);
+  QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  file.write(contents);
+}
+
+QStringList lines(const QString& path) {
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly)) return {};
+  return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::KeepEmptyParts);
+}
+
+} // namespace
+
+class AskTests final : public QObject {
+  Q_OBJECT
+
+private slots:
+  void init();
+  void cleanup();
+
+  void defaultAgent();
+  void settingIsOffUnlessOn();
+  void scrubbedEnvironmentStripsSessionSockets();
+  void promptCarriesGameAndRules();
+  void codexCommand();
+  void claudeCommand();
+  void unsupportedAgentHasNoCommand();
+  void readsCodexAndFailsClosedOnTools();
+  void readsClaudeAndFailsClosedOnTools();
+  void plainText();
+
+  void statusNeedsAskAgentAndGame();
+  void refusesEmptyOrSymlinkRuntimeDir();
+  void answersAndDeletesNonLookupShot();
+  void claudeAnswersLooksUpAndCleansUp();
+  void policyViolationKillsAgentAndDropsShot();
+  void takesOnlyItsOwnPictures();
+  void oneQuestionAtATime();
+  void failuresSayWhyAndDeleteShot();
+  void slowAgentIsStopped();
+  void missingAgent();
+  void anotherGameStartsOver();
+  void endedGameLeavesNothing();
+  void answeredAgentIsStoppedLater();
+  void turningOffStopsTheQuestion();
+
+private:
+  std::unique_ptr<QTemporaryDir> m_root;
+  AskService::Environment environment(const QString& mode = QStringLiteral("answer")) const;
+  void setAgent(const QString& id) const;
+  void setEnabled(bool on) const;
+  QString shot(const AskService& service, const QString& name = QStringLiteral("shot.jpg")) const;
+  QString log() const { return m_root->filePath(QStringLiteral("log")); }
+  static AskService::Game game(qint64 pid = 100) {
+    return {pid, 7, QStringLiteral("Ratchet & Clank"), QStringLiteral("PS4")};
+  }
+};
+
+void AskTests::init() {
+  m_root = std::make_unique<QTemporaryDir>();
+  QVERIFY(m_root->isValid());
+  QVERIFY(QDir().mkpath(m_root->filePath(QStringLiteral("bin"))));
+  const QString codexDest = m_root->filePath(QStringLiteral("bin/codex"));
+  const QString claudeDest = m_root->filePath(QStringLiteral("bin/claude"));
+  QVERIFY(QFile::copy(kFakeCodex, codexDest));
+  QVERIFY(QFile::copy(kFakeClaude, claudeDest));
+  QVERIFY(QFile::setPermissions(codexDest,
+                                QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+  QVERIFY(QFile::setPermissions(claudeDest,
+                                QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+  setAgent(QStringLiteral("codex"));
+  setEnabled(true);
+}
+
+void AskTests::cleanup() { m_root.reset(); }
+
+AskService::Environment AskTests::environment(const QString& mode) const {
+  AskService::Environment environment;
+  environment.home = m_root->filePath(QStringLiteral("home"));
+  environment.configPath = m_root->filePath(QStringLiteral("config.toml"));
+  environment.folder = m_root->filePath(QStringLiteral("run/ask"));
+  environment.process = QProcessEnvironment::systemEnvironment();
+  environment.process.insert(
+      QStringLiteral("PATH"), m_root->filePath(QStringLiteral("bin")) + QStringLiteral(":/usr/bin:/bin"));
+  environment.process.insert(QStringLiteral("FAKE_ASK"), mode);
+  environment.process.insert(QStringLiteral("FAKE_ASK_LOG"), log());
+  environment.now = [] { return qint64(1000); };
+  environment.timeoutMs = 5000;
+  return environment;
+}
+
+void AskTests::setAgent(const QString& id) const {
+  const auto path = m_root->filePath(QStringLiteral("home/.config/omarchy/defaults/agent"));
+  if (id.isEmpty()) QFile::remove(path);
+  else write(path, id.toUtf8() + '\n');
+}
+
+void AskTests::setEnabled(bool on) const {
+  write(m_root->filePath(QStringLiteral("config.toml")),
+        QByteArray("highlights = true\nask = ") + (on ? "true" : "false") + "\n");
+}
+
+QString AskTests::shot(const AskService& service, const QString& name) const {
+  const auto path = service.shotFolder() + QLatin1Char('/') + name;
+  write(path, QByteArray("\xff\xd8 not really a jpeg", 20));
+  return path;
+}
+
+void AskTests::defaultAgent() {
+  const auto home = m_root->filePath(QStringLiteral("home"));
+  const auto agent = AskAgent::defaultAgent(home);
+  QCOMPARE(agent.id, QStringLiteral("codex"));
+  QCOMPARE(agent.name, QStringLiteral("Codex"));
+  QVERIFY(agent.supported);
+  QVERIFY(!agent.canLookUp);
+
+  setAgent(QStringLiteral("claude"));
+  const auto claude = AskAgent::defaultAgent(home);
+  QCOMPARE(claude.name, QStringLiteral("Claude Code"));
+  QVERIFY(claude.supported);
+  QVERIFY(claude.canLookUp);
+
+  setAgent(QStringLiteral("opencode"));
+  QCOMPARE(AskAgent::defaultAgent(home).name, QStringLiteral("OpenCode"));
+  QVERIFY(!AskAgent::defaultAgent(home).supported);
+
+  setAgent(QStringLiteral("../../bin/sh"));
+  QVERIFY(!AskAgent::defaultAgent(home).valid());
+
+  setAgent({});
+  QVERIFY(!AskAgent::defaultAgent(home).valid());
+}
+
+void AskTests::settingIsOffUnlessOn() {
+  QVERIFY(AskAgent::enabled(QStringLiteral("ask = true\n")));
+  QVERIFY(AskAgent::enabled(QStringLiteral("highlights = false\nask=true")));
+  QVERIFY(!AskAgent::enabled(QStringLiteral("ask = false\n")));
+  QVERIFY(!AskAgent::enabled(QStringLiteral("task = true\n")));
+  QVERIFY(!AskAgent::enabled(QStringLiteral("# ask = true\n")));
+  QVERIFY(!AskAgent::enabled({}));
+  QVERIFY(!AskAgent::enabledIn(m_root->filePath(QStringLiteral("missing.toml"))));
+}
+
+void AskTests::scrubbedEnvironmentStripsSessionSockets() {
+  QProcessEnvironment source;
+  source.insert(QStringLiteral("HOME"), QStringLiteral("/home/test"));
+  source.insert(QStringLiteral("PATH"), QStringLiteral("/usr/bin"));
+  source.insert(QStringLiteral("XDG_CONFIG_HOME"), QStringLiteral("/home/test/.config"));
+  source.insert(QStringLiteral("ANTHROPIC_API_KEY"), QStringLiteral("keep-agent-key"));
+  source.insert(QStringLiteral("SSH_AUTH_SOCK"), QStringLiteral("/run/user/1000/ssh"));
+  source.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), QStringLiteral("unix:path=/run/dbus"));
+  source.insert(QStringLiteral("HYPRLAND_INSTANCE_SIGNATURE"), QStringLiteral("secret-sig"));
+  source.insert(QStringLiteral("GPG_AGENT_INFO"), QStringLiteral("/run/gpg"));
+  source.insert(QStringLiteral("WAYLAND_DISPLAY"), QStringLiteral("wayland-1"));
+
+  const QProcessEnvironment clean = AskAgent::scrubbedEnvironment(source);
+  QCOMPARE(clean.value(QStringLiteral("HOME")), QStringLiteral("/home/test"));
+  QCOMPARE(clean.value(QStringLiteral("PATH")), QStringLiteral("/usr/bin"));
+  QCOMPARE(clean.value(QStringLiteral("ANTHROPIC_API_KEY")), QStringLiteral("keep-agent-key"));
+  QVERIFY(!clean.contains(QStringLiteral("SSH_AUTH_SOCK")));
+  QVERIFY(!clean.contains(QStringLiteral("DBUS_SESSION_BUS_ADDRESS")));
+  QVERIFY(!clean.contains(QStringLiteral("HYPRLAND_INSTANCE_SIGNATURE")));
+  QVERIFY(!clean.contains(QStringLiteral("GPG_AGENT_INFO")));
+  QVERIFY(!clean.contains(QStringLiteral("WAYLAND_DISPLAY")));
+}
+
+void AskTests::promptCarriesGameAndRules() {
+  AskAgent::Question question{QStringLiteral("Ratchet & Clank"), QStringLiteral("PS4"),
+                              AskAgent::Mode::Next, QStringLiteral("/x.jpg"), {}};
+  const auto next = AskAgent::prompt(question);
+  QVERIFY(next.contains(QStringLiteral("Ratchet & Clank (PS4)")));
+  QVERIFY(next.contains(QStringLiteral("No spoilers")));
+  QVERIFY(next.contains(QStringLiteral("without using tools")));
+  QVERIFY(!next.contains(QStringLiteral("Search the web")));
+
+  question.mode = AskAgent::Mode::Lookup;
+  question.earlier = QStringLiteral("Talk to **Grim**.");
+  const auto lookup = AskAgent::prompt(question);
+  QVERIFY(lookup.contains(QStringLiteral("Your earlier answer was: \"Talk to Grim.\"")));
+  QVERIFY(lookup.contains(QStringLiteral("Search the web")));
+}
+
+void AskTests::codexCommand() {
+  const auto agent = AskAgent::named(QStringLiteral("codex"));
+  AskAgent::Question question{QStringLiteral("Lantern Road"), {}, AskAgent::Mode::Next,
+                              QStringLiteral("/run/shots/a.jpg"), {}};
+  const auto command =
+      AskAgent::command(agent, QStringLiteral("/bin/codex"), QStringLiteral("/run/work"), question);
+  QCOMPARE(command.program, QStringLiteral("/bin/codex"));
+  const auto& a = command.arguments;
+  QCOMPARE(a.first(), QStringLiteral("exec"));
+  QVERIFY(a.contains(QStringLiteral("--json")));
+  QVERIFY(a.contains(QStringLiteral("--ephemeral")));
+  QCOMPARE(a.at(a.indexOf(QStringLiteral("-s")) + 1), QStringLiteral("read-only"));
+  QCOMPARE(a.at(a.indexOf(QStringLiteral("-C")) + 1), QStringLiteral("/run/work"));
+  QVERIFY(a.contains(QStringLiteral("shell_tool")));
+  QVERIFY(a.contains(QStringLiteral("code_mode_host")));
+  QVERIFY(a.contains(QStringLiteral("--image=/run/shots/a.jpg")));
+
+  question.mode = AskAgent::Mode::Lookup;
+  QVERIFY(AskAgent::command(agent, QStringLiteral("/bin/codex"), QStringLiteral("/run/work"), question)
+              .program.isEmpty());
+}
+
+void AskTests::claudeCommand() {
+  const auto agent = AskAgent::named(QStringLiteral("claude"));
+  const QString picture = m_root->filePath(QStringLiteral("pic.jpg"));
+  write(picture, QByteArrayLiteral("jpeg-bytes"));
+  AskAgent::Question question{QStringLiteral("Lantern Road"), {}, AskAgent::Mode::Next, picture, {}};
+  const auto next =
+      AskAgent::command(agent, QStringLiteral("/bin/claude"), QStringLiteral("/run/work"), question);
+  QCOMPARE(next.program, QStringLiteral("/bin/claude"));
+  QVERIFY(next.arguments.contains(QStringLiteral("--strict-mcp-config")));
+  QVERIFY(next.arguments.contains(QStringLiteral("--no-session-persistence")));
+  QCOMPARE(next.arguments.at(next.arguments.indexOf(QStringLiteral("--tools")) + 1), QString());
+  QVERIFY(!next.input.isEmpty());
+
+  question.mode = AskAgent::Mode::Lookup;
+  const auto lookup =
+      AskAgent::command(agent, QStringLiteral("/bin/claude"), QStringLiteral("/run/work"), question);
+  QCOMPARE(lookup.arguments.at(lookup.arguments.indexOf(QStringLiteral("--tools")) + 1),
+           QStringLiteral("WebSearch,WebFetch"));
+}
+
+void AskTests::unsupportedAgentHasNoCommand() {
+  const auto agent = AskAgent::named(QStringLiteral("opencode"));
+  AskAgent::Question question{QStringLiteral("Game"), {}, AskAgent::Mode::Next,
+                              QStringLiteral("/x.jpg"), {}};
+  QVERIFY(AskAgent::command(agent, QStringLiteral("/bin/opencode"), QStringLiteral("/w"), question)
+              .program.isEmpty());
+}
+
+void AskTests::readsCodexAndFailsClosedOnTools() {
+  const auto agent = AskAgent::named(QStringLiteral("codex"));
+  const QByteArray ok =
+      "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"First\"}}\n"
+      "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Go **left**.\"}}\n"
+      "{\"type\":\"turn.completed\"}\n";
+  const auto reply = AskAgent::read(agent, ok, AskAgent::Mode::Next);
+  QVERIFY(reply.done);
+  QVERIFY(!reply.policyViolation);
+  QCOMPARE(reply.answer, QStringLiteral("Go left."));
+
+  const QByteArray violation =
+      "{\"type\":\"item.started\",\"item\":{\"type\":\"command_execution\",\"command\":\"cat /etc/passwd\"}}\n";
+  const auto blocked = AskAgent::read(agent, violation, AskAgent::Mode::Next);
+  QVERIFY(blocked.done);
+  QVERIFY(blocked.policyViolation);
+  QVERIFY(blocked.answer.isEmpty());
+  QVERIFY(!blocked.error.isEmpty());
+}
+
+void AskTests::readsClaudeAndFailsClosedOnTools() {
+  const auto agent = AskAgent::named(QStringLiteral("claude"));
+  const QByteArray ok =
+      "{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[],\"mcp_servers\":[]}\n"
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Jump the gap.\"}\n";
+  const auto reply = AskAgent::read(agent, ok, AskAgent::Mode::Next);
+  QVERIFY(reply.done);
+  QVERIFY(!reply.policyViolation);
+  QCOMPARE(reply.answer, QStringLiteral("Jump the gap."));
+
+  // Unexpected tool in Next mode fails closed.
+  const QByteArray badTool =
+      "{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"Bash\"],\"mcp_servers\":[]}\n";
+  const auto blockedTool = AskAgent::read(agent, badTool, AskAgent::Mode::Next);
+  QVERIFY(blockedTool.done);
+  QVERIFY(blockedTool.policyViolation);
+
+  // WebSearch/WebFetch is allowed in Lookup mode, but Bash or MCP is still rejected.
+  const QByteArray lookupOk =
+      "{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"WebSearch\",\"WebFetch\"],\"mcp_servers\":[]}\n"
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Use the key.\"}\n";
+  const auto lookupReply = AskAgent::read(agent, lookupOk, AskAgent::Mode::Lookup);
+  QVERIFY(lookupReply.done);
+  QVERIFY(!lookupReply.policyViolation);
+
+  const QByteArray badMcp =
+      "{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"WebSearch\"],\"mcp_servers\":[{\"name\":\"fs\"}]}\n";
+  const auto blockedMcp = AskAgent::read(agent, badMcp, AskAgent::Mode::Lookup);
+  QVERIFY(blockedMcp.done);
+  QVERIFY(blockedMcp.policyViolation);
+
+  // Missing system/init event fails closed even when result reports success.
+  const QByteArray missingInit =
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Unverified answer.\"}\n";
+  const auto blockedMissingInit = AskAgent::read(agent, missingInit, AskAgent::Mode::Next);
+  QVERIFY(blockedMissingInit.done);
+  QVERIFY(blockedMissingInit.policyViolation);
+  QVERIFY(blockedMissingInit.answer.isEmpty());
+
+  // Malformed system/init (omitted tools or non-array mcp_servers) fails closed.
+  const QByteArray malformedInit =
+      "{\"type\":\"system\",\"subtype\":\"init\",\"mcp_servers\":null}\n"
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Unverified.\"}\n";
+  const auto blockedMalformed = AskAgent::read(agent, malformedInit, AskAgent::Mode::Next);
+  QVERIFY(blockedMalformed.done);
+  QVERIFY(blockedMalformed.policyViolation);
+  QVERIFY(blockedMalformed.answer.isEmpty());
+}
+
+void AskTests::plainText() {
+  QCOMPARE(AskAgent::plain(QStringLiteral("Press **X** on [Guide](https://example.com) `now`")),
+           QStringLiteral("Press X on Guide now"));
+}
+
+void AskTests::statusNeedsAskAgentAndGame() {
+  setEnabled(false);
+  AskService service(environment());
+  service.follow(game());
+  QVERIFY(service.guideStatus().isEmpty());
+
+  setEnabled(true);
+  setAgent(QStringLiteral("opencode"));
+  service.follow(game());
+  QVERIFY(service.guideStatus().isEmpty());
+
+  setAgent(QStringLiteral("codex"));
+  service.follow(game());
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+           QStringLiteral("ready"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("agent")).toString(),
+           QStringLiteral("Codex"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("canLookUp")).toBool(), false);
+}
+
+void AskTests::refusesEmptyOrSymlinkRuntimeDir() {
+  {
+    auto env = environment();
+    env.folder.clear();
+    AskService service(env);
+    service.follow(game());
+    QVERIFY(service.guideStatus().isEmpty());
+    QVERIFY(!service.ask(QStringLiteral("next"), m_root->filePath(QStringLiteral("x.jpg"))));
+  }
+  {
+    const QString target = m_root->filePath(QStringLiteral("real-dir"));
+    const QString link = m_root->filePath(QStringLiteral("symlink-ask"));
+    QVERIFY(QDir().mkpath(target));
+    QCOMPARE(::symlink(target.toUtf8().constData(), link.toUtf8().constData()), 0);
+    auto env = environment();
+    env.folder = link;
+    AskService service(env);
+    service.follow(game());
+    QVERIFY(service.guideStatus().isEmpty());
+    QVERIFY(!service.ask(QStringLiteral("next"), target + QStringLiteral("/shot.jpg")));
+  }
+}
+
+void AskTests::answersAndDeletesNonLookupShot() {
+  AskService service(environment());
+  service.follow(game());
+  const auto picture = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), picture));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+           QStringLiteral("thinking"));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("text")).toString(),
+           QStringLiteral("Walk up to Grim and press Triangle (Guide)."));
+  // Codex cannot Look it up, so the screenshot must be deleted immediately on completion.
+  QVERIFY(!QFileInfo::exists(picture));
+}
+
+void AskTests::claudeAnswersLooksUpAndCleansUp() {
+  setAgent(QStringLiteral("claude"));
+  AskService service(environment());
+  service.follow(game());
+  const auto picture = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), picture));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("text")).toString(),
+           QStringLiteral("Head out through the garage door."));
+  // Claude keeps the shot only while Look it up is available for the Next answer.
+  QVERIFY(QFileInfo::exists(picture));
+  QVERIFY(service.ask(QStringLiteral("lookup")));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("mode")).toString(),
+               QStringLiteral("lookup"));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  // Once Lookup finishes, the screenshot must be deleted.
+  QVERIFY(!QFileInfo::exists(picture));
+}
+
+void AskTests::policyViolationKillsAgentAndDropsShot() {
+  // Codex tool violation
+  {
+    AskService service(environment(QStringLiteral("violation")));
+    service.follow(game());
+    const auto picture = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), picture));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
+        QStringLiteral("Refused:")));
+    QVERIFY(!QFileInfo::exists(picture));
+  }
+  // Claude tool & MCP violations
+  setAgent(QStringLiteral("claude"));
+  for (const QString& mode : {QStringLiteral("violation"), QStringLiteral("mcp_violation")}) {
+    AskService service(environment(mode));
+    service.follow(game());
+    const auto picture = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), picture));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
+        QStringLiteral("Refused:")));
+    QVERIFY(!QFileInfo::exists(picture));
+  }
+}
+
+void AskTests::takesOnlyItsOwnPictures() {
+  AskService service(environment());
+  service.follow(game());
+  const QString outside = m_root->filePath(QStringLiteral("outside.jpg"));
+  write(outside, QByteArrayLiteral("nope"));
+  QVERIFY(!service.ask(QStringLiteral("next"), outside));
+  QVERIFY(QFileInfo::exists(outside));
+}
+
+void AskTests::oneQuestionAtATime() {
+  AskService service(environment(QStringLiteral("hang")));
+  service.follow(game());
+  const auto first = shot(service, QStringLiteral("a.jpg"));
+  const auto second = shot(service, QStringLiteral("b.jpg"));
+  QVERIFY(service.ask(QStringLiteral("next"), first));
+  QVERIFY(!service.ask(QStringLiteral("next"), second));
+  QVERIFY(!QFileInfo::exists(second));
+}
+
+void AskTests::failuresSayWhyAndDeleteShot() {
+  {
+    AskService service(environment(QStringLiteral("fail")));
+    service.follow(game());
+    const auto pic = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), pic));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
+        QStringLiteral("not logged in")));
+    QVERIFY(!QFileInfo::exists(pic));
+  }
+  {
+    AskService service(environment(QStringLiteral("turnfail")));
+    service.follow(game());
+    const auto pic = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), pic));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
+        QStringLiteral("usage limit reached")));
+    QVERIFY(!QFileInfo::exists(pic));
+  }
+  {
+    AskService service(environment(QStringLiteral("partial_turnfail")));
+    service.follow(game());
+    const auto pic = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), pic));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
+        QStringLiteral("stream interrupted")));
+    QVERIFY(!QFileInfo::exists(pic));
+  }
+  {
+    AskService service(environment(QStringLiteral("silent")));
+    service.follow(game());
+    const auto pic = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), pic));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(!QFileInfo::exists(pic));
+  }
+}
+
+void AskTests::slowAgentIsStopped() {
+  auto settings = environment(QStringLiteral("hang"));
+  settings.timeoutMs = 1500;
+  AskService service(settings);
+  service.follow(game());
+  const auto pic = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), pic));
+  QTRY_COMPARE_WITH_TIMEOUT(service.guideStatus().value(QStringLiteral("state")).toString(),
+                            QStringLiteral("failed"), 5000);
+  QVERIFY(!QFileInfo::exists(pic));
+  QTRY_VERIFY_WITH_TIMEOUT(service.findChildren<QProcess*>().isEmpty(), 3000);
+}
+
+void AskTests::missingAgent() {
+  QFile::remove(m_root->filePath(QStringLiteral("bin/codex")));
+  AskService service(environment());
+  service.follow(game());
+  const auto pic = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), pic));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+           QStringLiteral("failed"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("text")).toString(),
+           QStringLiteral("Codex isn't installed."));
+  QVERIFY(!QFileInfo::exists(pic));
+}
+
+void AskTests::anotherGameStartsOver() {
+  setAgent(QStringLiteral("claude"));
+  AskService service(environment());
+  service.follow(game());
+  const auto picture = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), picture));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  const auto unsent = shot(service, QStringLiteral("unsent.jpg"));
+  service.follow(game(200));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+           QStringLiteral("ready"));
+  QVERIFY(!service.guideStatus().contains(QStringLiteral("text")));
+  QVERIFY(!QFileInfo::exists(picture));
+  QVERIFY(!QFileInfo::exists(unsent));
+}
+
+void AskTests::endedGameLeavesNothing() {
+  setAgent(QStringLiteral("claude"));
+  auto settings = environment();
+  bool running = true;
+  settings.alive = [&running](qint64, qint64) { return running; };
+  AskService service(settings);
+  service.follow(game());
+  const auto picture = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), picture));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  service.follow({});
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+           QStringLiteral("answer"));
+  QVERIFY(QFileInfo::exists(picture));
+
+  running = false;
+  QSignalSpy changed(&service, &AskService::statusChanged);
+  service.follow({});
+  QCOMPARE(changed.count(), 1);
+  QVERIFY(service.guideStatus().isEmpty());
+  QVERIFY(!QFileInfo::exists(picture));
+}
+
+void AskTests::answeredAgentIsStoppedLater() {
+  auto settings = environment(QStringLiteral("linger"));
+  settings.exitGraceMs = 300;
+  AskService service(settings);
+  service.follow(game());
+  QVERIFY(service.ask(QStringLiteral("next"), shot(service)));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  QTRY_VERIFY_WITH_TIMEOUT(service.findChildren<QProcess*>().isEmpty(), 4000);
+}
+
+void AskTests::turningOffStopsTheQuestion() {
+  AskService service(environment(QStringLiteral("hang")));
+  service.follow(game());
+  const auto picture = shot(service);
+  QVERIFY(service.ask(QStringLiteral("next"), picture));
+  setEnabled(false);
+  service.follow(game());
+  QVERIFY(service.guideStatus().isEmpty());
+  QVERIFY(!QFileInfo::exists(picture));
+  QTRY_VERIFY_WITH_TIMEOUT(service.findChildren<QProcess*>().isEmpty(), 3000);
+  setEnabled(true);
+  service.follow(game());
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+           QStringLiteral("ready"));
+}
+
+QTEST_GUILESS_MAIN(AskTests)
+#include "AskTests.moc"

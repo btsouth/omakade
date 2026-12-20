@@ -86,6 +86,70 @@ bool usable(const Paths& paths) {
   return false;
 }
 
+bool barWidgetAvailable(const Paths& paths) {
+  return usable(paths) && QFileInfo::exists(paths.shellConfig);
+}
+
+bool barWidgetEnabled(const Paths& paths) {
+  QFile file(paths.shellConfig);
+  if (!file.open(QIODevice::ReadOnly)) return false;
+  const QJsonObject layout =
+      QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("bar")).toObject()
+          .value(QStringLiteral("layout")).toObject();
+  for (const auto& slot : {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}) {
+    for (const QJsonValue& item : layout.value(slot).toArray()) {
+      if (item.toObject().value(QStringLiteral("id")).toString() == QLatin1String(kId)) return true;
+    }
+  }
+  return false;
+}
+
+bool setBarWidgetEnabled(const Paths& paths, bool enabled) {
+  QFile file(paths.shellConfig);
+  if (!file.open(QIODevice::ReadOnly)) return false;
+  const QFileDevice::Permissions existingPerms = file.permissions();
+  QJsonParseError err;
+  const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+  file.close();
+  if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
+  QJsonObject root = doc.object();
+  QJsonObject bar = root.value(QStringLiteral("bar")).toObject();
+  QJsonObject layout = bar.value(QStringLiteral("layout")).toObject();
+
+  bool changed = false;
+  bool present = false;
+  for (const auto& slot : {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}) {
+    QJsonArray arr = layout.value(slot).toArray();
+    QJsonArray filtered;
+    for (const QJsonValue& item : arr) {
+      if (item.toObject().value(QStringLiteral("id")).toString() == QLatin1String(kId)) {
+        present = true;
+        if (enabled) filtered.append(item);
+        else changed = true;
+      } else {
+        filtered.append(item);
+      }
+    }
+    if (!enabled) layout.insert(slot, filtered);
+  }
+  if (enabled && !present) {
+    QJsonArray right = layout.value(QStringLiteral("right")).toArray();
+    right.prepend(QJsonObject{{QStringLiteral("id"), QLatin1String(kId)}});
+    layout.insert(QStringLiteral("right"), right);
+    changed = true;
+  }
+  if (!changed) return true;
+  bar.insert(QStringLiteral("layout"), layout);
+  root.insert(QStringLiteral("bar"), bar);
+
+  QSaveFile out(paths.shellConfig);
+  if (!out.open(QIODevice::WriteOnly)) return false;
+  if (existingPerms != QFileDevice::Permissions()) out.setPermissions(existingPerms);
+  const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+  if (out.write(bytes) != bytes.size() || !out.commit()) return false;
+  return true;
+}
+
 bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
             const QProcessEnvironment& environment, const std::function<bool()>& calm) {
   const auto state = retry ? retry : std::make_shared<RetryState>();

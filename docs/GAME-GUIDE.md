@@ -8,11 +8,23 @@ Omakade: it starts or leaves fullscreen Game Mode on the current display.
 Super + Ctrl + G keeps the existing Game Mode behavior.
 
 The panel shows the game's art, session and total time, the clock and any
-controller battery UPower reports. Below that: Resume, Screenshot and Record
-clip, sound volume and output, the performance readings that are available, and
-Quit, which asks before it acts. Clip N s appears while [highlights](HIGHLIGHTS.md) are
-recording the game, and Save last N seconds while an outside replay buffer runs. Unknown
-readings stay absent.
+controller battery UPower reports. Below that: Resume, optional [Ask](ASK.md)
+("What now?"), Screenshot and Record clip, Achievements (for games with cached
+Steam, RetroAchievements, or Xbox achievements, reporting exact total and
+unlocked counts even above 300 entries), System quick controls (Power profile,
+Night light, and per-output Brightness), sound volume and output, the
+performance readings that are available, and Quit, which asks before it acts.
+Clip N s appears while [highlights](HIGHLIGHTS.md) are recording the game, and
+Save last N seconds while an outside replay buffer runs. Unknown readings stay
+absent.
+
+## Omarchy bar status widget
+
+The `omakade.guide` plugin also ships an opt-in bar widget (`BarWidget.qml`).
+Turn it on in **Settings > Controls > Omarchy bar widget** to add Omakade to
+`~/.config/omarchy/shell.json`. While a game is running, Game Mode is parked,
+or a clip is recording, the bar shows a compact status pill; clicking it opens
+the guide or resumes Game Mode. Turning the toggle off removes the entry cleanly.
 
 In Game Mode the panel adds **Desktop**, which parks the session as Home did
 before the guide: the game is hidden and muted and keeps running. Home on the

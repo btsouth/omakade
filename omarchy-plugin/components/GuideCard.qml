@@ -32,9 +32,21 @@ Column {
     width: parent.width
   }
 
+  AchievementsView {
+    visible: card.g.view === "achievements"
+    g: card.g
+    width: parent.width
+  }
+
+  SystemView {
+    visible: card.g.view === "system"
+    g: card.g
+    width: parent.width
+  }
+
   ActionButton {
     readonly property var spec: card.g.rowSpec("resume")
-    visible: !!card.g.game
+    visible: !!card.g.game && card.g.onMain
     g: card.g
     key: "resume"
     width: parent.width
@@ -52,7 +64,7 @@ Column {
   Row {
     id: extras
     readonly property var keys: [].concat(card.g.showDesktop ? ["desktop"] : [], card.g.showRetroarch ? ["retroarch"] : [])
-    visible: extras.keys.length > 0
+    visible: card.g.onMain && extras.keys.length > 0
     width: parent.width
     spacing: card.gap
     Repeater {
@@ -70,10 +82,17 @@ Column {
     }
   }
 
+  AskBlock {
+    visible: card.g.onMain && card.g.showAsk
+    g: card.g
+    width: parent.width
+  }
+
   // Capture. Save N s joins as a third tile while a replay buffer runs.
   Row {
     id: tiles
     readonly property var keys: card.g.grid.filter(function(row) { return row.indexOf("screenshot") >= 0 })[0] || []
+    visible: card.g.onMain
     width: parent.width
     spacing: card.gap
     Repeater {
@@ -94,9 +113,32 @@ Column {
     }
   }
 
+  // Achievements and System sub-views share one compact row to keep the main card short.
+  Row {
+    id: subviews
+    readonly property var keys: [].concat(card.g.showAchievements ? ["achievements"] : [], card.g.showSystem ? ["system"] : [])
+    visible: card.g.onMain && subviews.keys.length > 0
+    width: parent.width
+    spacing: card.gap
+    Repeater {
+      model: subviews.keys
+      ActionButton {
+        required property string modelData
+        readonly property var spec: card.g.rowSpec(modelData)
+        g: card.g
+        key: modelData
+        width: Math.floor((subviews.width - subviews.spacing * (subviews.keys.length - 1)) / subviews.keys.length)
+        height: card.g.sized(Style.space(48))
+        icon: spec.icon
+        label: spec.label
+        value: spec.value || ""
+      }
+    }
+  }
+
   Column {
     width: parent.width
-    visible: card.g.volumeAvailable || card.g.outputs.length > 1
+    visible: card.g.onMain && (card.g.volumeAvailable || card.g.outputs.length > 1)
     spacing: card.g.sized(Style.space(10))
     SectionHead {
       g: card.g
@@ -131,7 +173,7 @@ Column {
 
   Column {
     width: parent.width
-    visible: card.readoutCount > 0
+    visible: card.g.onMain && card.readoutCount > 0
     spacing: card.g.sized(Style.space(10))
     SectionHead {
       g: card.g
@@ -167,12 +209,12 @@ Column {
   Sep {
     g: card.g
     bleed: card.bleed
-    visible: !!card.g.game
+    visible: !!card.g.game && card.g.onMain
   }
 
   ActionButton {
     readonly property var spec: card.g.rowSpec("quit")
-    visible: !!card.g.game && card.g.view !== "confirm"
+    visible: !!card.g.game && card.g.view === "main"
     g: card.g
     key: "quit"
     urgent: true
@@ -190,13 +232,14 @@ Column {
   }
 
   HintLine {
+    visible: card.g.onMain
     g: card.g
     anchors.horizontalCenter: parent.horizontalCenter
   }
 
   // Home opens this card, so RetroArch's own menu moves to a combo.
   Text {
-    visible: card.g.retroarchCombo !== ""
+    visible: card.g.onMain && card.g.retroarchCombo !== ""
     anchors.horizontalCenter: parent.horizontalCenter
     topPadding: card.g.sized(Style.space(6))
     textFormat: Text.PlainText

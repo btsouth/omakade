@@ -1,4 +1,8 @@
 #include "app/AppSettings.h"
+#include "ask/AskAgent.h"
+#include "guide/GuidePlugin.h"
+
+#include <QCoreApplication>
 #include "launch/GamingTools.h"
 
 #include "highlights/HighlightSettings.h"
@@ -1079,6 +1083,50 @@ QString AppSettings::highlightFolder() { return HighlightSettings::folder(); }
 
 bool AppSettings::highlightRecorderInstalled() { return !ReplayBuffer::findRecorder().isEmpty(); }
 
+void AppSettings::setAsk(bool value) {
+  if (m_ask == value) return;
+  m_ask = value;
+  save();
+  emit askChanged();
+}
+
+QString AppSettings::askAgentName() const {
+  return AskAgent::defaultAgent(QDir::homePath()).name;
+}
+
+bool AppSettings::askAgentSupported() const {
+  return AskAgent::defaultAgent(QDir::homePath()).supported;
+}
+
+bool AppSettings::askAgentCanLookUp() const {
+  return AskAgent::defaultAgent(QDir::homePath()).canLookUp;
+}
+
+void AppSettings::refreshAskAgent() { emit askChanged(); }
+
+namespace {
+GuidePlugin::Paths appGuidePluginPaths() {
+  return GuidePlugin::defaultPaths(
+      QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
+      QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation),
+      QCoreApplication::applicationDirPath());
+}
+} // namespace
+
+bool AppSettings::barWidgetAvailable() const {
+  return GuidePlugin::barWidgetAvailable(appGuidePluginPaths());
+}
+
+bool AppSettings::barWidgetEnabled() const {
+  return GuidePlugin::barWidgetEnabled(appGuidePluginPaths());
+}
+
+void AppSettings::setBarWidgetEnabled(bool enabled) {
+  if (GuidePlugin::setBarWidgetEnabled(appGuidePluginPaths(), enabled)) {
+    emit barWidgetChanged();
+  }
+}
+
 void AppSettings::setGameModeByDefault(bool value) {
   if (m_gameModeByDefault == value) return;
   m_gameModeByDefault = value;
@@ -1359,6 +1407,7 @@ void AppSettings::load() {
     m_highlightSeconds = highlights.clipSeconds;
     m_highlightAchievements = highlights.achievementClips;
   }
+  m_ask = AskAgent::enabled(contents);
   m_protectRetroArchSaves = readEnabled(QStringLiteral("protect_retroarch_saves"), true);
   m_trackPlaySessions = readEnabled(QStringLiteral("track_play_sessions"), true);
   m_couchModeEnabled = readEnabled(QStringLiteral("couch_mode_enabled"), false);
@@ -1545,6 +1594,7 @@ bool AppSettings::save() {
                   .arg(m_highlights ? QStringLiteral("true") : QStringLiteral("false"))
                   .arg(m_highlightSeconds)
                   .arg(m_highlightAchievements ? QStringLiteral("true") : QStringLiteral("false"));
+  contents += QStringLiteral("ask = %1\n").arg(m_ask ? QStringLiteral("true") : QStringLiteral("false"));
   contents += QStringLiteral("protondb_badges = %1\n").arg(m_protonDbBadges ? QStringLiteral("true") : QStringLiteral("false"));
   contents += QStringLiteral("metadata_auto_identify = %1\n").arg(m_metadataAutoIdentify ? QStringLiteral("true") : QStringLiteral("false"));
   const auto jsonString = [](const QString& value) {

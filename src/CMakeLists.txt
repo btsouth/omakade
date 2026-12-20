@@ -263,6 +263,7 @@ target_precompile_headers(omakade_core PRIVATE
 add_subdirectory(achievements)
 add_subdirectory(app)
 add_subdirectory(artwork)
+add_subdirectory(ask)
 add_subdirectory(backup)
 add_subdirectory(gamemode)
 add_subdirectory(guide)

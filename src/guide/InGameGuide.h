@@ -68,8 +68,11 @@ public:
   // the way closing the guide does, then open the guide over it.
   void reopen(const QString& node);
   void setAchievementDatabase(const QString& path) { m_achievementDatabase = path; }
+  void invalidateAchievements();
   // {seconds} while Omakade's replay buffer runs for the game, which adds the Clip tile.
   void setHighlights(const QJsonObject& status);
+  // Ask status from AskService: {agent, state, mode, text, started, at, lookup, shots}.
+  void setAsk(const QJsonObject& status);
   // A short message on the open card, such as a clip's result. Nothing when it is closed.
   void notice(const QString& title, const QString& detail = {}) { if (m_opened) toast(title, detail); }
 signals:
@@ -81,6 +84,10 @@ signals:
   // Clip was chosen. openMs is how long ago the guide was summoned, so the clip can end
   // where the game did rather than on the card.
   void highlightRequested(qint64 openMs);
+  // "What now?" or "Look it up" in the guide card.
+  void askRequested(const QString& mode, const QString& image);
+  // The pinned game exited while the guide was open.
+  void gameExited();
 private:
   friend class InGameGuideTests;
   void refreshGame();
@@ -124,7 +131,13 @@ private:
   QString m_output, m_family = "keyboard", m_token, m_socketPath;
   GuideInput m_input;
   GuideArt m_art;
+  struct AchievementSnapshot {
+    int total = 0;
+    int unlocked = 0;
+    QJsonArray items;
+  };
   QString m_achievementDatabase;
+  static AchievementSnapshot achievementSnapshot(const QString& appId, const QString& path);
   static QJsonArray achievementItems(const QString& appId, const QString& path);
   GameModeWindow gameWindow(const QVariantMap& session) const;
   int m_testPadWriter = -1;
@@ -135,7 +148,11 @@ private:
   bool m_refreshing = false;
   GameModeWindow m_window;
   QJsonArray m_achievements;
+  int m_achievementsTotal = 0;
+  int m_achievementsUnlocked = 0;
+  QString m_achievementStamp;
   QJsonObject m_highlights;
+  QJsonObject m_ask;
   QString m_achievementKey;
   void cacheAchievements();
   GuideActions::Tree m_resumeTree, m_quitTree;

@@ -2030,6 +2030,79 @@ import "Counts.js" as Counts
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
                     wrapMode: Text.Wrap
                 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: Preferences.barWidgetAvailable
+                    Text {
+                        Layout.fillWidth: true
+                        text: "OMARCHY BAR WIDGET"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "barWidgetEnabledButton"
+                        compact: true
+                        text: Preferences.barWidgetEnabled ? "ON" : "OFF"
+                        onClicked: Preferences.barWidgetEnabled = !Preferences.barWidgetEnabled
+                    }
+                }
+                Text {
+                    objectName: "barWidgetStatus"
+                    Layout.fillWidth: true
+                    visible: Preferences.barWidgetAvailable
+                    text: Preferences.barWidgetEnabled
+                          ? "Omakade's status indicator is on your Omarchy top bar. Click it to open the in-game guide or resume a parked Game Mode session."
+                          : "Optionally add a lightweight live game, Game Mode, and recording indicator to your Omarchy top bar."
+                    color: Theme.mutedText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                    wrapMode: Text.Wrap
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: "IN-GAME ASK (\"WHAT NOW?\")"
+                        color: Theme.foreground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.label * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "askEnabledButton"
+                        compact: true
+                        text: Preferences.ask ? "ON" : "OFF"
+                        onClicked: Preferences.ask = !Preferences.ask
+                    }
+                }
+                Text {
+                    objectName: "askStatus"
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    text: (Preferences.askAgentSupported
+                           ? "Uses " + Preferences.askAgentName + " (your default Omarchy AI agent) under your own account"
+                             + (Preferences.askAgentCanLookUp ? ", with optional Look it up web search." : ".")
+                           : Preferences.askAgentName !== ""
+                             ? "Default Omarchy agent (" + Preferences.askAgentName + ") is not supported yet. Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent."
+                             : "Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent to enable Ask.")
+                          + " Off by default: each question sends a screenshot of your paused game display and its title to your agent's provider. The agent runs in an isolated empty directory with local file and shell tools disabled; screenshots are deleted automatically."
+                    color: Theme.mutedText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                    wrapMode: Text.Wrap
+                }
+                Text {
+                    objectName: "askRequirement"
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: Preferences.ask && !!SessionRecorderStatus && !SessionRecorderStatus.recorderRunning
+                          ? "Ask runs in Omakade's background service, which is not running. Start it with: systemctl --user enable --now omakade-sessiond"
+                          : ""
+                    color: Theme.brightForeground
+                    font.family: Theme.fontFamily
+                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                    wrapMode: Text.Wrap
+                }
                 Text {
                     objectName: "gameModeStatus"
                     Layout.fillWidth: true
