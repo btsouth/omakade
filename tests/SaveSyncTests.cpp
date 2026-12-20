@@ -58,6 +58,7 @@ private slots:
   void symlinksRefusedOnLocalAndRemote();
   void pullRollsBackOnWriteFailure();
   void pullDeletesRemovedSlotsEnforcesTreeFilterAndRecoversCrashJournal();
+  void competingHeadsKeepLocalDeletionAndPendingLaunchGrace();
   void pendingJobsStabilizeAndSurviveOfflineMount();
   void ludusaviArgumentsAreStrict();
   void diskUsageSteamAcfSheetHardlinksSymlinkLoopAndBounds();
@@ -425,12 +426,119 @@ void SaveSyncTests::pullDeletesRemovedSlotsEnforcesTreeFilterAndRecoversCrashJou
        }},
   };
   writeBytes(journalPath, QJsonDocument(journal).toJson(QJsonDocument::Compact));
+  // Recovery refuses to replay while an emulator is running!
+  writeBytes(journalPath, QJsonDocument(journal).toJson(QJsonDocument::Compact));
+  QString runningErr;
+  QVERIFY(!SaveSync::recoverPendingRollbacks(
+      dir.filePath(QStringLiteral("stateCrash")), [] { return true; }, &runningErr));
+  QVERIFY(QFileInfo::exists(journalPath));
+
   QString recoverErr;
-  QVERIFY2(SaveSync::recoverPendingRollbacks(dir.filePath(QStringLiteral("stateCrash")), &recoverErr),
+  QVERIFY2(SaveSync::recoverPendingRollbacks(
+               dir.filePath(QStringLiteral("stateCrash")), [] { return false; }, &recoverErr),
            qPrintable(recoverErr));
   QCOMPARE(readBytes(liveFile), originalBytes);
   QVERIFY(!QFileInfo::exists(newFile));
   QVERIFY(!QFileInfo::exists(journalPath));
+}
+
+void SaveSyncTests::competingHeadsKeepLocalDeletionAndPendingLaunchGrace() {
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString syncRoot = dir.filePath(QStringLiteral("sync"));
+  const QString stateA = dir.filePath(QStringLiteral("stateA"));
+  const QString stateB = dir.filePath(QStringLiteral("stateB"));
+  const QString replicaB = dir.filePath(QStringLiteral("replicaB"));
+  QVERIFY(QDir().mkpath(syncRoot));
+  QVERIFY(QDir().mkpath(replicaB));
+
+  const QString saveA = dir.filePath(QStringLiteral("a/save.srm"));
+  const QString saveB = dir.filePath(QStringLiteral("b/save.srm"));
+  writeBytes(saveA, "ANCESTOR");
+  const SaveSync::TargetSet targetsA{QStringLiteral("retroarch:dag"), QStringLiteral("DAG"),
+                                     false, {{QStringLiteral("sram"), saveA, false, {}, {}}}};
+  const SaveSync::TargetSet targetsB{QStringLiteral("retroarch:dag"), QStringLiteral("DAG"),
+                                     false, {{QStringLiteral("sram"), saveB, false, {}, {}}}};
+  const auto notRunning = [] { return false; };
+
+  // 1. Interrupted local staging dir (.staging-*) never bricks first push.
+  QVERIFY(QDir().mkpath(syncRoot + QStringLiteral("/games/retroarch_dag/snapshots/.staging-old")));
+  const auto basePush = SaveSync::sync(targetsA, syncRoot, stateA, notRunning);
+  QCOMPARE(basePush.outcome, SaveSync::Outcome::Pushed);
+  QCOMPARE(SaveSync::sync(targetsB, syncRoot, stateB, notRunning).outcome, SaveSync::Outcome::Pulled);
+
+  // 2. Simulate disconnected Syncthing replicas: copy syncRoot -> replicaB, both push offline,
+  // then merge snapshot folders back (overwriting latest.json with B's pointer).
+  const QString baseSnapRel = QStringLiteral("games/retroarch_dag/snapshots/") + basePush.snapshotId;
+  QVERIFY(QDir().mkpath(replicaB + QLatin1Char('/') + baseSnapRel + QStringLiteral("/files/sram")));
+  QVERIFY(QFile::copy(syncRoot + QStringLiteral("/games/retroarch_dag/latest.json"),
+                      replicaB + QStringLiteral("/games/retroarch_dag/latest.json")));
+  QVERIFY(QFile::copy(syncRoot + QLatin1Char('/') + baseSnapRel + QStringLiteral("/manifest.json"),
+                      replicaB + QLatin1Char('/') + baseSnapRel + QStringLiteral("/manifest.json")));
+  QVERIFY(QFile::copy(syncRoot + QLatin1Char('/') + baseSnapRel + QStringLiteral("/files/sram/data"),
+                      replicaB + QLatin1Char('/') + baseSnapRel + QStringLiteral("/files/sram/data")));
+
+  writeBytes(saveA, "CONCURRENT-A");
+  writeBytes(saveB, "CONCURRENT-B");
+  const auto pushA = SaveSync::sync(targetsA, syncRoot, stateA, notRunning);
+  const auto pushB = SaveSync::sync(targetsB, replicaB, stateB, notRunning);
+  QCOMPARE(pushA.outcome, SaveSync::Outcome::Pushed);
+  QCOMPARE(pushB.outcome, SaveSync::Outcome::Pushed);
+
+  // Replicate B's snapshot & latest.json into syncRoot (overwriting A's latest.json!).
+  const QString bSnapRel = QStringLiteral("games/retroarch_dag/snapshots/") + pushB.snapshotId;
+  QVERIFY(QDir().mkpath(syncRoot + QLatin1Char('/') + bSnapRel + QStringLiteral("/files/sram")));
+  QVERIFY(QFile::copy(replicaB + QLatin1Char('/') + bSnapRel + QStringLiteral("/manifest.json"),
+                      syncRoot + QLatin1Char('/') + bSnapRel + QStringLiteral("/manifest.json")));
+  QVERIFY(QFile::copy(replicaB + QLatin1Char('/') + bSnapRel + QStringLiteral("/files/sram/data"),
+                      syncRoot + QLatin1Char('/') + bSnapRel + QStringLiteral("/files/sram/data")));
+  QFile::remove(syncRoot + QStringLiteral("/games/retroarch_dag/latest.json"));
+  QVERIFY(QFile::copy(replicaB + QStringLiteral("/games/retroarch_dag/latest.json"),
+                      syncRoot + QStringLiteral("/games/retroarch_dag/latest.json")));
+
+  // Machine A MUST detect competing heads and report Conflict (never silently pull B!).
+  const auto diverged = SaveSync::sync(targetsA, syncRoot, stateA, notRunning);
+  QCOMPARE(diverged.outcome, SaveSync::Outcome::Conflict);
+  QCOMPARE(readBytes(saveA), QByteArray("CONCURRENT-A"));
+
+  // Resolving Keep Local publishes a merge snapshot retiring both competing heads.
+  const auto merged = SaveSync::resolveConflictKeepLocal(targetsA, syncRoot, stateA, notRunning);
+  QCOMPARE(merged.outcome, SaveSync::Outcome::Pushed);
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::UpToDate);
+
+  // 3. Deleting the final local save triggers Conflict, and Keep Local resolves it via emptyDeletion!
+  QVERIFY(QFile::remove(saveA));
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::Conflict);
+  const auto delPush = SaveSync::resolveConflictKeepLocal(targetsA, syncRoot, stateA, notRunning);
+  QCOMPARE(delPush.outcome, SaveSync::Outcome::Pushed);
+  QVERIFY(SaveSync::loadConflicts(stateA).isEmpty());
+  QCOMPARE(SaveSync::sync(targetsA, syncRoot, stateA, notRunning).outcome, SaveSync::Outcome::UpToDate);
+
+  // 4. Pending job enqueued before emulator starts stays queued during grace window instead of
+  // being dropped as UpToDate before the game writes saves.
+  const QString stateGrace = dir.filePath(QStringLiteral("stateGrace"));
+  writeBytes(saveA, "BEFORE-PLAY");
+  const QString preHash = SaveSync::computeLocalHash(targetsA.targets);
+  SaveSync::PendingJob job;
+  job.portableId = QStringLiteral("retroarch:grace");
+  job.title = QStringLiteral("Grace Game");
+  job.source = QStringLiteral("RetroArch");
+  job.targets = targetsA.targets;
+  job.launchedAt = QDateTime::currentSecsSinceEpoch();
+  job.launchHash = preHash;
+  job.seenRunning = false;
+  QVERIFY(SaveSync::enqueuePendingJob(stateGrace, job));
+
+  // Two idle polls with unchanged hash & seenRunning==false must NOT drop the job!
+  QCOMPARE(SaveSync::processPendingJobs(stateGrace, syncRoot, notRunning, 2).deferred, 1);
+  QCOMPARE(SaveSync::processPendingJobs(stateGrace, syncRoot, notRunning, 2).deferred, 1);
+  QCOMPARE(SaveSync::loadPendingJobs(stateGrace).size(), 1);
+
+  // Once sessiond marks the game seenRunning and it exits, stabilization completes and pushes!
+  QVERIFY(SaveSync::markPendingJobsRunning(stateGrace));
+  QCOMPARE(SaveSync::processPendingJobs(stateGrace, syncRoot, notRunning, 2).deferred, 1);
+  QCOMPARE(SaveSync::processPendingJobs(stateGrace, syncRoot, notRunning, 2).completed, 1);
+  QVERIFY(SaveSync::loadPendingJobs(stateGrace).isEmpty());
 }
 
 void SaveSyncTests::pendingJobsStabilizeAndSurviveOfflineMount() {
@@ -451,7 +559,14 @@ void SaveSyncTests::pendingJobsStabilizeAndSurviveOfflineMount() {
 
   const auto notRunning = [] { return false; };
 
-  // Poll 1: observes hash (stablePolls = 1 < 2) -> deferred.
+  // NAS is offline -> defers immediately without hashing or losing the job!
+  const auto pOffline = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
+  QCOMPARE(pOffline.completed, 0);
+  QCOMPARE(pOffline.deferred, 1);
+  QCOMPARE(SaveSync::loadPendingJobs(state).size(), 1);
+
+  // NAS comes online -> Poll 1 observes initial hash (stablePolls = 1 < 2) -> deferred.
+  QVERIFY(QDir().mkpath(syncRoot));
   const auto p1 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
   QCOMPARE(p1.completed, 0);
   QCOMPARE(p1.deferred, 1);
@@ -462,17 +577,10 @@ void SaveSyncTests::pendingJobsStabilizeAndSurviveOfflineMount() {
   QCOMPARE(p2.completed, 0);
   QCOMPARE(p2.deferred, 1);
 
-  // Poll 3: stable, but NAS mount is still offline -> stays deferred without losing job!
+  // Poll 3: hash stabilizes (stablePolls = 2) -> completes cleanly!
   const auto p3 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
-  QCOMPARE(p3.completed, 0);
-  QCOMPARE(p3.deferred, 1);
-  QCOMPARE(SaveSync::loadPendingJobs(state).size(), 1);
-
-  // NAS comes online -> completes cleanly on next poll!
-  QVERIFY(QDir().mkpath(syncRoot));
-  const auto p4 = SaveSync::processPendingJobs(state, syncRoot, notRunning, 2);
-  QCOMPARE(p4.completed, 1);
-  QCOMPARE(p4.deferred, 0);
+  QCOMPARE(p3.completed, 1);
+  QCOMPARE(p3.deferred, 0);
   QVERIFY(SaveSync::loadPendingJobs(state).isEmpty());
 }
 
@@ -594,6 +702,18 @@ void SaveSyncTests::mediaLibraryIndexesOwnedScreenshotsAndRefusesForeignTrash() 
            0);
   QVERIFY(!MediaLibrary::trashOwnedMedia(evilLink, {shotsRoot}, &err));
   QVERIFY(QFileInfo::exists(foreignFile));
+
+  // Symlinked media root (e.g. ~/Pictures -> /data/Pictures) still indexes owned screenshots.
+  const QString linkedShotsRoot = dir.filePath(QStringLiteral("PicturesLink"));
+  QCOMPARE(::symlink(QFile::encodeName(shotsRoot).constData(),
+                     QFile::encodeName(linkedShotsRoot).constData()),
+           0);
+  const QString viaLink = linkedShotsRoot + QStringLiteral("/screenshot-via-link.png");
+  writeBytes(shotsRoot + QStringLiteral("/screenshot-via-link.png"), "PNGDATA2");
+  const auto savedViaLink = MediaLibrary::recordScreenshot(
+      db, viaLink, QStringLiteral("Steam"), QStringLiteral("620"), QStringLiteral("Portal 2"),
+      1700000001, {QFileInfo(linkedShotsRoot).canonicalFilePath()});
+  QVERIFY(savedViaLink.id > 0);
 
   db.close();
   db = QSqlDatabase();

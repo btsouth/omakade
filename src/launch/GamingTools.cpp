@@ -128,17 +128,19 @@ bool validProtonRunnerName(const QString& name) {
 bool isDangerousEnvKey(const QString& key) {
   const QString upper = key.toUpper();
   static const QSet<QString> exact{
-      QStringLiteral("LD_PRELOAD"),     QStringLiteral("LD_LIBRARY_PATH"),
-      QStringLiteral("LD_AUDIT"),       QStringLiteral("LD_DYNAMIC_WEAK"),
-      QStringLiteral("PATH"),           QStringLiteral("WINEDLLOVERRIDES"),
-      QStringLiteral("PROTONPATH"),     QStringLiteral("PYTHONPATH"),
-      QStringLiteral("PYTHONSTARTUP"),  QStringLiteral("PERL5OPT"),
-      QStringLiteral("RUBYOPT"),        QStringLiteral("NODE_OPTIONS"),
-      QStringLiteral("BASH_ENV"),       QStringLiteral("ENV"),
-      QStringLiteral("ZDOTDIR"),        QStringLiteral("GCONV_PATH"),
+      QStringLiteral("PATH"),             QStringLiteral("WINEDLLOVERRIDES"),
+      QStringLiteral("WINEDLLPATH"),      QStringLiteral("PROTONPATH"),
+      QStringLiteral("VK_ADD_LAYER_PATH"), QStringLiteral("VK_ICD_FILENAMES"),
+      QStringLiteral("VK_DRIVER_FILES"),  QStringLiteral("QT_PLUGIN_PATH"),
+      QStringLiteral("GST_PLUGIN_PATH"),  QStringLiteral("PYTHONPATH"),
+      QStringLiteral("PYTHONSTARTUP"),    QStringLiteral("PERL5OPT"),
+      QStringLiteral("RUBYOPT"),          QStringLiteral("NODE_OPTIONS"),
+      QStringLiteral("BASH_ENV"),         QStringLiteral("ENV"),
+      QStringLiteral("ZDOTDIR"),          QStringLiteral("GCONV_PATH"),
       QStringLiteral("IFS"),
   };
-  return exact.contains(upper) || upper.startsWith(QStringLiteral("DYLD_"));
+  return exact.contains(upper) || upper.startsWith(QStringLiteral("LD_")) ||
+         upper.startsWith(QStringLiteral("DYLD_"));
 }
 
 bool isSensitiveEnvKey(const QString& key) {

@@ -62,6 +62,10 @@ struct Reply {
 // unexpected tools or MCP servers for the requested mode.
 [[nodiscard]] Reply read(const Agent& agent, const QByteArray& output, Mode mode = Mode::Next);
 
+// Verifies that the installed CLI's `--version` output is a supported version whose
+// sandboxing and tool-disabling flags are known to work as expected.
+[[nodiscard]] bool supportedVersionOutput(const Agent& agent, const QString& versionOutput);
+
 [[nodiscard]] QString plain(const QString& text);
 
 } // namespace AskAgent

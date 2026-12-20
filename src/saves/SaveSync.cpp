@@ -19,6 +19,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <filesystem>
 #include <unistd.h>
 
 namespace SaveSync {
@@ -29,8 +30,12 @@ constexpr int kStateFormat = 1;
 constexpr qint64 kMaxFileBytes = 256LL * 1024 * 1024;
 constexpr qint64 kMaxTotalBytes = 512LL * 1024 * 1024;
 constexpr int kMaxFilesPerGame = 4096;
+constexpr int kMaxSnapshotsPerGame = 10;
+constexpr int kMaxRollbackDirsPerGame = 2;
+constexpr qint64 kMinLaunchIdleGraceSecs = 120;
 constexpr qint64 kRomHeadBytes = 16LL * 1024 * 1024;
 constexpr qint64 kRomTailBytes = 64LL * 1024;
+constexpr auto kEmptyDeletionHash = "empty";
 
 QString sha256Bytes(const QByteArray& bytes) {
   return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
@@ -294,18 +299,75 @@ QString remoteGameDir(const QString& syncRoot, const QString& portableId) {
   return QDir::cleanPath(syncRoot) + QStringLiteral("/games/") + safeDir;
 }
 
+void pruneOldRollbackDirs(const QString& stateDir, const QString& portableId) {
+  const QString root = QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-rollback/") +
+                       sanitizeSlug(portableId, 64);
+  if (!QFileInfo::exists(root) || !noSymlinkComponents(root)) return;
+  const QDir dir(root);
+  const QStringList entries = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+  if (entries.size() <= kMaxRollbackDirsPerGame) return;
+  for (int i = 0; i < entries.size() - kMaxRollbackDirsPerGame; ++i) {
+    const QString path = dir.filePath(entries.at(i));
+    if (noSymlinkComponents(path)) QDir(path).removeRecursively();
+  }
+}
+
+void pruneOldSnapshots(const QString& gameDir, const QSet<QString>& keepIds) {
+  const QString snapsPath = gameDir + QStringLiteral("/snapshots");
+  if (!QFileInfo::exists(snapsPath) || !noSymlinkComponents(snapsPath)) return;
+  const QDir snaps(snapsPath);
+  struct SnapMeta {
+    QString id;
+    qint64 createdAt = 0;
+  };
+  QVector<SnapMeta> removable;
+  const QStringList dirs =
+      snaps.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
+  for (const QString& name : dirs) {
+    if (name.startsWith(QStringLiteral(".staging-"))) continue;
+    if (keepIds.contains(name)) continue;
+    const QString manifestPath = snaps.filePath(name) + QStringLiteral("/manifest.json");
+    QFile mf(manifestPath);
+    if (!mf.open(QIODevice::ReadOnly) || mf.size() > 4 * 1024 * 1024) continue;
+    const QJsonDocument doc = QJsonDocument::fromJson(mf.readAll());
+    if (!doc.isObject()) continue;
+    removable.append({name, doc.object().value(QStringLiteral("createdAt")).toInteger(0)});
+  }
+  const int allowedNonHeads = qMax(0, kMaxSnapshotsPerGame - static_cast<int>(keepIds.size()));
+  if (removable.size() <= allowedNonHeads) return;
+  std::sort(removable.begin(), removable.end(), [](const SnapMeta& a, const SnapMeta& b) {
+    if (a.createdAt != b.createdAt) return a.createdAt < b.createdAt;
+    return a.id < b.id;
+  });
+  const int toDelete = static_cast<int>(removable.size()) - allowedNonHeads;
+  for (int i = 0; i < toDelete; ++i) {
+    const QString dirPath = snaps.filePath(removable.at(i).id);
+    if (noSymlinkComponents(dirPath)) QDir(dirPath).removeRecursively();
+  }
+}
+
 bool publishRemoteSnapshot(const QString& syncRoot, const QString& portableId,
                            const QString& title, const QString& machineId,
                            const QVector<CollectedFile>& files, const QString& contentHash,
+                           const QStringList& parentSnapshotIds, bool emptyDeletion,
                            QString* snapshotIdOut, QString* error) {
   const QString gameDir = remoteGameDir(syncRoot, portableId);
+  const QString snapshotsDir = gameDir + QStringLiteral("/snapshots");
   const QString snapshotId =
       QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMddTHHmmsszzzZ")) +
       QLatin1Char('-') + QUuid::createUuid().toString(QUuid::Id128).left(8);
-  const QString snapDir = gameDir + QStringLiteral("/snapshots/") + snapshotId;
-  const QString filesRoot = snapDir + QStringLiteral("/files");
-  if (!noSymlinkComponents(snapDir) || !QDir().mkpath(filesRoot)) {
-    if (error) *error = QStringLiteral("Could not create remote snapshot directory.");
+  const QString stageDir = snapshotsDir + QStringLiteral("/.staging-") + snapshotId +
+                           QLatin1Char('-') + QUuid::createUuid().toString(QUuid::Id128).left(6);
+  const QString finalSnapDir = snapshotsDir + QLatin1Char('/') + snapshotId;
+  const QString filesRoot = stageDir + QStringLiteral("/files");
+  auto cleanupStage = [&] {
+    if (QFileInfo::exists(stageDir) && noSymlinkComponents(stageDir)) {
+      QDir(stageDir).removeRecursively();
+    }
+  };
+  if (!noSymlinkComponents(snapshotsDir) || !QDir().mkpath(filesRoot)) {
+    cleanupStage();
+    if (error) *error = QStringLiteral("Could not create remote snapshot staging directory.");
     return false;
   }
 
@@ -313,16 +375,19 @@ bool publishRemoteSnapshot(const QString& syncRoot, const QString& portableId,
   for (const CollectedFile& f : files) {
     QFile src(f.absolutePath);
     if (!src.open(QIODevice::ReadOnly)) {
+      cleanupStage();
       if (error) *error = QStringLiteral("Could not read local save while staging snapshot.");
       return false;
     }
     const QByteArray data = src.readAll();
     if (sha256Bytes(data) != f.sha256) {
+      cleanupStage();
       if (error) *error = QStringLiteral("Local save changed while staging snapshot.");
       return false;
     }
     const QString dest = filesRoot + QLatin1Char('/') + f.role + QLatin1Char('/') + f.relPath;
     if (!writeFileAtomic(dest, data)) {
+      cleanupStage();
       if (error) *error = QStringLiteral("Could not write file to remote snapshot.");
       return false;
     }
@@ -334,20 +399,36 @@ bool publishRemoteSnapshot(const QString& syncRoot, const QString& portableId,
     });
   }
 
-  // Manifest-last atomic publication: snapshot is invisible/invalid until manifest.json commits.
+  QStringList cleanParents = parentSnapshotIds;
+  cleanParents.removeAll(QString());
+  cleanParents.removeDuplicates();
+
+  // Stage manifest.json inside hidden .staging-* dir, then atomically rename into snapshots/<id>.
   const QJsonObject manifest{
       {QStringLiteral("format"), kManifestFormat},
       {QStringLiteral("portableId"), portableId},
       {QStringLiteral("title"), title},
       {QStringLiteral("snapshotId"), snapshotId},
+      {QStringLiteral("parentSnapshotIds"), QJsonArray::fromStringList(cleanParents)},
+      {QStringLiteral("emptyDeletion"), emptyDeletion},
       {QStringLiteral("machineId"), machineId.isEmpty() ? defaultMachineId() : machineId},
       {QStringLiteral("createdAt"), QDateTime::currentSecsSinceEpoch()},
       {QStringLiteral("contentHash"), contentHash},
       {QStringLiteral("files"), fileArray},
   };
-  if (!writeFileAtomic(snapDir + QStringLiteral("/manifest.json"),
+  if (!writeFileAtomic(stageDir + QStringLiteral("/manifest.json"),
                        QJsonDocument(manifest).toJson(QJsonDocument::Indented))) {
+    cleanupStage();
     if (error) *error = QStringLiteral("Could not publish remote snapshot manifest.");
+    return false;
+  }
+
+  std::error_code renameErr;
+  std::filesystem::rename(QFile::encodeName(stageDir).constData(),
+                          QFile::encodeName(finalSnapDir).constData(), renameErr);
+  if (renameErr) {
+    cleanupStage();
+    if (error) *error = QStringLiteral("Could not commit staged remote snapshot directory.");
     return false;
   }
 
@@ -364,22 +445,47 @@ bool publishRemoteSnapshot(const QString& syncRoot, const QString& portableId,
     return false;
   }
 
+  // Clean up any abandoned .staging-* leftovers and prune superseded snapshots beyond retention.
+  const QDir snapsDir(snapshotsDir);
+  for (const QString& d :
+       snapsDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name)) {
+    if (d.startsWith(QStringLiteral(".staging-"))) {
+      const QString stale = snapsDir.filePath(d);
+      if (noSymlinkComponents(stale)) QDir(stale).removeRecursively();
+    }
+  }
+  pruneOldSnapshots(gameDir, {snapshotId});
+
   *snapshotIdOut = snapshotId;
   return true;
 }
 
-enum class RemoteReadStatus { None, Valid, Incomplete };
+enum class RemoteReadStatus { None, Valid, DivergedHeads, Incomplete };
 
 RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portableId,
+                                  const QString& lastKnownSnapshotId,
+                                  const QString& expectedEqualLocalHash, bool allowFastEqual,
                                   QString* snapshotIdOut, QString* snapshotDirOut,
-                                  QJsonObject* manifestOut, QString* error) {
+                                  QJsonObject* manifestOut, QStringList* headIdsOut,
+                                  QString* error) {
+  if (headIdsOut) headIdsOut->clear();
   const QString gameDir = remoteGameDir(syncRoot, portableId);
+  const QString snapsPath = gameDir + QStringLiteral("/snapshots");
   const QString latestPath = gameDir + QStringLiteral("/latest.json");
+
+  QStringList nonStagingDirs;
+  if (QFileInfo::exists(snapsPath) && noSymlinkComponents(snapsPath)) {
+    const QDir snaps(snapsPath);
+    for (const QString& name :
+         snaps.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name)) {
+      if (!name.startsWith(QStringLiteral(".staging-"))) nonStagingDirs.append(name);
+    }
+  }
+
   if (!QFileInfo::exists(latestPath)) {
-    // If snapshots exist without latest.json, treat as incomplete transfer rather than empty.
-    const QDir snaps(gameDir + QStringLiteral("/snapshots"));
-    if (snaps.exists() &&
-        !snaps.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty()) {
+    // Hidden .staging-* directories from an interrupted local push do NOT brick sync; only
+    // committed non-staging snapshot folders without latest.json indicate an in-flight sync.
+    if (!nonStagingDirs.isEmpty()) {
       if (error) *error = QStringLiteral("Remote sync transfer is incomplete (missing latest.json).");
       return RemoteReadStatus::Incomplete;
     }
@@ -401,24 +507,88 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
   }
   const QJsonObject latest = doc.object();
   const QString snapId = latest.value(QStringLiteral("snapshotId")).toString();
+  const QString latestContentHash = latest.value(QStringLiteral("contentHash")).toString();
   static const QRegularExpression kSnapIdRe(QStringLiteral("^[A-Za-z0-9._-]{8,96}$"));
   if (latest.value(QStringLiteral("format")).toInt() != kManifestFormat ||
       !kSnapIdRe.match(snapId).hasMatch()) {
     if (error) *error = QStringLiteral("Remote latest pointer has an invalid snapshot ID.");
     return RemoteReadStatus::Incomplete;
   }
-  const QString snapDir = gameDir + QStringLiteral("/snapshots/") + snapId;
+
+  // Inspect snapshot DAG manifests to detect competing heads published concurrently on
+  // disconnected machines (e.g. Syncthing replicas where latest.json was overwritten).
+  QSet<QString> validIds;
+  QSet<QString> referencedParents;
+  for (const QString& dirName : nonStagingDirs) {
+    const QString mPath = snapsPath + QLatin1Char('/') + dirName + QStringLiteral("/manifest.json");
+    if (!QFileInfo::exists(mPath) || !noSymlinkComponents(mPath)) {
+      if (error) *error = QStringLiteral("Remote snapshot manifest is missing (incomplete transfer).");
+      return RemoteReadStatus::Incomplete;
+    }
+    QFile mf(mPath);
+    if (!mf.open(QIODevice::ReadOnly) || mf.size() > 4 * 1024 * 1024) {
+      if (error) *error = QStringLiteral("Could not read remote snapshot manifest.");
+      return RemoteReadStatus::Incomplete;
+    }
+    const QJsonDocument mdoc = QJsonDocument::fromJson(mf.readAll());
+    if (!mdoc.isObject() || mdoc.object().value(QStringLiteral("format")).toInt() != kManifestFormat ||
+        mdoc.object().value(QStringLiteral("portableId")).toString() != portableId) {
+      if (error) *error = QStringLiteral("Remote snapshot manifest is invalid.");
+      return RemoteReadStatus::Incomplete;
+    }
+    const QJsonObject mobj = mdoc.object();
+    const QString mid = mobj.value(QStringLiteral("snapshotId")).toString();
+    if (mid != dirName) {
+      if (error) *error = QStringLiteral("Remote snapshot ID mismatch.");
+      return RemoteReadStatus::Incomplete;
+    }
+    validIds.insert(mid);
+    const QJsonArray parents = mobj.value(QStringLiteral("parentSnapshotIds")).toArray();
+    for (const QJsonValue& pv : parents) {
+      const QString pid = pv.toString();
+      if (!pid.isEmpty()) referencedParents.insert(pid);
+    }
+  }
+
+  QStringList heads;
+  for (const QString& id : validIds) {
+    if (!referencedParents.contains(id)) heads.append(id);
+  }
+  heads.sort();
+  if (headIdsOut) *headIdsOut = heads;
+
+  const QString snapDir = snapsPath + QLatin1Char('/') + snapId;
+  // Fast equality path: when latest.json points to our last synced snapshot, there is only
+  // one DAG head, and hashes already match, skip re-hashing every remote payload byte.
+  if (allowFastEqual && heads.size() == 1 && heads.first() == snapId &&
+      snapId == lastKnownSnapshotId && !expectedEqualLocalHash.isEmpty() &&
+      latestContentHash == expectedEqualLocalHash) {
+    QFile mf(snapDir + QStringLiteral("/manifest.json"));
+    if (mf.open(QIODevice::ReadOnly) && mf.size() <= 4 * 1024 * 1024) {
+      const QJsonDocument mdoc = QJsonDocument::fromJson(mf.readAll());
+      if (mdoc.isObject() && mdoc.object().value(QStringLiteral("portableId")).toString() == portableId &&
+          mdoc.object().value(QStringLiteral("contentHash")).toString() == latestContentHash) {
+        if (manifestOut) *manifestOut = mdoc.object();
+        *snapshotIdOut = snapId;
+        *snapshotDirOut = snapDir;
+        return RemoteReadStatus::Valid;
+      }
+    }
+  }
+
   if (!verifyRemoteSnapshot(snapDir, manifestOut, error)) {
     return RemoteReadStatus::Incomplete;
   }
   if (manifestOut->value(QStringLiteral("portableId")).toString() != portableId ||
-      manifestOut->value(QStringLiteral("contentHash")).toString() !=
-          latest.value(QStringLiteral("contentHash")).toString()) {
+      manifestOut->value(QStringLiteral("contentHash")).toString() != latestContentHash) {
     if (error) *error = QStringLiteral("Remote snapshot metadata does not match latest pointer.");
     return RemoteReadStatus::Incomplete;
   }
   *snapshotIdOut = snapId;
   *snapshotDirOut = snapDir;
+  if (heads.size() >= 2) {
+    return RemoteReadStatus::DivergedHeads;
+  }
   return RemoteReadStatus::Valid;
 }
 
@@ -489,15 +659,47 @@ bool replayRecoveryJournal(const QString& journalPath, QString* error) {
   return true;
 }
 
+bool recoverPendingRollbacksLocked(const QString& stateDir,
+                                   const std::function<bool()>& emulatorRunning, QString* error) {
+  if (stateDir.isEmpty()) return true;
+  const QString dirPath = recoveryDirFor(stateDir);
+  if (!QFileInfo::exists(dirPath)) return true;
+  if (!noSymlinkComponents(dirPath) || !QFileInfo(dirPath).isDir()) {
+    if (error) *error = QStringLiteral("Save sync recovery directory is unsafe or invalid.");
+    return false;
+  }
+  const QDir dir(dirPath);
+  const QStringList journals = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+  if (journals.isEmpty()) return true;
+  if (emulatorRunning && emulatorRunning()) {
+    if (error) {
+      *error = QStringLiteral(
+          "Close the running game or emulator before finishing save sync recovery.");
+    }
+    return false;
+  }
+  for (const QString& file : journals) {
+    if (!replayRecoveryJournal(dir.filePath(file), error)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& snapshotDir,
                                      const QJsonObject& manifest, const QString& stateDir,
-                                     const Options& options, bool* rolledBackOut, QString* error) {
+                                     const std::function<bool()>& emulatorRunning,
+                                     const QString& expectedPrePullHash, const Options& options,
+                                     bool* rolledBackOut, bool* emulatorStartedOut,
+                                     QString* error) {
   *rolledBackOut = false;
+  if (emulatorStartedOut) *emulatorStartedOut = false;
   QHash<QString, RoleTarget> targetByRole;
   for (const RoleTarget& t : targets.targets) {
     targetByRole.insert(t.role, t);
   }
 
+  const bool isEmptyDeletion = manifest.value(QStringLiteral("emptyDeletion")).toBool();
   // Resolve and validate every destination (including tree pattern/relativePattern filters)
   // before touching a single local file.
   struct PlannedWrite {
@@ -639,6 +841,24 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
     return false;
   }
 
+  // Final guard AFTER staging backups & journal and IMMEDIATELY BEFORE touching any live file:
+  // verify no emulator started and local files have not changed since preflight.
+  if (emulatorRunning && emulatorRunning()) {
+    QFile::remove(journalPath);
+    if (emulatorStartedOut) *emulatorStartedOut = true;
+    if (error) *error = QStringLiteral("Close the running game or emulator before syncing saves.");
+    return false;
+  }
+  QString preWriteHashErr;
+  const QString currentPreWriteHash = computeLocalHash(targets.targets, &preWriteHashErr);
+  if (!preWriteHashErr.isEmpty() || currentPreWriteHash != expectedPrePullHash) {
+    QFile::remove(journalPath);
+    if (error) {
+      *error = QStringLiteral("Local saves changed while preparing restore; sync aborted safely.");
+    }
+    return false;
+  }
+
   auto rollback = [&] {
     QString rbErr;
     *rolledBackOut = replayRecoveryJournal(journalPath, &rbErr);
@@ -687,7 +907,10 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
   // clearing the durable recovery journal.
   QString finalHashErr;
   const QString finalHash = computeLocalHash(targets.targets, &finalHashErr);
-  if (finalHash.isEmpty() || finalHash != manifest.value(QStringLiteral("contentHash")).toString()) {
+  const QString expectedHash = isEmptyDeletion
+                                   ? QString()
+                                   : manifest.value(QStringLiteral("contentHash")).toString();
+  if (!finalHashErr.isEmpty() || finalHash != expectedHash) {
     rollback();
     if (error) {
       *error = QStringLiteral(
@@ -696,7 +919,14 @@ bool applyRemoteSnapshotWithRollback(const TargetSet& targets, const QString& sn
     return false;
   }
 
-  QFile::remove(journalPath);
+  if (!QFile::remove(journalPath) && QFileInfo::exists(journalPath)) {
+    if (error) {
+      *error = QStringLiteral(
+          "Restored saves verified, but the recovery journal could not be cleared.");
+    }
+    return false;
+  }
+  pruneOldRollbackDirs(stateDir, targets.portableId);
   return true;
 }
 
@@ -761,16 +991,18 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
   }
 
   QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync.lock"));
-  lock.setStaleLockTime(30000);
+  // Never steal a live holder's lock on slow NAS transfers; Qt cleans dead-PID locks automatically.
+  lock.setStaleLockTime(0);
   if (!lock.tryLock(2000)) {
     res.outcome = Outcome::Error;
     res.message = QStringLiteral("Another save sync operation is currently running.");
     return res;
   }
 
-  // Finish rolling back any interrupted pull from a prior crash before computing local state.
+  // Finish rolling back any interrupted pull from a prior crash under the same lock before
+  // computing local state.
   QString recoveryErr;
-  if (!recoverPendingRollbacks(stateDir, &recoveryErr)) {
+  if (!recoverPendingRollbacksLocked(stateDir, emulatorRunning, &recoveryErr)) {
     res.outcome = Outcome::Error;
     res.message = recoveryErr;
     return res;
@@ -786,6 +1018,7 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
   QJsonObject gamesObj = state.value(QStringLiteral("games")).toObject();
   QJsonObject gameState = gamesObj.value(targets.portableId).toObject();
   const QString lastSyncedHash = gameState.value(QStringLiteral("lastSyncedHash")).toString();
+  const QString lastSnapshotId = gameState.value(QStringLiteral("lastSnapshotId")).toString();
 
   QVector<CollectedFile> localFiles;
   QString localErr;
@@ -799,21 +1032,28 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
 
   QString remoteSnapId, remoteSnapDir, remoteErr;
   QJsonObject remoteManifest;
-  const RemoteReadStatus remoteStatus = readRemoteLatest(
-      syncRoot, targets.portableId, &remoteSnapId, &remoteSnapDir, &remoteManifest, &remoteErr);
+  QStringList remoteHeadIds;
+  const RemoteReadStatus remoteStatus =
+      readRemoteLatest(syncRoot, targets.portableId, lastSnapshotId, localHash,
+                       mode == SyncMode::Normal, &remoteSnapId, &remoteSnapDir, &remoteManifest,
+                       &remoteHeadIds, &remoteErr);
   if (remoteStatus == RemoteReadStatus::Incomplete) {
     res.outcome = Outcome::RemoteIncomplete;
     res.message = remoteErr;
     return res;
   }
+  const bool remoteIsEmptyDeletion =
+      (remoteStatus == RemoteReadStatus::Valid || remoteStatus == RemoteReadStatus::DivergedHeads) &&
+      remoteManifest.value(QStringLiteral("emptyDeletion")).toBool();
   const QString remoteHash =
-      remoteStatus == RemoteReadStatus::Valid
-          ? remoteManifest.value(QStringLiteral("contentHash")).toString()
+      (remoteStatus == RemoteReadStatus::Valid || remoteStatus == RemoteReadStatus::DivergedHeads)
+          ? (remoteIsEmptyDeletion ? QString::fromLatin1(kEmptyDeletionHash)
+                                   : remoteManifest.value(QStringLiteral("contentHash")).toString())
           : QString();
   res.remoteHash = remoteHash;
   res.snapshotId = remoteSnapId;
 
-  auto saveSuccessState = [&](const QString& syncedHash, const QString& snapId) {
+  auto saveSuccessState = [&](const QString& syncedHash, const QString& snapId) -> bool {
     gameState.insert(QStringLiteral("title"), targets.title);
     gameState.insert(QStringLiteral("lastSyncedHash"), syncedHash);
     gameState.insert(QStringLiteral("lastSnapshotId"), snapId);
@@ -821,55 +1061,135 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
     gameState.remove(QStringLiteral("conflict"));
     gamesObj.insert(targets.portableId, gameState);
     state.insert(QStringLiteral("games"), gamesObj);
-    writeStateObject(stateDir, state);
+    return writeStateObject(stateDir, state);
+  };
+
+  auto recordConflictState = [&](const QString& msg) -> Result {
+    gameState.insert(QStringLiteral("title"), targets.title);
+    gameState.insert(
+        QStringLiteral("conflict"),
+        QJsonObject{
+            {QStringLiteral("localHash"), localHash},
+            {QStringLiteral("remoteHash"), remoteHash},
+            {QStringLiteral("remoteSnapshotId"), remoteSnapId},
+            {QStringLiteral("detectedAt"), QDateTime::currentSecsSinceEpoch()},
+        });
+    gamesObj.insert(targets.portableId, gameState);
+    state.insert(QStringLiteral("games"), gamesObj);
+    if (!writeStateObject(stateDir, state)) {
+      res.outcome = Outcome::Error;
+      res.message = QStringLiteral("Save sync conflict detected, but local state could not be saved.");
+      return res;
+    }
+    res.outcome = Outcome::Conflict;
+    res.message = msg;
+    return res;
+  };
+
+  auto anyTargetParentAvailable = [&]() -> bool {
+    for (const RoleTarget& t : targets.targets) {
+      const QFileInfo parentInfo(t.isTree ? t.localPath : QFileInfo(t.localPath).absolutePath());
+      if (parentInfo.exists() && parentInfo.isDir()) return true;
+    }
+    return false;
   };
 
   auto doPush = [&]() -> Result {
-    if (localFiles.isEmpty()) {
-      res.outcome = Outcome::UpToDate;
-      res.message = QStringLiteral("No local saves exist yet.");
-      return res;
+    const bool emptyDelete = localFiles.isEmpty();
+    if (emptyDelete) {
+      if (mode != SyncMode::ForceKeepLocal) {
+        res.outcome = Outcome::UpToDate;
+        res.message = QStringLiteral("No local saves exist yet.");
+        return res;
+      }
+      // Confirmed Keep Local deletion requires at least one save folder to exist on disk so an
+      // unmounted drive is never mistaken for intentional deletion.
+      if (!anyTargetParentAvailable()) {
+        res.outcome = Outcome::Error;
+        res.message = QStringLiteral(
+            "Save directory is unavailable; refusing to publish an empty deletion snapshot.");
+        return res;
+      }
     }
+    QStringList parents = remoteHeadIds;
+    if (parents.isEmpty() && !remoteSnapId.isEmpty()) parents.append(remoteSnapId);
+    const QString publishHash = emptyDelete ? QString::fromLatin1(kEmptyDeletionHash) : localHash;
     QString snapId, pushErr;
     if (!publishRemoteSnapshot(syncRoot, targets.portableId, targets.title, options.machineId,
-                               localFiles, localHash, &snapId, &pushErr)) {
+                               localFiles, publishHash, parents, emptyDelete, &snapId, &pushErr)) {
       res.outcome = Outcome::Error;
       res.message = pushErr;
       return res;
     }
-    saveSuccessState(localHash, snapId);
+    if (!saveSuccessState(publishHash, snapId)) {
+      res.outcome = Outcome::Error;
+      res.message = QStringLiteral("Remote snapshot published, but local sync state could not be saved.");
+      return res;
+    }
     res.outcome = Outcome::Pushed;
     res.snapshotId = snapId;
-    res.remoteHash = localHash;
-    res.message = QStringLiteral("Local saves synced to shared folder.");
+    res.remoteHash = publishHash;
+    res.message = emptyDelete ? QStringLiteral("Confirmed save deletion synced to shared folder.")
+                              : QStringLiteral("Local saves synced to shared folder.");
     return res;
   };
 
   auto doPull = [&]() -> Result {
-    if (remoteStatus != RemoteReadStatus::Valid) {
+    if (remoteStatus != RemoteReadStatus::Valid && remoteStatus != RemoteReadStatus::DivergedHeads) {
       res.outcome = Outcome::Error;
       res.message = QStringLiteral("No verified remote snapshot available to restore.");
       return res;
     }
-    // Recheck immediately before modifying live save files so an emulator started during
-    // hashing or slow remote reads cannot have its active saves overwritten.
+    // Recheck immediately before staging & modifying live save files.
     if (emulatorRunning && emulatorRunning()) {
       res.outcome = Outcome::EmulatorRunning;
       res.message = QStringLiteral("Close the running game or emulator before syncing saves.");
       return res;
     }
     bool rolledBack = false;
+    bool emulatorStarted = false;
     QString pullErr;
-    if (!applyRemoteSnapshotWithRollback(targets, remoteSnapDir, remoteManifest, stateDir, options,
-                                         &rolledBack, &pullErr)) {
-      res.outcome = Outcome::Error;
+    if (!applyRemoteSnapshotWithRollback(targets, remoteSnapDir, remoteManifest, stateDir,
+                                         emulatorRunning, localHash, options, &rolledBack,
+                                         &emulatorStarted, &pullErr)) {
+      res.outcome = emulatorStarted ? Outcome::EmulatorRunning : Outcome::Error;
       res.rolledBack = rolledBack;
       res.message = pullErr;
       return res;
     }
-    saveSuccessState(remoteHash, remoteSnapId);
+    QString finalSnapId = remoteSnapId;
+    // When Keep Remote resolves competing remote heads, publish a merge snapshot referencing all
+    // competing heads so every machine converges cleanly without re-triggering the conflict.
+    if (remoteStatus == RemoteReadStatus::DivergedHeads && mode == SyncMode::ForceKeepRemote) {
+      QVector<CollectedFile> restoredFiles;
+      QString collectErr;
+      if (!collectLocalFiles(targets.targets, &restoredFiles, &collectErr)) {
+        res.outcome = Outcome::Error;
+        res.message = collectErr;
+        return res;
+      }
+      const bool emptyDelete = restoredFiles.isEmpty() && remoteIsEmptyDeletion;
+      const QString mergedHash =
+          emptyDelete ? QString::fromLatin1(kEmptyDeletionHash)
+                      : combinedHashForEntries(restoredFiles);
+      QString mergedSnapId, mergeErr;
+      if (!publishRemoteSnapshot(syncRoot, targets.portableId, targets.title, options.machineId,
+                                 restoredFiles, mergedHash, remoteHeadIds, emptyDelete,
+                                 &mergedSnapId, &mergeErr)) {
+        res.outcome = Outcome::Error;
+        res.message = mergeErr;
+        return res;
+      }
+      finalSnapId = mergedSnapId;
+    }
+    if (!saveSuccessState(remoteHash, finalSnapId)) {
+      res.outcome = Outcome::Error;
+      res.message = QStringLiteral("Remote saves restored, but local sync state could not be saved.");
+      return res;
+    }
     res.outcome = Outcome::Pulled;
-    res.localHash = remoteHash;
+    res.snapshotId = finalSnapId;
+    res.localHash = remoteIsEmptyDeletion ? QString() : remoteHash;
     res.message = QStringLiteral("Remote saves restored with pre-restore backup.");
     return res;
   };
@@ -877,10 +1197,22 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
   if (mode == SyncMode::ForceKeepLocal) return doPush();
   if (mode == SyncMode::ForceKeepRemote) return doPull();
 
+  // Competing remote heads (concurrent pushes from disconnected replicas) ALWAYS trigger an
+  // explicit conflict rather than silently letting one machine's latest.json overwrite the other.
+  if (remoteStatus == RemoteReadStatus::DivergedHeads) {
+    return recordConflictState(QStringLiteral(
+        "Multiple machines pushed competing save snapshots. Choose Keep Local or Keep Remote."));
+  }
+
   // Pure 3-way hash comparison (never uses file modification timestamps).
-  if (localHash == remoteHash) {
-    if (!localHash.isEmpty()) {
-      saveSuccessState(localHash, remoteSnapId);
+  const QString effectiveLocal =
+      (localHash.isEmpty() && remoteIsEmptyDeletion) ? QString::fromLatin1(kEmptyDeletionHash)
+                                                     : localHash;
+  if (effectiveLocal == remoteHash) {
+    if (!remoteHash.isEmpty() && !saveSuccessState(remoteHash, remoteSnapId)) {
+      res.outcome = Outcome::Error;
+      res.message = QStringLiteral("Saves match, but local sync state could not be saved.");
+      return res;
     }
     res.outcome = Outcome::UpToDate;
     res.message = QStringLiteral("Saves are already up to date.");
@@ -902,24 +1234,8 @@ Result runSyncInternal(const TargetSet& targets, const QString& syncRoot, const 
     return doPush();
   }
 
-  // Both sides diverged from common ancestor (or no common ancestor with differing content).
-  gameState.insert(QStringLiteral("title"), targets.title);
-  gameState.insert(
-      QStringLiteral("conflict"),
-      QJsonObject{
-          {QStringLiteral("localHash"), localHash},
-          {QStringLiteral("remoteHash"), remoteHash},
-          {QStringLiteral("remoteSnapshotId"), remoteSnapId},
-          {QStringLiteral("detectedAt"), QDateTime::currentSecsSinceEpoch()},
-      });
-  gamesObj.insert(targets.portableId, gameState);
-  state.insert(QStringLiteral("games"), gamesObj);
-  writeStateObject(stateDir, state);
-
-  res.outcome = Outcome::Conflict;
-  res.message = QStringLiteral(
-      "Both local and remote saves changed since the last sync. Choose Keep Local or Keep Remote.");
-  return res;
+  return recordConflictState(QStringLiteral(
+      "Both local and remote saves changed since the last sync. Choose Keep Local or Keep Remote."));
 }
 
 } // namespace
@@ -1021,22 +1337,21 @@ TargetSet buildTargetSet(const GameContext& context, const SaveLayout& layout) {
   return set;
 }
 
-bool recoverPendingRollbacks(const QString& stateDir, QString* error) {
+bool recoverPendingRollbacks(const QString& stateDir,
+                             const std::function<bool()>& emulatorRunning, QString* error) {
   if (stateDir.isEmpty()) return true;
-  const QString dirPath = recoveryDirFor(stateDir);
-  if (!QFileInfo::exists(dirPath)) return true;
-  if (!noSymlinkComponents(dirPath) || !QFileInfo(dirPath).isDir()) {
-    if (error) *error = QStringLiteral("Save sync recovery directory is unsafe or invalid.");
+  if (!QFileInfo::exists(recoveryDirFor(stateDir))) return true;
+  if (!noSymlinkComponents(stateDir) || !QDir().mkpath(stateDir)) {
+    if (error) *error = QStringLiteral("Save sync state folder is unavailable.");
     return false;
   }
-  const QDir dir(dirPath);
-  const QStringList journals = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
-  for (const QString& file : journals) {
-    if (!replayRecoveryJournal(dir.filePath(file), error)) {
-      return false;
-    }
+  QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync.lock"));
+  lock.setStaleLockTime(0);
+  if (!lock.tryLock(2000)) {
+    if (error) *error = QStringLiteral("Another save sync operation is currently running.");
+    return false;
   }
-  return true;
+  return recoverPendingRollbacksLocked(stateDir, emulatorRunning, error);
 }
 
 QString computeLocalHash(const QVector<RoleTarget>& targets, QString* error) {
@@ -1068,7 +1383,15 @@ bool verifyRemoteSnapshot(const QString& snapshotDir, QJsonObject* manifestOut, 
     return fail(QStringLiteral("Unsupported remote snapshot manifest version."));
   }
   const QString expectedContentHash = manifest.value(QStringLiteral("contentHash")).toString();
+  const bool emptyDeletion = manifest.value(QStringLiteral("emptyDeletion")).toBool();
   const QJsonArray files = manifest.value(QStringLiteral("files")).toArray();
+  if (emptyDeletion) {
+    if (!files.isEmpty() || expectedContentHash != QLatin1String(kEmptyDeletionHash)) {
+      return fail(QStringLiteral("Remote empty-deletion snapshot is malformed."));
+    }
+    if (manifestOut) *manifestOut = manifest;
+    return true;
+  }
   if (files.isEmpty() || files.size() > kMaxFilesPerGame) {
     return fail(QStringLiteral("Remote snapshot has an invalid file list."));
   }
@@ -1163,41 +1486,8 @@ QVector<ConflictInfo> loadConflicts(const QString& stateDir) {
   return out;
 }
 
-bool enqueuePendingJob(const QString& stateDir, const PendingJob& job, QString* error) {
-  if (!validPortableId(job.portableId) || job.targets.isEmpty()) {
-    if (error) *error = QStringLiteral("Invalid pending save sync job.");
-    return false;
-  }
-  if (!noSymlinkComponents(stateDir) || !QDir().mkpath(stateDir)) {
-    if (error) *error = QStringLiteral("Save sync state folder is unavailable.");
-    return false;
-  }
-  QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-pending.lock"));
-  lock.setStaleLockTime(30000);
-  if (!lock.tryLock(2000)) {
-    if (error) *error = QStringLiteral("Pending save sync queue is busy.");
-    return false;
-  }
-  QVector<PendingJob> jobs = loadPendingJobs(stateDir);
-  bool replaced = false;
-  for (PendingJob& existing : jobs) {
-    if (existing.portableId == job.portableId) {
-      existing = job;
-      existing.stablePolls = 0;
-      existing.lastObservedHash.clear();
-      if (existing.queuedAt <= 0) existing.queuedAt = QDateTime::currentSecsSinceEpoch();
-      replaced = true;
-      break;
-    }
-  }
-  if (!replaced) {
-    PendingJob copy = job;
-    copy.stablePolls = 0;
-    copy.lastObservedHash.clear();
-    if (copy.queuedAt <= 0) copy.queuedAt = QDateTime::currentSecsSinceEpoch();
-    jobs.append(copy);
-  }
-
+namespace {
+QJsonArray pendingJobsToJson(const QVector<PendingJob>& jobs) {
   QJsonArray arr;
   for (const PendingJob& j : jobs) {
     QJsonArray tArr;
@@ -1210,17 +1500,89 @@ bool enqueuePendingJob(const QString& stateDir, const PendingJob& job, QString* 
         {QStringLiteral("allowSharedContainer"), j.allowSharedContainer},
         {QStringLiteral("targets"), tArr},
         {QStringLiteral("queuedAt"), j.queuedAt},
+        {QStringLiteral("launchedAt"), j.launchedAt},
+        {QStringLiteral("launchHash"), j.launchHash},
+        {QStringLiteral("seenRunning"), j.seenRunning},
         {QStringLiteral("lastObservedHash"), j.lastObservedHash},
         {QStringLiteral("stablePolls"), j.stablePolls},
+        {QStringLiteral("failedAttempts"), j.failedAttempts},
+        {QStringLiteral("nextRetryAt"), j.nextRetryAt},
     });
   }
-  const QJsonObject doc{{QStringLiteral("format"), kStateFormat}, {QStringLiteral("jobs"), arr}};
+  return arr;
+}
+} // namespace
+
+bool enqueuePendingJob(const QString& stateDir, const PendingJob& job, QString* error) {
+  if (!validPortableId(job.portableId) || job.targets.isEmpty()) {
+    if (error) *error = QStringLiteral("Invalid pending save sync job.");
+    return false;
+  }
+  if (!noSymlinkComponents(stateDir) || !QDir().mkpath(stateDir)) {
+    if (error) *error = QStringLiteral("Save sync state folder is unavailable.");
+    return false;
+  }
+  QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-pending.lock"));
+  lock.setStaleLockTime(0);
+  if (!lock.tryLock(2000)) {
+    if (error) *error = QStringLiteral("Pending save sync queue is busy.");
+    return false;
+  }
+  const qint64 now = QDateTime::currentSecsSinceEpoch();
+  QVector<PendingJob> jobs = loadPendingJobs(stateDir);
+  bool replaced = false;
+  for (PendingJob& existing : jobs) {
+    if (existing.portableId == job.portableId) {
+      existing = job;
+      existing.stablePolls = 0;
+      existing.lastObservedHash.clear();
+      existing.failedAttempts = 0;
+      existing.nextRetryAt = 0;
+      if (existing.queuedAt <= 0) existing.queuedAt = now;
+      if (existing.launchedAt <= 0) existing.launchedAt = existing.queuedAt;
+      replaced = true;
+      break;
+    }
+  }
+  if (!replaced) {
+    PendingJob copy = job;
+    copy.stablePolls = 0;
+    copy.lastObservedHash.clear();
+    copy.failedAttempts = 0;
+    copy.nextRetryAt = 0;
+    if (copy.queuedAt <= 0) copy.queuedAt = now;
+    if (copy.launchedAt <= 0) copy.launchedAt = copy.queuedAt;
+    jobs.append(copy);
+  }
+
+  const QJsonObject doc{{QStringLiteral("format"), kStateFormat},
+                        {QStringLiteral("jobs"), pendingJobsToJson(jobs)}};
   if (!writeFileAtomic(pendingFilePath(stateDir),
                        QJsonDocument(doc).toJson(QJsonDocument::Indented), true)) {
     if (error) *error = QStringLiteral("Could not persist pending save sync job.");
     return false;
   }
   return true;
+}
+
+bool markPendingJobsRunning(const QString& stateDir) {
+  if (stateDir.isEmpty() || !QFileInfo::exists(pendingFilePath(stateDir))) return true;
+  QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-pending.lock"));
+  lock.setStaleLockTime(0);
+  if (!lock.tryLock(500)) return false;
+  QVector<PendingJob> jobs = loadPendingJobs(stateDir);
+  bool changed = false;
+  for (PendingJob& j : jobs) {
+    if (!j.seenRunning) {
+      j.seenRunning = true;
+      changed = true;
+    }
+  }
+  if (!changed) return true;
+  const QJsonObject doc{{QStringLiteral("format"), kStateFormat},
+                        {QStringLiteral("jobs"), pendingJobsToJson(jobs)}};
+  return writeFileAtomic(pendingFilePath(stateDir),
+                         QJsonDocument(doc).toJson(QJsonDocument::Indented), true);
 }
 
 QVector<PendingJob> loadPendingJobs(const QString& stateDir) {
@@ -1244,8 +1606,13 @@ QVector<PendingJob> loadPendingJobs(const QString& stateDir) {
     j.shared = o.value(QStringLiteral("shared")).toBool();
     j.allowSharedContainer = o.value(QStringLiteral("allowSharedContainer")).toBool();
     j.queuedAt = o.value(QStringLiteral("queuedAt")).toInteger(0);
+    j.launchedAt = o.value(QStringLiteral("launchedAt")).toInteger(j.queuedAt);
+    j.launchHash = o.value(QStringLiteral("launchHash")).toString();
+    j.seenRunning = o.value(QStringLiteral("seenRunning")).toBool(false);
     j.lastObservedHash = o.value(QStringLiteral("lastObservedHash")).toString();
     j.stablePolls = o.value(QStringLiteral("stablePolls")).toInt(0);
+    j.failedAttempts = o.value(QStringLiteral("failedAttempts")).toInt(0);
+    j.nextRetryAt = o.value(QStringLiteral("nextRetryAt")).toInteger(0);
     for (const QJsonValue& tv : o.value(QStringLiteral("targets")).toArray()) {
       j.targets.append(roleTargetFromJson(tv.toObject()));
     }
@@ -1261,19 +1628,43 @@ PendingPassReport processPendingJobs(const QString& stateDir, const QString& syn
   const QVector<PendingJob> current = loadPendingJobs(stateDir);
   if (current.isEmpty()) return report;
 
+  // Check sync root availability BEFORE hashing any local save files so an offline handheld
+  // away from its NAS burns zero disk I/O or battery.
+  const QFileInfo syncRootInfo(syncRoot);
+  if (syncRoot.isEmpty() || !syncRootInfo.isAbsolute() || !syncRootInfo.exists() ||
+      !syncRootInfo.isDir() || !noSymlinkComponents(syncRoot)) {
+    report.deferred = current.size();
+    return report;
+  }
+
   QLockFile lock(QDir::cleanPath(stateDir) + QStringLiteral("/save-sync-pending.lock"));
-  lock.setStaleLockTime(30000);
+  lock.setStaleLockTime(0);
   if (!lock.tryLock(500)) {
     report.deferred = current.size();
     return report;
   }
 
+  const qint64 now = QDateTime::currentSecsSinceEpoch();
   QVector<PendingJob> jobs = loadPendingJobs(stateDir);
   QVector<PendingJob> remaining;
   const int needed = qMax(1, requiredStablePolls);
 
+  auto scheduleBackoff = [&](PendingJob& job) {
+    ++job.failedAttempts;
+    const qint64 delay = qMin<qint64>(300, 15LL << qMin(job.failedAttempts - 1, 5));
+    job.nextRetryAt = now + delay;
+    remaining.append(job);
+    ++report.deferred;
+  };
+
   for (PendingJob& job : jobs) {
+    if (job.nextRetryAt > now) {
+      remaining.append(job);
+      ++report.deferred;
+      continue;
+    }
     if (emulatorRunning && emulatorRunning()) {
+      job.seenRunning = true;
       remaining.append(job);
       ++report.deferred;
       continue;
@@ -1282,10 +1673,29 @@ PendingPassReport processPendingJobs(const QString& stateDir, const QString& syn
     const QString observedHash = computeLocalHash(job.targets, &hashErr);
     if (!hashErr.isEmpty()) {
       report.errors.append(hashErr);
-      remaining.append(job);
-      ++report.deferred;
+      // Permanent local path errors (symlinks, >512 MiB cap, invalid targets) must not spin
+      // forever; drop after a single report rather than re-hashing every poll.
+      const bool permanent =
+          hashErr.contains(QStringLiteral("symbolic link"), Qt::CaseInsensitive) ||
+          hashErr.contains(QStringLiteral("exceeds sync size limit"), Qt::CaseInsensitive) ||
+          hashErr.contains(QStringLiteral("Invalid save sync role"), Qt::CaseInsensitive);
+      if (!permanent && job.failedAttempts < 5) {
+        scheduleBackoff(job);
+      }
       continue;
     }
+
+    // If sessiond has not observed the game running yet (slow Flatpak cold start or an
+    // undetectable emulator) and saves have not changed from launchHash yet, keep waiting
+    // during the grace window rather than dropping the job prematurely as UpToDate.
+    if (!job.seenRunning && !job.launchHash.isEmpty() && observedHash == job.launchHash) {
+      if (job.launchedAt > 0 && (now - job.launchedAt) < kMinLaunchIdleGraceSecs) {
+        remaining.append(job);
+        ++report.deferred;
+        continue;
+      }
+    }
+
     if (observedHash == job.lastObservedHash && job.stablePolls > 0) {
       ++job.stablePolls;
     } else {
@@ -1310,11 +1720,14 @@ PendingPassReport processPendingJobs(const QString& stateDir, const QString& syn
       break;
     case Outcome::Conflict:
       report.conflicts.append(ConflictInfo{job.portableId, job.title, r.localHash, r.remoteHash,
-                                           r.snapshotId, QDateTime::currentSecsSinceEpoch()});
+                                           r.snapshotId, now});
       break;
     case Outcome::SyncRootUnavailable:
     case Outcome::RemoteIncomplete:
+      scheduleBackoff(job);
+      break;
     case Outcome::EmulatorRunning:
+      job.seenRunning = true;
       remaining.append(job);
       ++report.deferred;
       break;
@@ -1326,25 +1739,12 @@ PendingPassReport processPendingJobs(const QString& stateDir, const QString& syn
     }
   }
 
-  QJsonArray arr;
-  for (const PendingJob& j : remaining) {
-    QJsonArray tArr;
-    for (const RoleTarget& t : j.targets) tArr.append(roleTargetToJson(t));
-    arr.append(QJsonObject{
-        {QStringLiteral("portableId"), j.portableId},
-        {QStringLiteral("title"), j.title},
-        {QStringLiteral("source"), j.source},
-        {QStringLiteral("shared"), j.shared},
-        {QStringLiteral("allowSharedContainer"), j.allowSharedContainer},
-        {QStringLiteral("targets"), tArr},
-        {QStringLiteral("queuedAt"), j.queuedAt},
-        {QStringLiteral("lastObservedHash"), j.lastObservedHash},
-        {QStringLiteral("stablePolls"), j.stablePolls},
-    });
+  const QJsonObject doc{{QStringLiteral("format"), kStateFormat},
+                        {QStringLiteral("jobs"), pendingJobsToJson(remaining)}};
+  if (!writeFileAtomic(pendingFilePath(stateDir),
+                       QJsonDocument(doc).toJson(QJsonDocument::Indented), true)) {
+    report.errors.append(QStringLiteral("Could not update pending save sync queue."));
   }
-  const QJsonObject doc{{QStringLiteral("format"), kStateFormat}, {QStringLiteral("jobs"), arr}};
-  writeFileAtomic(pendingFilePath(stateDir),
-                  QJsonDocument(doc).toJson(QJsonDocument::Indented), true);
   return report;
 }
 

@@ -50,6 +50,13 @@ AskService::AskService(Environment environment, QObject* parent)
   connect(&m_deadline, &QTimer::timeout, this, [this] {
     finish({}, QStringLiteral("%1 took too long to answer.").arg(m_agent.name));
   });
+  m_shotTtl.setSingleShot(true);
+  connect(&m_shotTtl, &QTimer::timeout, this, [this] {
+    if (!m_image.isEmpty() && m_state != QStringLiteral("thinking")) {
+      dropImage();
+      emit statusChanged();
+    }
+  });
   if (storageReady()) {
     ensurePrivateDir(shotFolder());
     // Purge any leftover screenshot from a prior crashed session on startup.
@@ -195,8 +202,14 @@ bool AskService::ask(const QString& mode, const QString& image) {
     finish({}, QStringLiteral("%1 isn't installed.").arg(m_agent.name));
     return true;
   }
+  QString versionErr;
+  if (!verifySupportedCli(path, &versionErr)) {
+    finish({}, versionErr);
+    return true;
+  }
   const auto work = m_environment.folder + QStringLiteral("/work");
-  if (!ensurePrivateDir(work)) {
+  const auto tmpDir = m_environment.folder + QStringLiteral("/tmp");
+  if (!ensurePrivateDir(work) || !ensurePrivateDir(tmpDir)) {
     finish({}, QStringLiteral("Private Ask workspace is unavailable."));
     return true;
   }
@@ -209,7 +222,9 @@ bool AskService::ask(const QString& mode, const QString& image) {
 
   auto* process = new QProcess(this);
   m_process = process;
-  process->setProcessEnvironment(m_environment.process);
+  QProcessEnvironment childEnv = m_environment.process;
+  childEnv.insert(QStringLiteral("TMPDIR"), tmpDir);
+  process->setProcessEnvironment(childEnv);
   process->setWorkingDirectory(work);
   process->setProgram(command.program);
   process->setArguments(command.arguments);
@@ -273,9 +288,12 @@ void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackErr
     m_state = QStringLiteral("answer");
     m_text = reply.answer;
     m_at = m_environment.now();
-    // Delete the screenshot immediately unless Claude can follow up with Look it up.
+    // Delete the screenshot immediately unless Claude can follow up with Look it up,
+    // and bound any follow-up retention to a strict TTL (default 5 minutes).
     if (!m_agent.canLookUp || m_mode == AskAgent::Mode::Lookup) {
       dropImage();
+    } else if (m_environment.shotTtlMs > 0) {
+      m_shotTtl.start(m_environment.shotTtlMs);
     }
   } else {
     m_state = QStringLiteral("failed");
@@ -329,12 +347,50 @@ void AskService::reset() {
 }
 
 void AskService::dropImage() {
+  m_shotTtl.stop();
   if (!shotFolder().isEmpty()) {
     const auto entries =
         QDir(shotFolder()).entryInfoList(QDir::Files | QDir::System | QDir::Hidden);
     for (const auto& entry : entries) QFile::remove(entry.absoluteFilePath());
   }
   m_image.clear();
+}
+
+bool AskService::verifySupportedCli(const QString& programPath, QString* error) {
+  const QFileInfo fi(programPath);
+  const QString cacheKey = m_agent.id + QChar::Null + fi.canonicalFilePath() + QChar::Null +
+                           QString::number(fi.lastModified().toMSecsSinceEpoch());
+  if (cacheKey == m_verifiedCliKey) {
+    if (!m_verifiedCliOk && error) {
+      *error = QStringLiteral("Unsupported %1 CLI version for Ask.").arg(m_agent.name);
+    }
+    return m_verifiedCliOk;
+  }
+  QProcess probe;
+  probe.setProcessEnvironment(m_environment.process);
+  probe.setProgram(programPath);
+  probe.setArguments({QStringLiteral("--version")});
+  probe.setStandardInputFile(QProcess::nullDevice());
+  probe.start();
+  if (!probe.waitForFinished(3000) || probe.exitStatus() != QProcess::NormalExit ||
+      probe.exitCode() != 0) {
+    m_verifiedCliKey = cacheKey;
+    m_verifiedCliOk = false;
+    if (error) {
+      *error = QStringLiteral("Could not verify %1 CLI version.").arg(m_agent.name);
+    }
+    return false;
+  }
+  const QString out =
+      QString::fromUtf8(probe.readAllStandardOutput() + probe.readAllStandardError()).trimmed();
+  const bool ok = AskAgent::supportedVersionOutput(m_agent, out);
+  m_verifiedCliKey = cacheKey;
+  m_verifiedCliOk = ok;
+  if (!ok && error) {
+    *error = QStringLiteral("Unsupported %1 CLI version for Ask (%2).")
+                 .arg(m_agent.name, shortened(out));
+  }
+  return ok;
 }
 
 QString AskService::acceptedImage(const QString& path) const {

@@ -19,6 +19,7 @@ class SaveBackups final : public QObject {
   Q_PROPERTY(QString backupRoot READ backupRoot CONSTANT)
   Q_PROPERTY(bool recoveryPending READ recoveryPending NOTIFY changed)
   Q_PROPERTY(bool ludusaviAvailable READ ludusaviAvailable CONSTANT)
+  Q_PROPERTY(bool ludusaviBusy READ ludusaviBusy NOTIFY changed)
 public:
   explicit SaveBackups(QObject* parent = nullptr);
   SaveBackups(QString home, QString config, QString root, std::function<bool()> emulatorRunning,
@@ -31,6 +32,8 @@ public:
     m_syncFolder = folder;
   }
   bool ludusaviAvailable() const;
+  bool ludusaviBusy() const { return m_ludusaviBusy; }
+  Q_INVOKABLE bool hasSyncConflictForSelected() const;
   Q_INVOKABLE QVariantMap syncSelected(const QString& title = {}, bool allowSharedContainer = false);
   Q_INVOKABLE QVariantMap resolveSyncConflict(const QString& title, bool keepLocal,
                                               bool allowSharedContainer = false);
@@ -95,6 +98,7 @@ private:
   bool m_enabled = true;
   bool m_syncEnabled = false;
   QString m_syncFolder;
+  bool m_ludusaviBusy = false;
   int m_revision = 0;
   QVariantList m_versions;
 };

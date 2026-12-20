@@ -34,22 +34,26 @@ QJsonObject object(const QByteArray& line) {
 Reply readCodex(const QByteArray& output, Mode mode) {
   Q_UNUSED(mode);
   Reply reply;
-  static const QSet<QString> forbiddenItems{
-      QStringLiteral("command_execution"), QStringLiteral("file_change"),
-      QStringLiteral("mcp_tool_call"),     QStringLiteral("web_search"),
-      QStringLiteral("tool_call"),         QStringLiteral("function_call"),
-  };
+  // Fail-closed allowlist: only plain text messages, internal reasoning, and non-tool
+  // warning diagnostics (e.g. code-mode host disabled) are permitted. Any known or unknown
+  // tool-bearing item type immediately triggers a policy violation.
   for (const auto& line : output.split('\n')) {
     const auto event = object(line);
     const auto type = event.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("item.started") || type == QStringLiteral("item.completed")) {
       const auto item = event.value(QStringLiteral("item")).toObject();
       const auto itemType = item.value(QStringLiteral("type")).toString();
-      if (forbiddenItems.contains(itemType)) {
+      const bool allowedWarning =
+          itemType == QStringLiteral("error") &&
+          item.value(QStringLiteral("severity")).toString() == QStringLiteral("warning");
+      const bool allowedItem = itemType == QStringLiteral("agent_message") ||
+                               itemType == QStringLiteral("reasoning") || allowedWarning;
+      if (!allowedItem) {
         reply.done = true;
         reply.policyViolation = true;
         reply.answer.clear();
-        reply.error = QStringLiteral("Refused: agent attempted a restricted tool (%1).").arg(itemType);
+        reply.error = QStringLiteral("Refused: agent emitted unexpected item type (%1).")
+                          .arg(itemType.isEmpty() ? QStringLiteral("unknown") : itemType);
         return reply;
       }
       if (type == QStringLiteral("item.completed") && itemType == QStringLiteral("agent_message")) {
@@ -170,35 +174,60 @@ bool enabledIn(const QString& configPath) {
 
 QProcessEnvironment scrubbedEnvironment(const QProcessEnvironment& source) {
   QProcessEnvironment out;
+  // Strict allowlist: never forward arbitrary CLAUDE_* or CODEX_* variables that could
+  // redirect agent configuration or re-enable tools/MCP servers.
   static const QSet<QString> exactAllowed{
-      QStringLiteral("HOME"),           QStringLiteral("USER"),
-      QStringLiteral("LOGNAME"),        QStringLiteral("PATH"),
-      QStringLiteral("LANG"),           QStringLiteral("TERM"),
-      QStringLiteral("TZ"),             QStringLiteral("XDG_CONFIG_HOME"),
-      QStringLiteral("XDG_CACHE_HOME"), QStringLiteral("XDG_DATA_HOME"),
-      QStringLiteral("XDG_STATE_HOME"), QStringLiteral("SSL_CERT_FILE"),
-      QStringLiteral("SSL_CERT_DIR"),   QStringLiteral("NODE_EXTRA_CA_CERTS"),
-      QStringLiteral("HTTP_PROXY"),     QStringLiteral("HTTPS_PROXY"),
-      QStringLiteral("NO_PROXY"),       QStringLiteral("http_proxy"),
-      QStringLiteral("https_proxy"),    QStringLiteral("no_proxy"),
-  };
-  static const QStringList prefixAllowed{
-      QStringLiteral("LC_"),        QStringLiteral("ANTHROPIC_"), QStringLiteral("OPENAI_"),
-      QStringLiteral("CLAUDE_"),    QStringLiteral("CODEX_"),
+      QStringLiteral("HOME"),
+      QStringLiteral("USER"),
+      QStringLiteral("LOGNAME"),
+      QStringLiteral("PATH"),
+      QStringLiteral("LANG"),
+      QStringLiteral("TERM"),
+      QStringLiteral("TZ"),
+      QStringLiteral("XDG_CONFIG_HOME"),
+      QStringLiteral("XDG_CACHE_HOME"),
+      QStringLiteral("XDG_DATA_HOME"),
+      QStringLiteral("XDG_STATE_HOME"),
+      QStringLiteral("SSL_CERT_FILE"),
+      QStringLiteral("SSL_CERT_DIR"),
+      QStringLiteral("NODE_EXTRA_CA_CERTS"),
+      QStringLiteral("HTTP_PROXY"),
+      QStringLiteral("HTTPS_PROXY"),
+      QStringLiteral("NO_PROXY"),
+      QStringLiteral("http_proxy"),
+      QStringLiteral("https_proxy"),
+      QStringLiteral("no_proxy"),
+      QStringLiteral("ANTHROPIC_API_KEY"),
+      QStringLiteral("ANTHROPIC_BASE_URL"),
+      QStringLiteral("ANTHROPIC_AUTH_TOKEN"),
+      QStringLiteral("CLAUDE_CODE_OAUTH_TOKEN"),
+      QStringLiteral("OPENAI_API_KEY"),
+      QStringLiteral("OPENAI_BASE_URL"),
+      QStringLiteral("OPENAI_ORG_ID"),
   };
   for (const QString& key : source.keys()) {
-    bool keep = exactAllowed.contains(key);
-    if (!keep) {
-      for (const QString& prefix : prefixAllowed) {
-        if (key.startsWith(prefix)) {
-          keep = true;
-          break;
-        }
-      }
+    if (exactAllowed.contains(key) || key.startsWith(QStringLiteral("LC_"))) {
+      out.insert(key, source.value(key));
     }
-    if (keep) out.insert(key, source.value(key));
   }
   return out;
+}
+
+bool supportedVersionOutput(const Agent& agent, const QString& versionOutput) {
+  static const QRegularExpression semver(QStringLiteral("(\\d+)\\.(\\d+)(?:\\.(\\d+))?"));
+  const auto match = semver.match(versionOutput);
+  if (!match.hasMatch()) return false;
+  const int major = match.captured(1).toInt();
+  const int minor = match.captured(2).toInt();
+  if (agent.id == QStringLiteral("claude")) {
+    // Claude Code 2.x supports --tools "", --strict-mcp-config, --setting-sources "".
+    return major >= 2;
+  }
+  if (agent.id == QStringLiteral("codex")) {
+    // Codex CLI >= 0.100 supports --ephemeral, --json, -s read-only, --disable feature flags.
+    return major > 0 || minor >= 100;
+  }
+  return false;
 }
 
 QString prompt(const Question& question) {

@@ -80,10 +80,14 @@ Item {
         function(ok, text) { if (done) done(ok && !!text, ok ? text : "") })
   }
 
-  // `done(ok, path)` saves a private downscaled frame of `root.output` for Ask.
-  function askShot(scale, folder, done) {
-    if (!root.output || !folder) { if (done) done(false, ""); return }
-    run(["python3", "-I", root.helper, "ask-shot", root.output, String(scale), folder],
+  // `done(ok, path)` saves a private downscaled frame of the verified game window for Ask.
+  function askShot(outputName, scale, folder, windowAddress, gamePid, done) {
+    if (!outputName || !folder || !windowAddress || !gamePid) {
+      if (done) done(false, "")
+      return
+    }
+    run(["python3", "-I", root.helper, "ask-shot", outputName, String(scale), folder,
+         windowAddress, String(gamePid)],
         function(ok, text) { if (done) done(ok && !!text, ok ? text : "") })
   }
 

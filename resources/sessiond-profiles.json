@@ -1,9 +1,10 @@
 {
   "romExtensions": [
     "3ds", "7z", "app", "bin", "ccd", "cci", "chd", "ciso", "cue", "cxi", "dsk", "dol", "dmg",
-    "elf", "fds", "gb", "gba", "gbc", "gcm", "gdi", "img", "iso", "lha", "m3u", "md", "n64",
-    "nds", "nes", "nro", "nso", "nsp", "nsz", "nup", "pbp", "rpx", "rvz", "sfc", "smc", "swc",
-    "wad", "wbfs", "wua", "wud", "wux", "xci", "xcz", "xex", "xiso", "z64", "zar", "zip"
+    "elf", "fds", "fig", "gb", "gba", "gbc", "gcm", "gdi", "gen", "gg", "img", "iso", "lha",
+    "m3u", "md", "n64", "nds", "nes", "nro", "nso", "nsp", "nsz", "nup", "pbp", "pce", "rpx",
+    "rvz", "sfc", "smc", "smd", "sms", "swc", "v64", "wad", "wbfs", "wua", "wud", "wux", "xci",
+    "xcz", "xex", "xiso", "z64", "zar", "zip"
   ],
   "emulators": [
     { "name": "RetroArch", "binaries": ["retroarch", "RetroArch"], "rescanSource": "RetroArch" },
@@ -16,6 +17,16 @@
     { "name": "shadPS4", "binaries": ["shadps4", "Shadps4", "shadPS4"] },
     { "name": "melonDS", "binaries": ["melonDS", "melonds"], "rescanSource": "melonDS" },
     { "name": "mGBA", "binaries": ["mgba", "mGBA", "mgba-qt"] },
+    { "name": "SameBoy", "binaries": ["sameboy"] },
+    { "name": "bsnes", "binaries": ["bsnes"] },
+    { "name": "Snes9x", "binaries": ["snes9x", "snes9x-gtk"] },
+    { "name": "Nestopia", "binaries": ["nestopia"] },
+    { "name": "FCEUX", "binaries": ["fceux"] },
+    { "name": "Mednafen", "binaries": ["mednafen"] },
+    { "name": "Mupen64Plus", "binaries": ["mupen64plus"] },
+    { "name": "BlastEm", "binaries": ["blastem"] },
+    { "name": "Gens", "binaries": ["gens"] },
+    { "name": "Flycast", "binaries": ["flycast"] },
     { "name": "DuckStation", "binaries": ["duckstation", "duckstation-qt", "duckstation-nogui"] },
     { "name": "Azahar", "binaries": ["azahar", "azahar-qt", "citra", "citra-qt"] },
     { "name": "PPSSPP", "binaries": ["PPSSPPSDL", "ppsspp", "PPSSPP", "ppsspp-qt"], "rescanSource": "PPSSPP" },

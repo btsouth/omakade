@@ -16,7 +16,7 @@
   },
   "barWidget": {
     "displayName": "Omakade",
-    "description": "Live game, Game Mode, and recording status indicator",
+    "description": "Active game and recording status indicator",
     "category": "Gaming",
     "allowMultiple": false
   }

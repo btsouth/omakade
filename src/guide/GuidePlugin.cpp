@@ -142,6 +142,12 @@ bool setBarWidgetEnabled(const Paths& paths, bool enabled) {
   bar.insert(QStringLiteral("layout"), layout);
   root.insert(QStringLiteral("bar"), bar);
 
+  // Save a one-time backup before modifying the user's Omarchy shell layout.
+  const QString backupPath = paths.shellConfig + QStringLiteral(".omakade.bak");
+  if (!QFileInfo::exists(backupPath)) {
+    QFile::copy(paths.shellConfig, backupPath);
+  }
+
   QSaveFile out(paths.shellConfig);
   if (!out.open(QIODevice::WriteOnly)) return false;
   if (existingPerms != QFileDevice::Permissions()) out.setPermissions(existingPerms);

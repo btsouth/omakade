@@ -847,20 +847,39 @@ Item {
       root.close()
       capture.toggleRecording()
     } else if (kind === "ask") {
-      var screen = root.gameScreen()
-      var targetScale = screen && screen.width > 1280 ? (1280 / screen.width) : 1
+      // Ask strictly requires the game's verified monitor and window address with ZERO display
+      // fallbacks so unrelated monitors or desktop windows can never be captured or transmitted.
+      var screen = root.namedScreen()
+      var winAddr = root.game && root.game.windowAddress ? String(root.game.windowAddress) : ""
+      var gamePid = root.game && root.game.pid ? Number(root.game.pid) : 0
+      var gameStart = root.game && root.game.procStart !== undefined ? Number(root.game.procStart) : -1
       var folder = root.ask ? (root.ask.shots || "") : ""
+      if (!screen || !root.outputName || !winAddr || gamePid <= 0 || !folder) {
+        if (root.captureKind === "") root.capturing = false
+        root.notice("Could not capture game window", "Switch back to the game window before asking")
+        return
+      }
+      var targetScale = screen.width > 1280 ? (1280 / screen.width) : 1
       var askToken = root.token
-      capture.askShot(targetScale, folder, function(ok, shotPath) {
+      capture.askShot(root.outputName, targetScale, folder, winAddr, gamePid, function(ok, shotPath) {
         if (root.captureKind === "") root.capturing = false
         if (ok && shotPath) {
-          if (!root.opened || root.token !== askToken || !root.backend) {
+          var sameGame = root.opened && root.token === askToken && root.backend
+                         && root.game && Number(root.game.pid || 0) === gamePid
+                         && String(root.game.windowAddress || "") === winAddr
+          if (!sameGame) {
             capture.dropAskShot(shotPath, folder)
             return
           }
-          root.notify("ask", {mode: "next", image: shotPath})
+          root.notify("ask", {
+            mode: "next",
+            image: shotPath,
+            pid: gamePid,
+            procStart: gameStart,
+            windowAddress: winAddr
+          })
         } else if (root.opened && root.token === askToken) {
-          root.notice("Could not capture game screen", "Ask needs an active monitor output")
+          root.notice("Could not capture game window", "Switch back to the game window before asking")
         }
       })
     } else capture.screenshot(function(ok, shotPath) {

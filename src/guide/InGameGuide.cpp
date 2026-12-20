@@ -448,6 +448,11 @@ QJsonObject InGameGuide::payload() const {
   if (!m_session.isEmpty()) {
     auto game = model.value("game").toObject();
     game.insert("forceReady", m_forceReady);
+    if (m_window.valid()) game.insert("windowAddress", m_window.address);
+    if (const qint64 pid = m_session.value("pid").toLongLong(); pid > 0) {
+      game.insert("pid", pid);
+      game.insert("procStart", m_session.value("procStart").toLongLong());
+    }
     // How to reach RetroArch's own menu now that Home opens the guide.
     if (!m_retroArchCombo.isEmpty()) game.insert("retroarchMenu", m_retroArchCombo);
     // Read-only personal note for display inside the guide card only (never sent to Ask/Discord).
@@ -726,20 +731,35 @@ void InGameGuide::message(const QJsonObject& data) {
     if (!path.isEmpty()) emit screenshotSaved(path, m_session, m_metadata);
   } else if (action == "ask") {
     const auto request = data.value("value").toObject();
+    const QString mode = request.value("mode").toString();
     const QString image = request.value("image").toString();
-    if (m_opened && !m_session.isEmpty() && !m_ask.isEmpty()) {
-      emit askRequested(request.value("mode").toString(), image);
-    } else if (!image.isEmpty()) {
-      // Clean up a late Ask screenshot if the guide closed or the game exited before arrival.
+    const auto dropLateImage = [&] {
+      if (image.isEmpty()) return;
       const QString shotsRoot = m_ask.value("shots").toString();
-      if (!shotsRoot.isEmpty()) {
-        const QFileInfo rootInfo(shotsRoot), fileInfo(image);
-        const QString canonRoot = rootInfo.canonicalFilePath();
-        if (!canonRoot.isEmpty() && fileInfo.isFile() && !fileInfo.isSymLink() &&
-            fileInfo.canonicalFilePath().startsWith(canonRoot + QLatin1Char('/'))) {
-          QFile::remove(fileInfo.canonicalFilePath());
-        }
+      if (shotsRoot.isEmpty()) return;
+      const QFileInfo rootInfo(shotsRoot), fileInfo(image);
+      const QString canonRoot = rootInfo.canonicalFilePath();
+      if (!canonRoot.isEmpty() && fileInfo.isFile() && !fileInfo.isSymLink() &&
+          fileInfo.canonicalFilePath().startsWith(canonRoot + QLatin1Char('/'))) {
+        QFile::remove(fileInfo.canonicalFilePath());
       }
+    };
+    bool ownershipValid = m_opened && !m_session.isEmpty() && !m_ask.isEmpty();
+    if (ownershipValid && mode == QStringLiteral("next")) {
+      const qint64 reqPid = request.value("pid").toInteger(0);
+      const qint64 reqStart = request.value("procStart").toInteger(-1);
+      const QString reqAddr = request.value("windowAddress").toString();
+      const qint64 curPid = m_session.value("pid").toLongLong();
+      const qint64 curStart = m_session.value("procStart").toLongLong();
+      if (reqPid <= 0 || reqPid != curPid || reqStart != curStart || !m_window.valid() ||
+          reqAddr.isEmpty() || reqAddr != m_window.address) {
+        ownershipValid = false;
+      }
+    }
+    if (ownershipValid) {
+      emit askRequested(mode, image);
+    } else {
+      dropLateImage();
     }
   } else if (action == "desktop" && m_opened && !m_session.isEmpty() &&
              m_context.value("gameModeActive").toBool()) {

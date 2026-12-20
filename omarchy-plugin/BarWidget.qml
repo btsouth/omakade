@@ -7,11 +7,14 @@ import qs.Ui
 
 // Opt-in Omarchy bar status widget for Omakade. Completely invisible (zero width)
 // when no game is running; shows a compact theme-matched pill while playing.
-// Left-click opens the in-game guide. Never signals unrelated recorders.
+// Watches $XDG_RUNTIME_DIR/omakade/live-sessions.json directly via FileView so idle
+// desktops spawn zero helper processes. Left-click opens the in-game guide.
 BarWidget {
   id: root
   moduleName: "omakade.guide"
 
+  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
+  readonly property string sessionsPath: runtimeDir ? (runtimeDir + "/omakade/live-sessions.json") : ""
   readonly property string helper: String(Qt.resolvedUrl("guide-files.py")).replace("file://", "")
   property var live: ({running: false, title: "", source: "", recording: false})
   readonly property bool active: !!live.running
@@ -22,24 +25,65 @@ BarWidget {
   implicitWidth: active ? row.implicitWidth + Style.space(12) : 0
   implicitHeight: barSize
 
+  function applySessionsJson(raw) {
+    try {
+      var parsed = JSON.parse((raw || "").trim() || "{}")
+      var entries = Array.isArray(parsed.entries) ? parsed.entries : []
+      var updated = Number(parsed.updatedAt || 0)
+      var nowSec = Math.floor(Date.now() / 1000)
+      if (entries.length > 0 && (updated === 0 || nowSec - updated <= 30)) {
+        var first = entries[0] || {}
+        var title = String(first.name || "").trim()
+        if (!title && first.gamePath) {
+          var parts = String(first.gamePath).split("/")
+          title = parts[parts.length - 1] || "Playing"
+        }
+        root.live = {
+          running: true,
+          title: title || "Playing",
+          source: String(first.source || ""),
+          recording: !!root.live.recording
+        }
+        return
+      }
+    } catch (e) {}
+    root.live = {running: false, title: "", source: "", recording: false}
+  }
+
+  FileView {
+    id: sessionsFile
+    path: root.sessionsPath
+    watchChanges: root.sessionsPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
+    onLoaded: root.applySessionsJson(text())
+    onFileChanged: reload()
+    onLoadFailed: root.live = {running: false, title: "", source: "", recording: false}
+  }
+
   Process {
-    id: poller
+    id: recPoller
     command: ["python3", "-I", root.helper, "bar-status"]
     running: false
     stdout: StdioCollector {
       onStreamFinished: {
-        try { root.live = JSON.parse(text.trim() || "{}") } catch (e) {}
+        try {
+          var s = JSON.parse(text.trim() || "{}")
+          root.live = {
+            running: !!s.running,
+            title: String(s.title || ""),
+            source: String(s.source || ""),
+            recording: !!s.recording
+          }
+        } catch (e) {}
       }
     }
   }
 
-  // Lightweight polling of owner-only runtime status JSON; skips when bar is hidden or locked.
+  // Only poll recorder status while a game session is active; zero subprocesses when idle.
   Timer {
     interval: 4000
-    running: !root.bar || (!root.bar.barHidden && !root.bar.sessionLocked)
+    running: root.active && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
     repeat: true
-    triggeredOnStart: true
-    onTriggered: if (!poller.running) poller.running = true
+    onTriggered: if (!recPoller.running) recPoller.running = true
   }
 
   Row {

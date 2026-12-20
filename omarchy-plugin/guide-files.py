@@ -450,13 +450,55 @@ def replay_save(pid):
     return 1
 
 
-def ask_shot(output, scale, folder):
-    # Strictly require a verified single output name so Ask never captures all monitors.
+def verified_game_geometry(output, window_addr):
+    # Verify immediately before capture that the active Hyprland window is the exact game
+    # window, mapped, not hidden, and currently on `output`. Returns "x,y wxh" geometry so
+    # grim captures ONLY the game window itself (never neighboring windows or other displays).
+    if not output or not window_addr:
+        return None
+    try:
+        aw = subprocess.run(['hyprctl', 'activewindow', '-j'], capture_output=True, text=True, timeout=2)
+        mons = subprocess.run(['hyprctl', 'monitors', '-j'], capture_output=True, text=True, timeout=2)
+        if aw.returncode != 0 or mons.returncode != 0:
+            return None
+        win = json.loads(aw.stdout)
+        monitors = json.loads(mons.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if not isinstance(win, dict) or not isinstance(monitors, list):
+        return None
+    if str(win.get('address', '')).lower() != str(window_addr).lower():
+        return None
+    if not win.get('mapped', False) or win.get('hidden', False):
+        return None
+    mon_id = win.get('monitor')
+    mon_match = None
+    for m in monitors:
+        if isinstance(m, dict) and m.get('name') == output:
+            mon_match = m
+            break
+    if not mon_match or mon_match.get('id') != mon_id:
+        return None
+    at = win.get('at')
+    size = win.get('size')
+    if (isinstance(at, list) and len(at) == 2 and isinstance(size, list) and len(size) == 2
+            and int(size[0]) > 0 and int(size[1]) > 0):
+        return f'{int(at[0])},{int(at[1])} {int(size[0])}x{int(size[1])}'
+    return None
+
+
+def ask_shot(output, scale, folder, window_addr='', game_pid=''):
+    # Strictly require a verified active game window on the claimed output; never fall back
+    # to capturing an arbitrary monitor or all displays.
     try:
         factor = float(scale)
+        pid_val = int(game_pid)
     except ValueError:
         return 1
-    if not output or not 0 < factor <= 4 or not folder:
+    if not output or not 0 < factor <= 4 or not folder or not window_addr or pid_val <= 0:
+        return 1
+    geometry = verified_game_geometry(output, window_addr)
+    if not geometry:
         return 1
     target = Path(folder)
     if target.is_symlink():
@@ -469,7 +511,7 @@ def ask_shot(output, scale, folder):
     if target.is_symlink() or not target.is_dir():
         return 1
     path = target / ('ask-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '.jpg')
-    command = ['grim', '-t', 'jpeg', '-q', '80', '-s', format(factor, '.4f'), '-o', output, str(path)]
+    command = ['grim', '-t', 'jpeg', '-q', '80', '-s', format(factor, '.4f'), '-g', geometry, str(path)]
     try:
         subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
     except (OSError, subprocess.SubprocessError):
@@ -666,7 +708,8 @@ elif command == 'record-stop':
 elif command == 'replay-save':
     sys.exit(replay_save(int(sys.argv[2])))
 elif command == 'ask-shot':
-    sys.exit(ask_shot(sys.argv[2], sys.argv[3], sys.argv[4]) if len(sys.argv) > 4 else 1)
+    sys.exit(ask_shot(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
+             if len(sys.argv) > 6 else 1)
 elif command == 'ask-drop':
     sys.exit(ask_drop(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
 elif command == 'system-status':
