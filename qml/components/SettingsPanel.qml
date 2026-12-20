@@ -2078,6 +2078,7 @@ import "Counts.js" as Counts
                 Text {
                     objectName: "askStatus"
                     Layout.fillWidth: true
+                    textFormat: Text.PlainText
                     text: (Preferences.askAgentSupported
                            ? "Uses " + Preferences.askAgentName + " (your default Omarchy AI agent) under your own account"
                              + (Preferences.askCanLookUp ? ", with optional Look it up web search." : ".")
