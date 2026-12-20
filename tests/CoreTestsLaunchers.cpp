@@ -2974,6 +2974,75 @@ void CoreTests::wave5OmarchyAndLinuxSources() {
     QCOMPARE(scummMatches.size(), 1);
     QCOMPARE(scummMatches.first().gamePath, QStringLiteral("monkey-vga"));
 
+    // ScummVM disambiguates native vs Flatpak records sharing the same target ID, and
+    // rejects ambiguous multiple native configs rather than picking by path length.
+    const LauncherInstalls::Record flatpakScummRec{
+        .source = QStringLiteral("ScummVM"),
+        .sessionKey = QStringLiteral("scummvm:flatpak:abcd12345678:monkey-vga"),
+        .title = QStringLiteral("Monkey Island (Flatpak)"),
+        .installPath = QStringLiteral("/games/scummvm/much/longer/install/path/mi1"),
+        .executablePath = QStringLiteral("/usr/bin/flatpak"),
+        .extraExecutables = {},
+        .launchArguments = {QStringLiteral("run"), QStringLiteral("org.scummvm.ScummVM"),
+                            QStringLiteral("monkey-vga")},
+        .winePrefix = {},
+    };
+    const auto nativeDisambiguated =
+        LauncherInstalls::matchProcesses({activeScumm}, {scummRec, flatpakScummRec});
+    QCOMPARE(nativeDisambiguated.size(), 1);
+    QCOMPARE(nativeDisambiguated.first().gamePath, QStringLiteral("monkey-vga"));
+
+    LauncherInstalls::Record secondNativeScumm = scummRec;
+    secondNativeScumm.sessionKey = QStringLiteral("scummvm:native:ffff12345678:monkey-vga");
+    secondNativeScumm.installPath = QStringLiteral("/games/scummvm/another/longer/path/mi1");
+    QVERIFY(LauncherInstalls::matchProcesses({activeScumm}, {scummRec, secondNativeScumm}).isEmpty());
+
+    // System-wide GeForce NOW Flatpak record (/var/lib/flatpak/exports) survives preparation.
+    const LauncherInstalls::Record gfnSystemRec{
+        .source = QStringLiteral("GeForce NOW"),
+        .sessionKey = QStringLiteral("geforcenow:flatpak:com.nvidia.geforcenow"),
+        .title = QStringLiteral("GeForce NOW"),
+        .installPath = QStringLiteral("/var/lib/flatpak/exports/share/applications/com.nvidia.geforcenow.desktop"),
+        .executablePath = QStringLiteral("/usr/bin/flatpak"),
+        .extraExecutables = {},
+        .launchArguments = {QStringLiteral("run"), QStringLiteral("com.nvidia.geforcenow")},
+        .winePrefix = {},
+    };
+    ProcessSnapshot gfnProc;
+    gfnProc.pid = 7003;
+    gfnProc.procStart = 100;
+    gfnProc.comm = QStringLiteral("geforcenow");
+    gfnProc.exePath = QStringLiteral("/app/bin/geforcenow");
+    gfnProc.flatpakAppId = QStringLiteral("com.nvidia.geforcenow");
+    const auto gfnMatches = LauncherInstalls::matchProcesses({gfnProc}, {gfnSystemRec});
+    QCOMPARE(gfnMatches.size(), 1);
+    QCOMPARE(gfnMatches.first().gamePath, gfnSystemRec.sessionKey);
+
+    // Partial scans preserve previously cached games while adding newly discovered ones.
+    const QString partialDb = root.filePath("partial-model.sqlite3");
+    LauncherGameModel partialModel(
+        {QStringLiteral("Bottles"), QStringLiteral("bottles"), {}, {}}, partialDb);
+    LauncherScanResult initial;
+    initial.roots = {root.filePath("bottles")};
+    initial.games.append(LauncherGameRecord{
+        .gameId = QStringLiteral("bottles:native:g:a"),
+        .title = QStringLiteral("Cached Game"),
+        .path = root.filePath("bottles/a"),
+    });
+    partialModel.applyScan(initial);
+    QCOMPARE(partialModel.rowCount(), 1);
+
+    LauncherScanResult partialScan;
+    partialScan.roots = initial.roots;
+    partialScan.partial = true;
+    partialScan.games.append(LauncherGameRecord{
+        .gameId = QStringLiteral("bottles:native:g:b"),
+        .title = QStringLiteral("New Game"),
+        .path = root.filePath("bottles/b"),
+    });
+    partialModel.applyScan(partialScan);
+    QCOMPARE(partialModel.rowCount(), 2);
+
     const ConsoleDefinition* n3ds = ConsoleCatalog::find(QStringLiteral("3DS"));
     QVERIFY(n3ds != nullptr);
     QCOMPARE(n3ds->id, QStringLiteral("3ds"));

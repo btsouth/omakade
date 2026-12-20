@@ -206,7 +206,10 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
       continue;
     }
     const QString cleanRoot = QDir::cleanPath(rootInfo.canonicalFilePath());
-    const bool isFlatpak = cleanRoot.contains(QStringLiteral("/.var/app/com.usebottles.bottles/"));
+    const bool isFlatpak =
+        cleanRoot.contains(QStringLiteral("/.var/app/com.usebottles.bottles/")) ||
+        QDir::cleanPath(rootInfo.absoluteFilePath())
+            .contains(QStringLiteral("/.var/app/com.usebottles.bottles/"));
     const QString exe = isFlatpak ? options.flatpakExecutable : options.bottlesCli;
     result.roots.append(cleanRoot);
 
@@ -215,7 +218,7 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
     int scannedBottles = 0;
     for (const QFileInfo& bottleDir : bottleDirs) {
       if (scannedBottles++ >= kMaxBottles) {
-        result.incomplete = true;
+        result.partial = true;
         result.warnings.append(QStringLiteral("Stopped reading Bottles after %1 bottles").arg(kMaxBottles));
         break;
       }
@@ -223,13 +226,13 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
       const QFileInfo ymlInfo(ymlPath);
       if (!ymlInfo.isFile() || ymlInfo.isSymLink()) continue;
       if (ymlInfo.size() > kMaxYamlBytes) {
-        result.incomplete = true;
+        result.partial = true;
         result.warnings.append(QStringLiteral("Skipped oversized bottle.yml: %1").arg(ymlPath));
         continue;
       }
       QFile f(ymlPath);
       if (!f.open(QIODevice::ReadOnly)) {
-        result.incomplete = true;
+        result.partial = true;
         result.warnings.append(QStringLiteral("Could not read bottle.yml: %1").arg(ymlPath));
         continue;
       }
@@ -242,9 +245,10 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
       const QString bottlePath = QDir::cleanPath(bottleDir.canonicalFilePath());
       for (const BottleProgram& prog : parsed.programs) {
         if (totalPrograms >= kMaxPrograms) {
-          result.incomplete = true;
+          result.partial = true;
           result.warnings.append(
               QStringLiteral("Stopped reading Bottles after %1 programs").arg(kMaxPrograms));
+          result.roots.removeDuplicates();
           return result;
         }
         if (isBattleNetDuplicate(prog.name, prog.executable, prog.path)) continue;

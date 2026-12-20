@@ -258,7 +258,9 @@ void LauncherGameModel::applyScan(const LauncherScanResult& result) {
   }
   const qint64 scanTimestamp = QDateTime::currentSecsSinceEpoch();
   QSqlQuery query(m_database);
-  bool okay = query.exec(QStringLiteral("UPDATE %1 SET observed_at = 0").arg(table()));
+  // Partial scans (e.g. hitting a scanner safety cap or skipping an oversized file) merge
+  // newly discovered entries without marking unvisited cached games as absent.
+  bool okay = result.partial || query.exec(QStringLiteral("UPDATE %1 SET observed_at = 0").arg(table()));
   for (const LauncherGameRecord& game : result.games) {
     query.prepare(QStringLiteral("INSERT INTO %1(game_id, record, observed_at) VALUES(?, ?, ?) "
                                  "ON CONFLICT(game_id) DO UPDATE SET record = excluded.record, "

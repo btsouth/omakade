@@ -40,4 +40,7 @@ struct LauncherScanResult {
   QStringList roots;
   QStringList warnings;
   bool incomplete = false;
+  // True when a bounded scan reached a safety cap or skipped an oversized config while
+  // still returning valid games: apply discovered games without removing cached entries.
+  bool partial = false;
 };

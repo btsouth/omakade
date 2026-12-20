@@ -425,6 +425,8 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
     QString canonicalInstall;
     QStringList declaredArgPaths;
     QString normalizedPrefix;
+    QString flatpakAppId;
+    bool scummvmTarget = false;
   };
   QVector<Prepared> prepared;
   prepared.reserve(records.size());
@@ -488,8 +490,24 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
         prefixCounts[norm] += 1;
       }
     }
+    if (rec.source == QLatin1String("GeForce NOW") &&
+        (rec.launchArguments.contains(QStringLiteral("com.nvidia.geforcenow")) ||
+         rec.sessionKey.contains(QStringLiteral("com.nvidia.geforcenow")))) {
+      item.flatpakAppId = QStringLiteral("com.nvidia.geforcenow");
+    }
+    if (rec.source == QLatin1String("ScummVM") && !rec.launchArguments.isEmpty()) {
+      const QString targetId = rec.launchArguments.constLast();
+      if (!targetId.isEmpty() && !targetId.startsWith(QLatin1Char('-'))) {
+        item.scummvmTarget = true;
+        if (rec.launchArguments.contains(QStringLiteral("org.scummvm.ScummVM")) ||
+            rec.sessionKey.startsWith(QStringLiteral("scummvm:flatpak:"))) {
+          item.flatpakAppId = QStringLiteral("org.scummvm.ScummVM");
+        }
+      }
+    }
     if (!item.canonicalExes.isEmpty() || !item.canonicalInstall.isEmpty() ||
-        !item.declaredArgPaths.isEmpty() || !item.normalizedPrefix.isEmpty()) {
+        !item.declaredArgPaths.isEmpty() || !item.normalizedPrefix.isEmpty() ||
+        !item.flatpakAppId.isEmpty() || item.scummvmTarget) {
       prepared.append(std::move(item));
     }
   }
@@ -580,10 +598,10 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
               }
             }
           } else if (item.record->source == QLatin1String("GeForce NOW") &&
-                     !process.flatpakAppId.isEmpty() &&
-                     process.flatpakAppId == QLatin1String("com.nvidia.geforcenow")) {
+                     !item.flatpakAppId.isEmpty() &&
+                     process.flatpakAppId == item.flatpakAppId) {
             argHit = true;
-            hitDepth = std::max(hitDepth, process.flatpakAppId.size());
+            hitDepth = item.flatpakAppId.size();
           } else if (item.record->source == QLatin1String("Minecraft") && isJavaProc &&
                      !item.canonicalInstall.isEmpty()) {
             // Dedicated Minecraft/Prism Java matcher: require the Java command line to
@@ -599,13 +617,19 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
                 break;
               }
             }
-          } else if (item.record->source == QLatin1String("ScummVM") && isScummvmProc &&
+          } else if (item.scummvmTarget && isScummvmProc &&
                      !item.record->launchArguments.isEmpty()) {
+            const bool recIsFlatpak = !item.flatpakAppId.isEmpty();
+            const bool procIsFlatpak =
+                process.flatpakAppId == QLatin1String("org.scummvm.ScummVM");
             const QString targetId = item.record->launchArguments.constLast();
-            if (!targetId.isEmpty() && !targetId.startsWith(QLatin1Char('-')) &&
+            if (recIsFlatpak == procIsFlatpak && !targetId.isEmpty() &&
+                !targetId.startsWith(QLatin1Char('-')) &&
                 process.arguments.contains(targetId)) {
               argHit = true;
-              hitDepth = std::max(hitDepth, targetId.size());
+              // Use targetId length (not install path length) so multiple configs sharing
+              // the same target ID tie and are rejected as ambiguous.
+              hitDepth = targetId.size();
             }
           } else if ((item.record->source == QLatin1String("Manual") ||
                       item.record->source == QLatin1String("Ports")) &&

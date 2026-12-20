@@ -97,6 +97,7 @@ LauncherScanResult MinecraftScanner::scan(const Options& options) {
     int scanned = 0;
     for (const QFileInfo& dirEntry : entries) {
       if (scanned >= kMaxInstances) {
+        result.partial = true;
         result.warnings.append(QStringLiteral("Stopped reading Prism Launcher after %1 instances")
                                    .arg(kMaxInstances));
         break;
@@ -107,6 +108,7 @@ LauncherScanResult MinecraftScanner::scan(const Options& options) {
       const QFileInfo cfgInfo(cfgPath);
       if (!cfgInfo.isFile() || cfgInfo.isSymLink()) continue;
       if (cfgInfo.size() > kMaxConfigBytes) {
+        result.partial = true;
         result.warnings.append(QStringLiteral("Skipped oversized Prism config: %1").arg(cfgPath));
         continue;
       }
