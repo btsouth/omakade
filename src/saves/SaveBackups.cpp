@@ -915,8 +915,8 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
       // new progress can never be overwritten by a subsequent recovery replay.
       if (SaveSync::hasPendingRecovery(SaveSync::defaultStateDir())) {
         report(QStringLiteral(
-                   "Launch paused: a failed save restore left pending recovery data. Resolve it "
-                   "before starting the game."),
+                   "Launch paused: a failed save restore left pending recovery data. Check disk "
+                   "space or permissions, then try launching again to retry recovery automatically."),
                true);
         return false;
       }

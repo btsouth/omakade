@@ -505,11 +505,16 @@ def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win
         return None
 
     ws_id = (win.get('workspace') or {}).get('id')
-    active_ws_ids = {
-        (m.get('activeWorkspace') or {}).get('id')
-        for m in monitors
-        if isinstance(m, dict) and (m.get('activeWorkspace') or {}).get('id') is not None
-    }
+    active_ws_ids = set()
+    for m in monitors:
+        if not isinstance(m, dict):
+            continue
+        aws = (m.get('activeWorkspace') or {}).get('id')
+        if aws is not None:
+            active_ws_ids.add(aws)
+        sws = (m.get('specialWorkspace') or {}).get('id')
+        if sws is not None and sws != 0:
+            active_ws_ids.add(sws)
     if ws_id is not None:
         active_ws_ids.add(ws_id)
 

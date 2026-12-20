@@ -756,6 +756,26 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
              SaveSync::Outcome::RemoteIncomplete);
     writeBytes(p2Data, p2Saved);
 
+    // Pointer-first replication: latest.json names an unseen future snapshot S3 before S3 arrives
+    // -> MUST return RemoteIncomplete and MUST NOT rewrite latest.json back to p2!
+    const QJsonObject aheadLatest{
+        {QStringLiteral("format"), 1},
+        {QStringLiteral("portableId"), QStringLiteral("retroarch:scope")},
+        {QStringLiteral("snapshotId"), QStringLiteral("20261220T000000000Z-ahead999")},
+        {QStringLiteral("contentHash"), QStringLiteral("abc123")},
+        {QStringLiteral("updatedAt"), QDateTime::currentSecsSinceEpoch()},
+    };
+    const QByteArray p2Latest = readBytes(latestFile);
+    writeBytes(latestFile, QJsonDocument(aheadLatest).toJson(QJsonDocument::Indented));
+    QCOMPARE(SaveSync::sync(tScope, syncRoot, stateScope, notRunning).outcome,
+             SaveSync::Outcome::RemoteIncomplete);
+    QCOMPARE(QJsonDocument::fromJson(readBytes(latestFile))
+                 .object()
+                 .value(QStringLiteral("snapshotId"))
+                 .toString(),
+             QStringLiteral("20261220T000000000Z-ahead999"));
+    writeBytes(latestFile, p2Latest);
+
     // Unrelated Steam session must NOT mark a RetroArch pending job as seenRunning!
     SaveSync::PendingJob job;
     job.portableId = tScope.portableId;

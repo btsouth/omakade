@@ -256,6 +256,24 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertIsNone(
             mod.verified_game_geometry_from_state("DP-1", "0xabc", 4242, game, monitors, [game, overlapping])
         )
+        # Overlapping window on a visible special workspace (scratchpad) is refused; hidden special
+        # workspace (specialWorkspace id == 0) does not block capture.
+        monitors_with_special = [
+            dict(monitors[0], specialWorkspace={"id": -98, "name": "special:chat"}),
+            monitors[1],
+            monitors[2],
+        ]
+        special_overlay = {"address": "0xsp1", "pid": 8888, "mapped": True, "hidden": False,
+                           "monitor": 0, "workspace": {"id": -98}, "at": [100, 100], "size": [400, 300]}
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state(
+                "DP-1", "0xabc", 4242, game, monitors_with_special, [game, special_overlay]
+            )
+        )
+        self.assertEqual(
+            mod.verified_game_geometry_from_state("DP-1", "0xabc", 4242, game, monitors, [game, special_overlay]),
+            "0,0 1920x1080",
+        )
         # Rotated 90-degree monitor (DP-2, 1080x1920 logical): contained passes, overflowing width fails.
         rotated_ok = {"address": "0xrot", "pid": 5000, "mapped": True, "hidden": False,
                       "monitor": 1, "workspace": {"id": 2}, "at": [1920, 0], "size": [1080, 1920]}

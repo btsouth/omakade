@@ -642,6 +642,17 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
     }
   }
 
+  if (hasValidHint && !validIds.contains(hintSnapId)) {
+    // A valid latest.json pointing to a snapshot directory that has not arrived yet is a
+    // pointer-first replica transfer in flight. Never fall back to an older head or rewrite
+    // latest.json backward (a crashed push or prune can never leave this state).
+    if (error) {
+      *error = QStringLiteral(
+          "Remote latest pointer references a snapshot that has not finished syncing yet.");
+    }
+    return RemoteReadStatus::Incomplete;
+  }
+
   QStringList heads;
   for (const QString& id : dagIds) {
     if (!referencedParents.contains(id)) heads.append(id);
