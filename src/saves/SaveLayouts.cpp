@@ -582,11 +582,11 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
     // Native cartridge emulators use their own save directories. Preserve entire card banks
     // where filenames are hashes or internal ROM names, never guess those names from the title.
     const QString base = QFileInfo(game).absolutePath() + '/' + QFileInfo(game).completeBaseName();
-    if (source == "mgba" || source == "sameboy" || source == "bsnes") {
+    if (source == "mgba" || source == "mgba-qt" || source == "sameboy" || source == "bsnes") {
       l.files << base + ".sav" << base + ".srm" << base + ".rtc";
       for (const QString& path : l.files)
         l.relocationFiles.insert(path, "cartridge-local:" + path.mid(base.size()));
-      if (source == "mgba") {
+      if (source == "mgba" || source == "mgba-qt") {
         QSettings s(cfg + "/mgba/config.ini", QSettings::IniFormat);
         const QString p =
             expand(s.value("ports.qt/savegamePath", s.value("savegamePath")).toString(), home);
@@ -658,7 +658,8 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
       l.trees << home + "/.gens";
       l.patterns = {"*.srm", "*.brm"};
       l.shared = true;
-    } else if (source == "duckstation" || source == "duckstation-qt") {
+    } else if (source == "duckstation" || source == "duckstation-qt" ||
+               source == "duckstation-nogui") {
       const QString root = data + "/duckstation";
       QSettings s(root + "/settings.ini", QSettings::IniFormat);
       const QString cards =
