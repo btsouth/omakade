@@ -50,6 +50,7 @@ public:
   void prepare() { refreshGame(); }
   void setSnapshot(const QVariantMap& session, const QVariantMap& metadata, const QString& output,
                    const GameModeWindow& window = {});
+  static bool isOnlineGame(const QVariantMap& session, const QVariantMap& metadata);
   // The guide plugin is installed and enabled, so opening the guide can show something.
   // Without it the shortcut and controller button keep their Game Mode behavior.
   Q_INVOKABLE bool usable() const { return m_enabled && GuidePlugin::usable(m_pluginPaths); }

@@ -223,16 +223,52 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
                                                        parents);
       }
       if (result.session.isEmpty() && active.value("fullscreen").toInt() != 0) result.session = focusedSteam(focused);
+      auto loadCatalogDetails = [&database, &result](const QString& source, const QString& appId) {
+        if (source.isEmpty() || appId.isEmpty()) return;
+        QSqlQuery tags(database);
+        tags.prepare("SELECT tags_json FROM game_organization WHERE source = ? AND app_id = ?");
+        tags.addBindValue(source);
+        tags.addBindValue(appId);
+        QStringList values;
+        if (tags.exec()) while (tags.next())
+          for (const auto& value : QJsonDocument::fromJson(tags.value(0).toByteArray()).array())
+            values.append(value.toString());
+        if (!values.isEmpty() || !result.metadata.contains("tags"))
+          result.metadata.insert("tags", values);
+
+        QSqlQuery meta(database);
+        meta.prepare("SELECT payload FROM game_metadata WHERE game_key = ?");
+        meta.addBindValue(source + QChar(0) + QChar(0) + appId);
+        if (meta.exec() && meta.next()) {
+          const auto obj = QJsonDocument::fromJson(meta.value(0).toByteArray()).object();
+          QStringList modes, genres;
+          for (const auto& v : obj.value("gameModes").toArray())
+            if (!v.toString().isEmpty()) modes.append(v.toString());
+          for (const auto& v : obj.value("genres").toArray())
+            if (!v.toString().isEmpty()) genres.append(v.toString());
+          if (!modes.isEmpty()) result.metadata.insert("gameModes", modes);
+          if (!genres.isEmpty()) result.metadata.insert("genres", genres);
+          if (const QString summary = obj.value("summary").toString(); !summary.isEmpty())
+            result.metadata.insert("summary", summary);
+        }
+      };
       if (result.session.value("source") == "Steam") {
         const auto id = result.session.value("path").toString();
         QSqlQuery query(database); query.prepare("SELECT games.title, installations.cover_path, installations.hero_path, installations.logo_path FROM games JOIN installations USING(app_id) WHERE app_id = ?"); query.addBindValue(id);
         if (query.exec() && query.next()) { result.metadata = {{"title", query.value(0)}, {"appId", id}, {"coverPath", query.value(1)}, {"heroPath", query.value(2)}, {"logoPath", query.value(3)}}; result.session.insert("name", query.value(0)); }
         else result.session.clear(); // Exact library installation required, as before.
-        if (!result.session.isEmpty()) {
-          QSqlQuery tags(database); tags.prepare("SELECT tags_json FROM game_organization WHERE source = 'Steam' AND app_id = ?"); tags.addBindValue(id);
-          QStringList values;
-          if (tags.exec()) while (tags.next()) for (const auto& value : QJsonDocument::fromJson(tags.value(0).toByteArray()).array()) values.append(value.toString());
-          result.metadata.insert("tags", values);
+        if (!result.session.isEmpty()) loadCatalogDetails(QStringLiteral("Steam"), id);
+      } else if (!result.session.isEmpty()) {
+        const QString source = result.session.value("source").toString();
+        const QString id = result.session.value("appId", result.session.value("path")).toString();
+        loadCatalogDetails(source, id);
+        if (source == QLatin1String("Xodus") && !id.isEmpty()) {
+          QSqlQuery ac(database);
+          ac.prepare("SELECT anti_cheat FROM xodus_games WHERE game_id = ? OR install_path = ? LIMIT 1");
+          ac.addBindValue(id);
+          ac.addBindValue(result.session.value("path").toString());
+          if (ac.exec() && ac.next() && ac.value(0).toInt() != 0)
+            result.metadata.insert("online", true);
         }
       }
     } else if (result.session.isEmpty() && !candidates.isEmpty()) {

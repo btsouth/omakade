@@ -78,6 +78,7 @@ private slots:
   void guardAcquirePrecedesFallbackRelease();
   void steamChordHint();
   void achievementsTotalsAndInvalidation();
+  void onlineGamesSkipPauseAndTogglePersists();
   void barWidgetShellLayoutOptIn();
 };
 
@@ -1453,6 +1454,65 @@ void InGameGuideTests::barWidgetShellLayoutOptIn() {
   QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, false));
   QVERIFY(!GuidePlugin::barWidgetEnabled(paths));
   QVERIFY(GuidePlugin::usable(paths));
+}
+
+void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
+  // Isolate QSettings so preferences do not touch the host user config.
+  QTemporaryDir configHome;
+  QVERIFY(configHome.isValid());
+  const QByteArray prevConfig = qgetenv("XDG_CONFIG_HOME");
+  qputenv("XDG_CONFIG_HOME", configHome.path().toUtf8());
+  const auto restoreConfig = qScopeGuard([prevConfig] {
+    if (prevConfig.isEmpty()) qunsetenv("XDG_CONFIG_HOME");
+    else qputenv("XDG_CONFIG_HOME", prevConfig);
+  });
+
+  // IGDB MMO game mode, multiplayer-only without single player, Battle.net, and cached MMO summary
+  // all skip pausing by default.
+  QVERIFY(InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "1284210"}},
+      {{"gameModes", QStringList{"Massively Multiplayer Online (MMO)", "Multiplayer"}}}));
+  QVERIFY(InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "553850"}},
+      {{"gameModes", QStringList{"Co-operative", "Multiplayer"}}}));
+  QVERIFY(InGameGuide::isOnlineGame({{"source", "Battle.net"}, {"path", "wow"}}, {}));
+  QVERIFY(InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "1284210"}},
+      {{"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}}));
+  // Singleplayer games that merely mention an optional multiplayer mode still pause by default.
+  QVERIFY(!InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "2988580"}},
+      {{"gameModes", QStringList{"Single player", "Multiplayer"}},
+       {"summary", "Plus, the Red Light Raid online multiplayer mode lets you join forces with friends."}}));
+  QVERIFY(!InGameGuide::isOnlineGame(
+      {{"source", "Steam"}, {"path", "1091500"}},
+      {{"summary", "Cyberpunk 2077 is an open-world action-adventure game set in Night City."}}));
+
+  // Verify setSnapshot defaults pauseWhileOpen=false for an online MMO and toggle-pause persists.
+  InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  const QVariantMap gw2Session{{"source", "Steam"}, {"path", "1284210"}, {"pid", 1001}, {"procStart", 500}};
+  const QVariantMap gw2Meta{
+      {"title", "Guild Wars 2"},
+      {"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}};
+  guide.setSnapshot(gw2Session, gw2Meta, QStringLiteral("DP-2"), {});
+  QVERIFY(!guide.m_pauseWhileOpen);
+  const auto payloadObj = GuidePayload::build(gw2Session, gw2Meta, QStringLiteral("DP-2"), QStringLiteral("xbox"),
+                                              guide.m_pauseWhileOpen, false, {}, false);
+  QVERIFY(payloadObj.value("data").toObject().value("game").toObject().value("canPause").toBool());
+
+  // User flips Pause while open off on a singleplayer game while guide is open; preference persists.
+  const QVariantMap spSession{{"source", "Steam"}, {"path", "1091500"}, {"pid", 1002}, {"procStart", 600}};
+  const QVariantMap spMeta{{"title", "Cyberpunk 2077"}};
+  guide.setSnapshot(spSession, spMeta, QStringLiteral("DP-2"), {});
+  QVERIFY(guide.m_pauseWhileOpen);
+  guide.m_opened = true;
+  guide.message({{"action", "toggle-pause"}, {"value", false}});
+  QVERIFY(!guide.m_pauseWhileOpen);
+  guide.m_opened = false;
+
+  InGameGuide secondGuide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  secondGuide.setSnapshot(spSession, spMeta, QStringLiteral("DP-2"), {});
+  QVERIFY(!secondGuide.m_pauseWhileOpen);
 }
 
 QTEST_GUILESS_MAIN(InGameGuideTests)

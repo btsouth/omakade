@@ -63,7 +63,7 @@ constexpr auto fields =
     "name,platforms,game_type,cover.image_id,first_release_date,total_rating,total_rating_count,"
     "release_dates.date,release_dates.human,release_dates.y,release_dates.platform,"
     "release_dates.release_region.region,"
-    "aggregated_rating,aggregated_rating_count,genres.name,summary,"
+    "aggregated_rating,aggregated_rating_count,genres.name,game_modes.name,summary,"
     "involved_companies.company.name,involved_companies.developer,"
     "involved_companies.publisher,screenshots.image_id,screenshots.width,screenshots.height,screenshots.animated,"
     "alternative_names.name,alternative_names.comment,"
@@ -75,7 +75,7 @@ constexpr auto fields =
 // paced at the request, the gap between games only has to yield to the event loop.
 constexpr int kGridRequestGapMs = 250;
 constexpr int kBetweenGamesMs = 100;
-constexpr int kPayloadVersion = 7;
+constexpr int kPayloadVersion = 8;
 
 QString quoted(QString text) {
   text.replace('\\', "\\\\");
@@ -518,6 +518,12 @@ QVariantList GameMetadata::parseMatches(const QByteArray& data, const QList<int>
         genres.append(genre.toObject().value("name").toString());
     if (!genres.isEmpty())
       match["genres"] = genres;
+    QStringList gameModes;
+    for (const auto& mode : obj.value("game_modes").toArray())
+      if (!mode.toObject().value("name").toString().isEmpty())
+        gameModes.append(mode.toObject().value("name").toString());
+    if (!gameModes.isEmpty())
+      match["gameModes"] = gameModes;
     const QString summary = obj.value("summary").toString().simplified();
     if (!summary.isEmpty())
       match["summary"] = summary.left(1500);
@@ -1406,7 +1412,7 @@ void GameMetadata::acceptMatch(const QVariantMap& match) {
   value["ratingCount"] = match.value("ratingCount");
   // A successful provider response replaces its own fields, including removals.
   // User identity/artwork choices elsewhere in the payload remain untouched.
-  for (const char* field : {"releaseText", "summary", "genres", "developers", "publishers",
+  for (const char* field : {"releaseText", "summary", "genres", "gameModes", "developers", "publishers",
                             "platformIds", "igdbCoverUrl", "heroUrl", "heroKind", "heroWidth", "heroHeight", "aliases", "alternativeNames",
                             "localizations", "versionParent", "edition", "releaseDates"}) {
     value.remove(QLatin1String(field));

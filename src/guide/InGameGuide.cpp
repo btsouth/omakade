@@ -234,6 +234,48 @@ void InGameGuide::refreshGame() {
   process->start("hyprctl", {"-j", "activewindow"});
 }
 
+bool InGameGuide::isOnlineGame(const QVariantMap& session, const QVariantMap& metadata) {
+  if (metadata.value("online").toBool()) return true;
+  if (session.value("source").toString().compare(QStringLiteral("Battle.net"), Qt::CaseInsensitive) == 0)
+    return true;
+  for (const auto& tag : metadata.value("tags").toStringList()) {
+    const QString t = tag.trimmed().toLower();
+    if (t == QLatin1String("online") || t == QLatin1String("multiplayer") || t == QLatin1String("mmo") ||
+        t == QLatin1String("mmorpg") || t == QLatin1String("online-only") || t == QLatin1String("co-op") ||
+        t == QLatin1String("coop") || t == QLatin1String("pvp"))
+      return true;
+  }
+  const QStringList modes = metadata.value("gameModes").toStringList();
+  bool hasSinglePlayer = false;
+  bool hasMultiplayer = false;
+  for (const auto& mode : modes) {
+    const QString m = mode.trimmed().toLower();
+    if (m.contains(QLatin1String("massively multiplayer")) || m.contains(QLatin1String("mmo")) ||
+        m.contains(QLatin1String("battle royale")))
+      return true;
+    if (m.contains(QLatin1String("single player")) || m.contains(QLatin1String("single-player")))
+      hasSinglePlayer = true;
+    if (m.contains(QLatin1String("multiplayer")) || m.contains(QLatin1String("co-operative")) ||
+        m.contains(QLatin1String("co-op")))
+      hasMultiplayer = true;
+  }
+  if (hasMultiplayer && !hasSinglePlayer) return true;
+  for (const auto& genre : metadata.value("genres").toStringList()) {
+    const QString g = genre.trimmed().toLower();
+    if (g.contains(QLatin1String("massively multiplayer")) || g == QLatin1String("mmo") ||
+        g == QLatin1String("mmorpg"))
+      return true;
+  }
+  // Fallback for cached IGDB payloads predating gameModes: match only explicit online-RPG/MMO descriptions.
+  if (modes.isEmpty()) {
+    static const QRegularExpression onlineSummary(
+        QStringLiteral(R"(\b(?:mmorpg|massively multiplayer|is an? (?:free-to-play )?online (?:role-playing|action|multiplayer|rpg|shooter|game))\b)"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (onlineSummary.match(metadata.value("summary").toString()).hasMatch()) return true;
+  }
+  return false;
+}
+
 void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& metadata,
                               const QString& output, const GameModeWindow& window) {
   if (m_opened || m_opening) return; // Pin the current guide to its original game.
@@ -248,9 +290,7 @@ void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& met
   m_session = session; m_metadata = nextMetadata; m_output = output; m_window = window;
   if (changedGame) {
     stopGuard();
-    bool online = false;
-    for (const auto& tag : metadata.value("tags").toStringList())
-      if (tag.compare("online", Qt::CaseInsensitive) == 0 || tag.compare("multiplayer", Qt::CaseInsensitive) == 0) online = true;
+    const bool online = isOnlineGame(session, metadata);
     QSettings preferences("Omakade", "Omakade");
     m_pauseWhileOpen = preferences.value("guide/pause/" + preferenceKey(session), !online).toBool();
     m_retroArchCombo = RetroArchHome::menuCombo(session.value("pid").toLongLong());
@@ -763,6 +803,19 @@ void InGameGuide::message(const QJsonObject& data) {
     } else {
       dropLateImage();
     }
+  } else if (action == "toggle-pause" && m_opened && !m_session.isEmpty() &&
+             !WindowSession::isWindowSession(m_session)) {
+    const bool wantPause = data.value("value").toBool();
+    m_pauseWhileOpen = wantPause;
+    QSettings preferences("Omakade", "Omakade");
+    preferences.setValue("guide/pause/" + preferenceKey(m_session), wantPause);
+    preferences.sync();
+    if (wantPause) {
+      if (!setPaused(true)) m_pauseWhileOpen = false;
+    } else {
+      stopGuard();
+    }
+    send({{"type", "update"}, {"payload", payload()}});
   } else if (action == "desktop" && m_opened && !m_session.isEmpty() &&
              m_context.value("gameModeActive").toBool()) {
     // Leave the way holding Home does: close the guide, resume the game and let go of

@@ -297,6 +297,58 @@ class PackageLayoutTests(unittest.TestCase):
             mod.verified_game_geometry_from_state("eDP-1", "0xsca", 6000, scaled_over, monitors, [scaled_over])
         )
 
+        # Fullscreen game (fullscreen: 2) covers tiled background windows (e.g. Omakade/Steam) on
+        # the same workspace, so Ask capture succeeds; pinned, floating, and visible special
+        # workspace overlays (including Hyprland 0.57.2 special workspaces without numeric id)
+        # still block capture.
+        fs_game = {"address": "0xfs1", "pid": 4242, "mapped": True, "hidden": False,
+                   "monitor": 0, "workspace": {"id": 1, "name": "1"}, "at": [0, 0], "size": [1920, 1080],
+                   "floating": True, "fullscreen": 2, "pinned": False}
+        bg_tiled = {"address": "0xbg1", "pid": 1111, "mapped": True, "hidden": False,
+                    "monitor": 0, "workspace": {"id": 1, "name": "1"}, "at": [4, 27], "size": [1912, 1049],
+                    "floating": False, "fullscreen": 0, "pinned": False}
+        self.assertEqual(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [fs_game, bg_tiled]),
+            "0,0 1920x1080",
+        )
+        # Focus on another monitor (DP-2) while DP-1 still shows the fullscreen game on its active
+        # workspace still allows Ask capture on DP-1; focusing another app on DP-1 refuses.
+        self.assertEqual(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, other_clear, monitors, [fs_game, bg_tiled, other_clear]),
+            "0,0 1920x1080",
+        )
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, bg_tiled, monitors, [fs_game, bg_tiled])
+        )
+        # Switching DP-1 to workspace 9 hides fs_game and refuses capture.
+        monitors_other_ws = [dict(monitors[0], activeWorkspace={"id": 9, "name": "9"}), monitors[1], monitors[2]]
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, other_clear, monitors_other_ws, [fs_game, other_clear])
+        )
+        # Pinned or floating windows over a fullscreen game still refuse capture.
+        pinned_over = dict(bg_tiled, address="0xpin", pinned=True)
+        floating_over = dict(bg_tiled, address="0xflt", floating=True)
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [fs_game, pinned_over])
+        )
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors, [fs_game, floating_over])
+        )
+        # Hyprland 0.57.2 special workspace format (name/address without numeric id) still blocks.
+        monitors_named_special = [
+            dict(monitors[0], specialWorkspace={"address": "special:chat", "type": "special", "name": "special:chat"}),
+            monitors[1],
+            monitors[2],
+        ]
+        named_special_win = {"address": "0xsp2", "pid": 8889, "mapped": True, "hidden": False,
+                             "monitor": 0, "workspace": {"address": "special:chat", "type": "special", "name": "special:chat"},
+                             "at": [100, 100], "size": [400, 300], "floating": False, "pinned": False}
+        self.assertIsNone(
+            mod.verified_game_geometry_from_state(
+                "DP-1", "0xfs1", 4242, fs_game, monitors_named_special, [fs_game, named_special_win]
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

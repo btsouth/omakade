@@ -450,35 +450,69 @@ def replay_save(pid):
     return 1
 
 
+def _ws_tokens(ws):
+    if not isinstance(ws, dict):
+        return set()
+    tokens = set()
+    wid = ws.get('id')
+    if wid is not None and wid != 0:
+        try:
+            tokens.add(('id', int(wid)))
+        except (TypeError, ValueError):
+            pass
+    for field in ('name', 'address'):
+        val = ws.get(field)
+        if isinstance(val, str) and val.strip():
+            tokens.add(('name', val.strip()))
+    return tokens
+
+
 def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win, monitors, clients):
     # Pure verification helper (also unit-tested directly against multi-monitor fixtures):
-    # verify exact address, owning PID, mapped/not hidden, monitor match, complete containment
-    # within that monitor's logical bounds (accounting for scale & 90/270-degree rotation),
-    # and zero overlapping mapped visible windows on any active workspace intersecting the rect.
+    # verify exact address, owning PID, mapped/not hidden, monitor match, active workspace match,
+    # complete containment within that monitor's logical bounds (accounting for scale & 90/270-degree
+    # rotation), and zero visible covering windows intersecting the rect.
     if not output or not window_addr or expected_win_pid <= 0:
         return None
     if not isinstance(win, dict) or not isinstance(monitors, list) or not isinstance(clients, list):
         return None
-    addr_lower = str(window_addr).lower()
-    if str(win.get('address', '')).lower() != addr_lower:
-        return None
-    try:
-        if int(win.get('pid', 0)) != expected_win_pid:
-            return None
-    except (TypeError, ValueError):
-        return None
-    if not win.get('mapped', False) or win.get('hidden', False):
-        return None
-    mon_id = win.get('monitor')
     mon_match = None
     for m in monitors:
         if isinstance(m, dict) and m.get('name') == output:
             mon_match = m
             break
-    if not mon_match or mon_match.get('id') != mon_id:
+    if not mon_match:
         return None
-    at = win.get('at')
-    size = win.get('size')
+    addr_lower = str(window_addr).lower()
+    target = win
+    if str(win.get('address', '')).lower() != addr_lower:
+        # If the user focused another window on the SAME monitor as the game, fail closed.
+        # If focus is on a DIFFERENT monitor (or empty while the guide overlay is open), look up
+        # the verified game window in clients and prove it is still on output's active workspace.
+        if win.get('address') and win.get('monitor') == mon_match.get('id'):
+            return None
+        target = None
+        for c in clients:
+            if isinstance(c, dict) and str(c.get('address', '')).lower() == addr_lower:
+                target = c
+                break
+        if target is None:
+            return None
+    try:
+        if int(target.get('pid', 0)) != expected_win_pid:
+            return None
+    except (TypeError, ValueError):
+        return None
+    if not target.get('mapped', False) or target.get('hidden', False):
+        return None
+    if mon_match.get('id') != target.get('monitor'):
+        return None
+    win_ws_tokens = _ws_tokens(target.get('workspace'))
+    mon_active_tokens = _ws_tokens(mon_match.get('activeWorkspace'))
+    if mon_active_tokens and not (win_ws_tokens & mon_active_tokens):
+        return None
+    at = target.get('at')
+    size = target.get('size')
     if not (isinstance(at, list) and len(at) == 2 and isinstance(size, list) and len(size) == 2
             and int(size[0]) > 0 and int(size[1]) > 0):
         return None
@@ -504,21 +538,25 @@ def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win
     if gx < mx or gy < my or gx + gw > mx + mw or gy + gh > my + mh:
         return None
 
-    ws_id = (win.get('workspace') or {}).get('id')
-    active_ws_ids = set()
+    active_ws_tokens = set(win_ws_tokens)
+    special_ws_tokens = set()
     for m in monitors:
         if not isinstance(m, dict):
             continue
-        aws = (m.get('activeWorkspace') or {}).get('id')
-        if aws is not None:
-            active_ws_ids.add(aws)
-        sws = (m.get('specialWorkspace') or {}).get('id')
-        if sws is not None and sws != 0:
-            active_ws_ids.add(sws)
-    if ws_id is not None:
-        active_ws_ids.add(ws_id)
+        active_ws_tokens |= _ws_tokens(m.get('activeWorkspace'))
+        sws_tokens = _ws_tokens(m.get('specialWorkspace'))
+        active_ws_tokens |= sws_tokens
+        special_ws_tokens |= sws_tokens
 
-    # Refuse capture if another mapped, non-hidden window on any visible workspace overlaps the game.
+    try:
+        is_fullscreen = int(target.get('fullscreen', 0) or 0) in (1, 2)
+    except (TypeError, ValueError):
+        is_fullscreen = False
+
+    # Refuse capture if another mapped, non-hidden window on any visible workspace could cover
+    # the game. When the game is fullscreen/maximized on its workspace, non-floating, non-pinned
+    # windows on that same workspace sit strictly underneath it (e.g. Omakade or Steam behind the
+    # game), while floating, pinned, cross-monitor, or visible special-workspace windows still block.
     for other in clients:
         if not isinstance(other, dict):
             continue
@@ -526,8 +564,12 @@ def verified_game_geometry_from_state(output, window_addr, expected_win_pid, win
             continue
         if not other.get('mapped', False) or other.get('hidden', False):
             continue
-        other_ws = (other.get('workspace') or {}).get('id')
-        if other_ws not in active_ws_ids:
+        other_ws_tokens = _ws_tokens(other.get('workspace'))
+        if not (other_ws_tokens & active_ws_tokens):
+            continue
+        same_ws = bool(win_ws_tokens and (other_ws_tokens & win_ws_tokens))
+        on_special = bool(other_ws_tokens & special_ws_tokens)
+        if is_fullscreen and same_ws and not on_special and not other.get('floating', False) and not other.get('pinned', False):
             continue
         oat = other.get('at')
         osize = other.get('size')

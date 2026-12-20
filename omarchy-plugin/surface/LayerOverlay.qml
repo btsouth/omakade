@@ -11,6 +11,7 @@ PanelWindow {
   id: window
 
   property bool shown: false
+  property bool focusPrimed: false
   property var targetScreen: null
 
   function focusedScreen() {
@@ -30,6 +31,8 @@ PanelWindow {
   color: "transparent"
   exclusionMode: ExclusionMode.Ignore
   WlrLayershell.layer: WlrLayer.Overlay
-  WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+  WlrLayershell.keyboardFocus: shown
+    ? (focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
+    : WlrKeyboardFocus.None
   WlrLayershell.namespace: "omakade-guide"
 }

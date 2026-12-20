@@ -91,7 +91,8 @@ Item {
   readonly property var systemRows: [].concat(
     root.system.powerAvailable ? ["power"] : [],
     root.system.nightLightAvailable ? ["nightlight"] : [],
-    root.system.brightnessAvailable ? ["brightness"] : []
+    root.system.brightnessAvailable ? ["brightness"] : [],
+    (root.game && root.game.canPause === true) ? ["pause"] : []
   )
   readonly property bool showSystem: root.systemRows.length > 0
   // "saved" or "failed" for a moment after a clip from this card finishes.
@@ -324,6 +325,8 @@ Item {
     root.capturing = false
     root.lastAct = ""
     root.backAt = 0
+    focusPrimeTimer.stop()
+    root.focusPrimed = false
     pointerGate.reset()
     root.resetFitZoom()
     root.placeSurface()
@@ -341,6 +344,8 @@ Item {
     root.capturing = false
     root.captureKind = ""
     shutter.stop()
+    focusPrimeTimer.stop()
+    root.focusPrimed = false
     root.surfaceShown = false
     card.opacity = 0
     fadeIn.stop()
@@ -481,7 +486,14 @@ Item {
   // still has no size is asked again.
 
   property bool surfaceShown: false
+  property bool focusPrimed: false
   property int sizeAttempts: 0
+
+  Timer {
+    id: focusPrimeTimer
+    interval: 75
+    onTriggered: if (root.opened) root.focusPrimed = true
+  }
 
   function showSurface() {
     if (!root.overlay) { root.notify("surface-failed", null); root.close(); return }
@@ -528,6 +540,7 @@ Item {
     root.presented = true
     sizeWatch.stop()
     keys.forceActiveFocus()
+    focusPrimeTimer.restart()
     card.opacity = 0
     fadeIn.restart()
     root.notify("opened", null)
@@ -647,6 +660,9 @@ Item {
     case "brightness":
       return {icon: root.icons.brightness, label: "Brightness",
               value: root.system.brightness >= 0 ? (root.system.brightness + "%") : "—"}
+    case "pause":
+      return {icon: root.icons.pause, label: "Pause while open",
+              value: (root.game && root.game.pauseWhileOpen) ? "On" : "Off"}
     }
     return {icon: "", label: key, value: ""}
   }
@@ -654,6 +670,13 @@ Item {
   function systemAct(key, delta) {
     if (root.fixtureMode) {
       root.lastAct = "system-" + key
+      if (key === "pause" && root.game) {
+        var gameCopy = Object.assign({}, root.game)
+        gameCopy.pauseWhileOpen = !gameCopy.pauseWhileOpen
+        gameCopy.paused = gameCopy.pauseWhileOpen
+        root.setFixture("game", gameCopy)
+        return
+      }
       var copy = Object.assign({}, root.system)
       if (key === "power") {
         var order = ["power-saver", "balanced", "performance"]
@@ -670,6 +693,8 @@ Item {
     if (key === "power") liveSystem.cyclePower(delta)
     else if (key === "nightlight") liveSystem.toggleNightLight()
     else if (key === "brightness") liveSystem.stepBrightness(delta)
+    else if (key === "pause" && root.game && root.game.canPause === true)
+      root.notify("toggle-pause", !root.game.pauseWhileOpen)
   }
 
   // What each row shows.
@@ -1084,6 +1109,13 @@ Item {
     property: "shown"
     value: root.surfaceShown
     when: !!root.overlay
+  }
+
+  Binding {
+    target: root.overlay
+    property: "focusPrimed"
+    value: root.focusPrimed
+    when: !!root.overlay && root.overlay.focusPrimed !== undefined
   }
 
   Item {

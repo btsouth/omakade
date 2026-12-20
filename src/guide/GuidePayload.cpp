@@ -1,5 +1,6 @@
 #include "guide/GuidePayload.h"
 #include "guide/GuideArt.h"
+#include "tracking/WindowSession.h"
 
 #include <QJsonDocument>
 #include <QFileInfo>
@@ -16,6 +17,7 @@ QJsonObject GuidePayload::build(const QVariantMap& session, const QVariantMap& o
   if (!session.isEmpty()) {
     QJsonObject game{{"title", metadata.value("title", session.value("name")).toString()},
                      {"source", session.value("source").toString()},
+                     {"canPause", !WindowSession::isWindowSession(session)},
                      {"pauseWhileOpen", pauseWhileOpen}, {"paused", paused}};
     const QString source = session.value("source").toString();
     game.insert("kind", source == "Steam" ? "steam" : metadata.value("kind", "native").toString());
