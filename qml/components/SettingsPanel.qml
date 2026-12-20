@@ -2081,7 +2081,7 @@ import "Counts.js" as Counts
                     textFormat: Text.PlainText
                     text: (Preferences.askAgentSupported
                            ? "Uses " + Preferences.askAgentName + " (your default Omarchy AI agent) under your own account"
-                             + (Preferences.askCanLookUp ? ", with optional Look it up web search." : ".")
+                             + (Preferences.askAgentCanLookUp ? ", with optional Look it up web search." : ".")
                            : Preferences.askAgentName !== ""
                              ? "Default Omarchy agent (" + Preferences.askAgentName + ") is not supported yet. Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent."
                              : "Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent to enable Ask.")

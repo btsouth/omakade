@@ -20,6 +20,11 @@ case "$FAKE_ASK" in
     ;;
   fail) echo "Error: not logged in" >&2; exit 1 ;;
   turnfail) echo '{"type":"turn.failed","error":{"message":"usage limit reached"}}'; exit 1 ;;
+  partial_turnfail)
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"Partial text before error"}}'
+    echo '{"type":"turn.failed","error":{"message":"stream interrupted"}}'
+    exit 1
+    ;;
   hang) exec sleep 30 ;;
   silent) exit 0 ;;
 esac

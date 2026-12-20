@@ -400,6 +400,10 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
   connect(&m_guide, &InGameGuide::askRequested, this, [this](const QString& mode, const QString& image) {
     if (m_ask) m_ask->ask(mode, image);
   });
+  connect(&m_guide, &InGameGuide::gameExited, this, [this] {
+    if (m_ask) m_ask->follow({});
+    if (m_highlights) m_highlights->follow({});
+  });
   connect(&m_guide, &InGameGuide::highlightRequested, this, [this](qint64 openMs) {
     // The clip ends where the game was when the guide was summoned, not on the card.
     m_highlights->clip(QStringLiteral("button"), {}, [this](const ClipLibrary::Clip& clip, const QString& error) {

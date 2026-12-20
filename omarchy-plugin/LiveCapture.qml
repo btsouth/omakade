@@ -86,6 +86,11 @@ Item {
         function(ok, text) { if (done) done(ok && !!text, ok ? text : "") })
   }
 
+  function dropAskShot(path, folder) {
+    if (!path || !folder) return
+    Quickshell.execDetached(["python3", "-I", root.helper, "ask-drop", path, folder])
+  }
+
   function toggleRecording() {
     if (root.recording) {
       run(["python3", "-I", root.helper, "record-stop", String(root.recording.pid)], root.refresh)

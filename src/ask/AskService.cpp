@@ -267,8 +267,9 @@ bool AskService::ask(const QString& mode, const QString& image) {
 void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackError) {
   if (m_state != QStringLiteral("thinking")) return;
   m_deadline.stop();
-  stopProcess(reply.answer.isEmpty() || reply.policyViolation);
-  if (!reply.answer.isEmpty() && !reply.policyViolation) {
+  const bool succeeded = reply.error.isEmpty() && !reply.answer.isEmpty() && !reply.policyViolation;
+  stopProcess(!succeeded);
+  if (succeeded) {
     m_state = QStringLiteral("answer");
     m_text = reply.answer;
     m_at = m_environment.now();

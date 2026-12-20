@@ -680,9 +680,23 @@ void InGameGuide::message(const QJsonObject& data) {
     }
   } else if (action == "save-highlight" && m_opened && !m_session.isEmpty() && !m_highlights.isEmpty()) {
     emit highlightRequested(summonElapsedMs());
-  } else if (action == "ask" && m_opened && !m_session.isEmpty() && !m_ask.isEmpty()) {
+  } else if (action == "ask") {
     const auto request = data.value("value").toObject();
-    emit askRequested(request.value("mode").toString(), request.value("image").toString());
+    const QString image = request.value("image").toString();
+    if (m_opened && !m_session.isEmpty() && !m_ask.isEmpty()) {
+      emit askRequested(request.value("mode").toString(), image);
+    } else if (!image.isEmpty()) {
+      // Clean up a late Ask screenshot if the guide closed or the game exited before arrival.
+      const QString shotsRoot = m_ask.value("shots").toString();
+      if (!shotsRoot.isEmpty()) {
+        const QFileInfo rootInfo(shotsRoot), fileInfo(image);
+        const QString canonRoot = rootInfo.canonicalFilePath();
+        if (!canonRoot.isEmpty() && fileInfo.isFile() && !fileInfo.isSymLink() &&
+            fileInfo.canonicalFilePath().startsWith(canonRoot + QLatin1Char('/'))) {
+          QFile::remove(fileInfo.canonicalFilePath());
+        }
+      }
+    }
   } else if (action == "desktop" && m_opened && !m_session.isEmpty() &&
              m_context.value("gameModeActive").toBool()) {
     // Leave the way holding Home does: close the guide, resume the game and let go of
@@ -858,6 +872,10 @@ void InGameGuide::poll() {
     }
     if (!m_session.isEmpty() && m_quitSession.isEmpty() && !sessionLive(m_session)) {
       stopGuard(); m_session.clear(); m_metadata.clear(); m_window = {}; m_achievements = {};
+      m_achievementsTotal = 0; m_achievementsUnlocked = 0;
+      emit gameExited();
+    } else if (!m_session.isEmpty()) {
+      cacheAchievements();
     }
     send({{"type", "update"}, {"payload", payload()}});
   });

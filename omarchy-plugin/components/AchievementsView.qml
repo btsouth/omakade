@@ -111,12 +111,31 @@ Column {
     }
   }
 
-  Text {
+  Rectangle {
     anchors.horizontalCenter: parent.horizontalCenter
-    textFormat: Text.PlainText
-    text: view.g.buttons[1] + " Back"
-    color: view.g.quiet
-    font.family: view.g.fontFamily
-    font.pixelSize: view.g.sized(Style.font.small)
+    implicitWidth: backLabel.implicitWidth + view.g.sized(Style.space(28))
+    implicitHeight: view.g.sized(Style.space(34))
+    radius: view.g.sized(Style.radiusSmall)
+    color: backMouse.containsMouse ? Util.alpha(view.g.selectedTone, 0.14) : view.g.fill
+    border.width: 1
+    border.color: backMouse.containsMouse ? view.g.accentInk : view.g.edge
+
+    Text {
+      id: backLabel
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: view.g.buttons[1] + " Back"
+      color: backMouse.containsMouse ? view.g.accentInk : view.g.dim
+      font.family: view.g.fontFamily
+      font.pixelSize: view.g.sized(Style.font.small)
+    }
+
+    MouseArea {
+      id: backMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onClicked: view.g.back()
+    }
   }
 }

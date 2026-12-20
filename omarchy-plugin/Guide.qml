@@ -832,10 +832,18 @@ Item {
       var screen = root.gameScreen()
       var targetScale = screen && screen.width > 1280 ? (1280 / screen.width) : 1
       var folder = root.ask ? (root.ask.shots || "") : ""
+      var askToken = root.token
       capture.askShot(targetScale, folder, function(ok, shotPath) {
         if (root.captureKind === "") root.capturing = false
-        if (ok && shotPath) root.notify("ask", {mode: "next", image: shotPath})
-        else root.notice("Could not capture game screen", "Ask needs an active monitor output")
+        if (ok && shotPath) {
+          if (!root.opened || root.token !== askToken || !root.backend) {
+            capture.dropAskShot(shotPath, folder)
+            return
+          }
+          root.notify("ask", {mode: "next", image: shotPath})
+        } else if (root.opened && root.token === askToken) {
+          root.notice("Could not capture game screen", "Ask needs an active monitor output")
+        }
       })
     } else capture.screenshot(function() { if (root.captureKind === "") root.capturing = false })
   }

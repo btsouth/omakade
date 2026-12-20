@@ -485,10 +485,28 @@ def ask_shot(output, scale, folder):
     return 1
 
 
+def ask_drop(path_str, folder):
+    if not path_str or not folder:
+        return 1
+    try:
+        root = Path(folder).resolve(strict=True)
+        target = Path(path_str)
+        if target.is_symlink():
+            return 1
+        resolved = target.resolve(strict=True)
+        if resolved.parent != root or not resolved.is_file():
+            return 1
+        resolved.unlink(missing_ok=True)
+        return 0
+    except OSError:
+        return 1
+
+
 def system_status(output):
     info = dict(
         powerAvailable=False,
         powerProfile='',
+        powerProfiles=[],
         holdActive=False,
         nightLightAvailable=False,
         nightLightEnabled=False,
@@ -502,6 +520,17 @@ def system_status(output):
             if cur.returncode == 0 and cur.stdout.strip():
                 info['powerAvailable'] = True
                 info['powerProfile'] = cur.stdout.strip()
+            listed = subprocess.run(['powerprofilesctl', 'list'], capture_output=True, text=True, timeout=1)
+            if listed.returncode == 0:
+                found = []
+                for line in listed.stdout.splitlines():
+                    stripped = line.lstrip(' *').strip()
+                    if stripped.endswith(':'):
+                        name = stripped[:-1].strip()
+                        if name in ('power-saver', 'balanced', 'performance') and name not in found:
+                            found.append(name)
+                # Keep logical order power-saver -> balanced -> performance.
+                info['powerProfiles'] = [p for p in ('power-saver', 'balanced', 'performance') if p in found]
             holds = subprocess.run(['powerprofilesctl', 'list-holds'], capture_output=True, text=True, timeout=1)
             if holds.returncode == 0 and 'omakade' in holds.stdout.lower():
                 info['holdActive'] = True
@@ -638,6 +667,8 @@ elif command == 'replay-save':
     sys.exit(replay_save(int(sys.argv[2])))
 elif command == 'ask-shot':
     sys.exit(ask_shot(sys.argv[2], sys.argv[3], sys.argv[4]) if len(sys.argv) > 4 else 1)
+elif command == 'ask-drop':
+    sys.exit(ask_drop(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
 elif command == 'system-status':
     print(json.dumps(system_status(sys.argv[2] if len(sys.argv) > 2 else '')))
     sys.exit(0)

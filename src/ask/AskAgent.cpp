@@ -73,13 +73,24 @@ Reply readClaude(const QByteArray& output, Mode mode) {
   const QSet<QString> allowedTools =
       mode == Mode::Lookup ? QSet<QString>{QStringLiteral("WebSearch"), QStringLiteral("WebFetch")}
                            : QSet<QString>{};
+  bool sawValidInit = false;
   for (const auto& line : output.split('\n')) {
     const auto event = object(line);
     const auto type = event.value(QStringLiteral("type")).toString();
     if (type == QStringLiteral("system") &&
         event.value(QStringLiteral("subtype")).toString() == QStringLiteral("init")) {
-      // Fail closed if Claude reports any MCP servers or any tool outside the strict allowlist.
-      const QJsonArray mcpServers = event.value(QStringLiteral("mcp_servers")).toArray();
+      // Fail closed if Claude omits tool/MCP lists, sends wrong types, or exposes any MCP server
+      // or any tool outside the strict allowlist.
+      const QJsonValue mcpValue = event.value(QStringLiteral("mcp_servers"));
+      const QJsonValue toolsValue = event.value(QStringLiteral("tools"));
+      if (!mcpValue.isArray() || !toolsValue.isArray()) {
+        reply.done = true;
+        reply.policyViolation = true;
+        reply.answer.clear();
+        reply.error = QStringLiteral("Refused: agent sent malformed tool initialization.");
+        return reply;
+      }
+      const QJsonArray mcpServers = mcpValue.toArray();
       if (!mcpServers.isEmpty()) {
         reply.done = true;
         reply.policyViolation = true;
@@ -87,8 +98,15 @@ Reply readClaude(const QByteArray& output, Mode mode) {
         reply.error = QStringLiteral("Refused: agent exposed MCP servers in Ask mode.");
         return reply;
       }
-      const QJsonArray tools = event.value(QStringLiteral("tools")).toArray();
+      const QJsonArray tools = toolsValue.toArray();
       for (const QJsonValue& toolVal : tools) {
+        if (!toolVal.isString()) {
+          reply.done = true;
+          reply.policyViolation = true;
+          reply.answer.clear();
+          reply.error = QStringLiteral("Refused: agent sent malformed tool list.");
+          return reply;
+        }
         const QString toolName = toolVal.toString();
         if (!allowedTools.contains(toolName)) {
           reply.done = true;
@@ -98,6 +116,7 @@ Reply readClaude(const QByteArray& output, Mode mode) {
           return reply;
         }
       }
+      sawValidInit = true;
       continue;
     }
     if (type != QStringLiteral("result")) continue;
@@ -106,6 +125,10 @@ Reply readClaude(const QByteArray& output, Mode mode) {
     if (event.value(QStringLiteral("is_error")).toBool() ||
         event.value(QStringLiteral("subtype")).toString() != QStringLiteral("success")) {
       reply.error = text.isEmpty() ? event.value(QStringLiteral("subtype")).toString() : text;
+    } else if (!sawValidInit) {
+      reply.policyViolation = true;
+      reply.answer.clear();
+      reply.error = QStringLiteral("Refused: agent did not report tool initialization.");
     } else {
       reply.answer = text;
     }

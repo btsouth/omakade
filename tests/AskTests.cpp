@@ -302,6 +302,23 @@ void AskTests::readsClaudeAndFailsClosedOnTools() {
   const auto blockedMcp = AskAgent::read(agent, badMcp, AskAgent::Mode::Lookup);
   QVERIFY(blockedMcp.done);
   QVERIFY(blockedMcp.policyViolation);
+
+  // Missing system/init event fails closed even when result reports success.
+  const QByteArray missingInit =
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Unverified answer.\"}\n";
+  const auto blockedMissingInit = AskAgent::read(agent, missingInit, AskAgent::Mode::Next);
+  QVERIFY(blockedMissingInit.done);
+  QVERIFY(blockedMissingInit.policyViolation);
+  QVERIFY(blockedMissingInit.answer.isEmpty());
+
+  // Malformed system/init (omitted tools or non-array mcp_servers) fails closed.
+  const QByteArray malformedInit =
+      "{\"type\":\"system\",\"subtype\":\"init\",\"mcp_servers\":null}\n"
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Unverified.\"}\n";
+  const auto blockedMalformed = AskAgent::read(agent, malformedInit, AskAgent::Mode::Next);
+  QVERIFY(blockedMalformed.done);
+  QVERIFY(blockedMalformed.policyViolation);
+  QVERIFY(blockedMalformed.answer.isEmpty());
 }
 
 void AskTests::plainText() {
@@ -456,6 +473,17 @@ void AskTests::failuresSayWhyAndDeleteShot() {
                  QStringLiteral("failed"));
     QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
         QStringLiteral("usage limit reached")));
+    QVERIFY(!QFileInfo::exists(pic));
+  }
+  {
+    AskService service(environment(QStringLiteral("partial_turnfail")));
+    service.follow(game());
+    const auto pic = shot(service);
+    QVERIFY(service.ask(QStringLiteral("next"), pic));
+    QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+                 QStringLiteral("failed"));
+    QVERIFY(service.guideStatus().value(QStringLiteral("text")).toString().contains(
+        QStringLiteral("stream interrupted")));
     QVERIFY(!QFileInfo::exists(pic));
   }
   {

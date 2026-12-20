@@ -86,6 +86,8 @@ signals:
   void highlightRequested(qint64 openMs);
   // "What now?" or "Look it up" in the guide card.
   void askRequested(const QString& mode, const QString& image);
+  // The pinned game exited while the guide was open.
+  void gameExited();
 private:
   friend class InGameGuideTests;
   void refreshGame();
