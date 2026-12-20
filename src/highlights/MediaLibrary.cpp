@@ -154,10 +154,13 @@ QStringList approvedMediaRoots(const QString& clipRoot, const QString& screensho
 bool isOwnedMediaPath(const QString& path, const QStringList& approvedRoots) {
   if (path.isEmpty() || path.contains(QChar::Null)) return false;
   const QFileInfo info(path);
+  // Reject symlinked final file components, while allowing symlinked media roots
+  // (e.g. ~/Pictures -> /data/Pictures) as long as the canonical file lives inside
+  // an approved canonical root.
   if (!info.isAbsolute() || !info.exists() || !info.isFile() || info.isSymLink()) return false;
   if (!allowedMediaExtension(info.suffix())) return false;
   const QString canonical = info.canonicalFilePath();
-  if (canonical.isEmpty() || canonical != QDir::cleanPath(info.absoluteFilePath())) return false;
+  if (canonical.isEmpty()) return false;
   for (const QString& root : approvedRoots) {
     if (insideRoot(canonical, root)) return true;
   }

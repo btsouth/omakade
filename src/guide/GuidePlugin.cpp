@@ -1,4 +1,5 @@
 #include "guide/GuidePlugin.h"
+#include <array>
 #include <QDateTime>
 #include <QSaveFile>
 #include <QDirIterator>
@@ -76,6 +77,23 @@ static QByteArray fingerprint(const QString& directory) {
   return hash.result().toHex();
 }
 
+namespace {
+const std::array<QLatin1StringView, 5> kBarSlots = {
+    QLatin1StringView("left"), QLatin1StringView("centerBegin"), QLatin1StringView("center"),
+    QLatin1StringView("centerEnd"), QLatin1StringView("right")};
+
+bool presentInBarLayout(const QJsonObject& config) {
+  const QJsonObject layout =
+      config.value(QStringLiteral("bar")).toObject().value(QStringLiteral("layout")).toObject();
+  for (const auto& slot : kBarSlots) {
+    for (const QJsonValue& item : layout.value(slot).toArray()) {
+      if (item.toObject().value(QStringLiteral("id")).toString() == QLatin1String(kId)) return true;
+    }
+  }
+  return false;
+}
+}  // namespace
+
 bool usable(const Paths& paths) {
   if (!QFileInfo::exists(paths.pluginsDir + QLatin1Char('/') + kId + QStringLiteral("/manifest.json"))) return false;
   QFile file(paths.shellConfig);
@@ -83,7 +101,9 @@ bool usable(const Paths& paths) {
   const auto config = QJsonDocument::fromJson(file.readAll()).object();
   for (const auto& entry : config.value("plugins").toArray())
     if (entry.toObject().value("id").toString() == QLatin1String(kId)) return true;
-  return false;
+  // Omarchy shell records dual overlay + bar-widget plugins in bar.layout.* when enabled via
+  // enablePlugin; treat either plugins[] or any bar.layout section as enabled.
+  return presentInBarLayout(config);
 }
 
 bool barWidgetAvailable(const Paths& paths) {
@@ -93,15 +113,8 @@ bool barWidgetAvailable(const Paths& paths) {
 bool barWidgetEnabled(const Paths& paths) {
   QFile file(paths.shellConfig);
   if (!file.open(QIODevice::ReadOnly)) return false;
-  const QJsonObject layout =
-      QJsonDocument::fromJson(file.readAll()).object().value(QStringLiteral("bar")).toObject()
-          .value(QStringLiteral("layout")).toObject();
-  for (const auto& slot : {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}) {
-    for (const QJsonValue& item : layout.value(slot).toArray()) {
-      if (item.toObject().value(QStringLiteral("id")).toString() == QLatin1String(kId)) return true;
-    }
-  }
-  return false;
+  const QJsonObject config = QJsonDocument::fromJson(file.readAll()).object();
+  return presentInBarLayout(config);
 }
 
 bool setBarWidgetEnabled(const Paths& paths, bool enabled) {
@@ -118,7 +131,8 @@ bool setBarWidgetEnabled(const Paths& paths, bool enabled) {
 
   bool changed = false;
   bool present = false;
-  for (const auto& slot : {QStringLiteral("left"), QStringLiteral("center"), QStringLiteral("right")}) {
+  for (const auto& slot : kBarSlots) {
+    if (!layout.contains(slot)) continue;
     QJsonArray arr = layout.value(slot).toArray();
     QJsonArray filtered;
     for (const QJsonValue& item : arr) {
@@ -138,9 +152,33 @@ bool setBarWidgetEnabled(const Paths& paths, bool enabled) {
     layout.insert(QStringLiteral("right"), right);
     changed = true;
   }
+  if (!enabled && present) {
+    // Keep the overlay plugin enabled in plugins[] when removing its bar widget so turning off
+    // the bar indicator never disables the In-Game Guide overlay.
+    QJsonArray plugins = root.value(QStringLiteral("plugins")).toArray();
+    bool inPlugins = false;
+    for (const QJsonValue& item : plugins) {
+      if (item.toObject().value(QStringLiteral("id")).toString() == QLatin1String(kId)) {
+        inPlugins = true;
+        break;
+      }
+    }
+    if (!inPlugins) {
+      plugins.append(QJsonObject{{QStringLiteral("id"), QLatin1String(kId)}});
+      root.insert(QStringLiteral("plugins"), plugins);
+    }
+  }
   if (!changed) return true;
   bar.insert(QStringLiteral("layout"), layout);
   root.insert(QStringLiteral("bar"), bar);
+
+  // Save a one-time backup before modifying the user's Omarchy shell layout.
+  const QString backupPath = paths.shellConfig + QStringLiteral(".omakade.bak");
+  if (!QFileInfo::exists(backupPath) && !QFile::copy(paths.shellConfig, backupPath)) {
+    qWarning("Guide: could not back up %s to %s before updating bar layout",
+             qPrintable(paths.shellConfig), qPrintable(backupPath));
+    return false;
+  }
 
   QSaveFile out(paths.shellConfig);
   if (!out.open(QIODevice::WriteOnly)) return false;

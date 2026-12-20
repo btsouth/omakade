@@ -2,6 +2,10 @@
 # Stands in for `claude -p` with stream-json in and out: logs its arguments to $FAKE_ASK_LOG,
 # one per line, and the message it was given to $FAKE_ASK_LOG.input, then answers.
 # FAKE_ASK="violation" reports an unexpected tool in system/init to test fail-closed enforcement.
+if [ "$1" = "--version" ]; then
+  echo "2.1.353 (Claude Code)"
+  exit 0
+fi
 printf '%s\n' "$@" > "$FAKE_ASK_LOG"
 cat > "$FAKE_ASK_LOG.input"
 if [ "$FAKE_ASK" = "violation" ]; then

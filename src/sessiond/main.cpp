@@ -2,8 +2,10 @@
 #include "guide/ResidentGuide.h"
 #include "highlights/ReplayBuffer.h"
 #include "saves/SaveSync.h"
+#include <QFutureWatcher>
 #include <QProcess>
 #include <QThread>
+#include <QtConcurrent/QtConcurrentRun>
 #include "tracking/AttributionAdapter.h"
 #include "tracking/DiscordPresence.h"
 #include "tracking/HyprlandEval.h"
@@ -569,6 +571,11 @@ int main(int argc, char* argv[]) {
   const auto syncLive = [&](const Poll& result, qint64 nowWall) {
     liveTracker.setPauseUnfocused(toggle.pauseUnfocused());
     const auto titleFor = [&](const QString& source, const QString& gamePath) -> QString {
+      for (const LauncherInstalls::Record& rec : std::as_const(universalLaunchers.records)) {
+        if (rec.source == source && rec.sessionKey == gamePath && !rec.title.isEmpty()) {
+          return rec.title;
+        }
+      }
       return storageReady ? SteamInstalls::sessionTitle(database, source, gamePath) : QString{};
     };
     const auto prefixFor = [&](const QString& source, const QString& gamePath) -> QString {
@@ -632,6 +639,29 @@ int main(int argc, char* argv[]) {
   };
 
   QTimer poll;
+  bool saveSyncInFlight = false;
+  QFutureWatcher<SaveSync::PendingPassReport> saveSyncWatcher;
+  QObject::connect(&saveSyncWatcher, &QFutureWatcher<SaveSync::PendingPassReport>::finished, [&] {
+    saveSyncInFlight = false;
+    const SaveSync::PendingPassReport report = saveSyncWatcher.result();
+    if (report.completed > 0 || !report.conflicts.isEmpty()) {
+      AppNotify::send("save-sync-changed");
+    }
+    if (!report.conflicts.isEmpty()) {
+      const QString notifier =
+          QStandardPaths::findExecutable(QStringLiteral("omarchy-notification-send"));
+      if (!notifier.isEmpty()) {
+        const QString gameName = !report.conflicts.first().title.isEmpty()
+                                     ? report.conflicts.first().title
+                                     : report.conflicts.first().portableId;
+        QProcess::startDetached(
+            notifier,
+            {QStringLiteral("Save sync conflict"),
+             QStringLiteral("%1 changed on both machines. Open Omakade Save Backups to choose.")
+                 .arg(gameName)});
+      }
+    }
+  });
   QObject::connect(&poll, &QTimer::timeout, [&] {
     const qint64 pollWall = QDateTime::currentSecsSinceEpoch();
     tryOpenStorage(pollWall, false);
@@ -661,34 +691,60 @@ int main(int argc, char* argv[]) {
       }
     }
     publishPresence(liveEntries);
-    // Surviving exit observer for headless/auto-close launches: once no games are running,
-    // stabilize local save files and run 3-way hash sync against the configured sync folder.
-    if (toggle.saveSyncEnabled() && !toggle.saveSyncFolder().isEmpty() && liveEntries.isEmpty()) {
-      const auto report = SaveSync::processPendingJobs(
-          SaveSync::defaultStateDir(), toggle.saveSyncFolder(),
-          [&] {
-            // Re-probe live processes immediately before writing/pulling saves so a game
-            // launched during a slow hash pass is never overwritten.
-            const Poll fresh = pollOnce();
-            return !fresh.matches.isEmpty();
-          },
-          2);
-      if (report.completed > 0 || !report.conflicts.isEmpty()) {
-        AppNotify::send("save-sync-changed");
-      }
-      if (!report.conflicts.isEmpty()) {
-        const QString notifier = QStandardPaths::findExecutable(QStringLiteral("omarchy-notification-send"));
-        if (!notifier.isEmpty()) {
-          const QString gameName = !report.conflicts.first().title.isEmpty()
-                                       ? report.conflicts.first().title
-                                       : report.conflicts.first().portableId;
-          QProcess::startDetached(
-              notifier,
-              {QStringLiteral("Save sync conflict"),
-               QStringLiteral("%1 changed on both machines. Open Omakade Save Backups to choose.")
-                   .arg(gameName)});
+    // Mark queued save-sync jobs whose source matches a live session as seenRunning so slow cold
+    // starts are never dropped prematurely and unrelated Steam games never mark an emulator job.
+    if (!liveEntries.isEmpty() && toggle.saveSyncEnabled()) {
+      QStringList activeSources;
+      activeSources.reserve(liveEntries.size());
+      for (const LiveSessions::Entry& entry : liveEntries) {
+        if (!entry.source.isEmpty() && !activeSources.contains(entry.source)) {
+          activeSources.append(entry.source);
         }
       }
+      SaveSync::markPendingJobsRunning(SaveSync::defaultStateDir(), activeSources);
+    }
+    // Surviving exit observer runs on a single-flight background worker so slow or stalled
+    // NAS/Syncthing folders never block live-session polling, Discord presence, or the guide.
+    if (toggle.saveSyncEnabled() && !toggle.saveSyncFolder().isEmpty() && liveEntries.isEmpty() &&
+        !saveSyncInFlight && !SaveSync::loadPendingJobs(SaveSync::defaultStateDir()).isEmpty()) {
+      saveSyncInFlight = true;
+      const QString stateDir = SaveSync::defaultStateDir();
+      const QString syncFolder = toggle.saveSyncFolder();
+      const ProcessProfileSet profilesCopy = profiles;
+      const QVector<LauncherInstalls::Record> launchersCopy = universalLaunchers.records;
+      saveSyncWatcher.setFuture(QtConcurrent::run([stateDir, syncFolder, profilesCopy, launchersCopy] {
+        const auto freshRunning = [&] {
+          const QVector<ProcessSnapshot> procs = ProcFs::listProcesses();
+          // Conservatively treat any running configured emulator binary as active so games
+          // opened through an emulator's file picker (no ROM path in argv) are never overwritten.
+          for (const ProcessSnapshot& proc : procs) {
+            const QString commLower = proc.comm.toLower();
+            const QString exeName = QFileInfo(proc.exePath).fileName().toLower();
+            const QString arg0Name =
+                proc.arguments.isEmpty() ? QString() : QFileInfo(proc.arguments.first()).fileName().toLower();
+            for (const SessionProcessProfile& profile : profilesCopy.emulators) {
+              for (const QString& bin : profile.binaries) {
+                const QString binLower = bin.toLower();
+                if ((!commLower.isEmpty() && commLower == binLower) ||
+                    (!exeName.isEmpty() && exeName == binLower) ||
+                    (!arg0Name.isEmpty() && arg0Name == binLower)) {
+                  return true;
+                }
+              }
+              for (const QString& ep : profile.executablePaths) {
+                if (!ep.isEmpty() && (proc.exePath == ep ||
+                                      (!proc.arguments.isEmpty() && proc.arguments.first() == ep))) {
+                  return true;
+                }
+              }
+            }
+          }
+          const auto emuMatches = ProcessMatcher::match(procs, profilesCopy);
+          if (!emuMatches.isEmpty()) return true;
+          return !LauncherInstalls::matchProcesses(procs, launchersCopy).isEmpty();
+        };
+        return SaveSync::processPendingJobs(stateDir, syncFolder, freshRunning, 2);
+      }));
     }
     if (recorder != nullptr) {
       if (recorder->takeStorageFailure()) {

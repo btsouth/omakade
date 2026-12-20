@@ -1,6 +1,7 @@
 #include "saves/SaveBackups.h"
 #include "saves/SaveLayouts.h"
 #include "saves/SaveSync.h"
+#include "tracking/LiveSessions.h"
 #include "tracking/ProcFs.h"
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -13,11 +14,13 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QUuid>
 #include <algorithm>
 
@@ -190,7 +193,11 @@ SaveBackups::SaveBackups(QObject* parent)
                       "/retroarch/retroarch.cfg",
                   QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
                       "/omakade/save-backups",
-                  retroArchRunning, parent) {}
+                  retroArchRunning, parent) {
+  m_anyGameRunning = [] {
+    return !LiveSessions::readSnapshot(LiveSessions::defaultSnapshotPath()).isEmpty();
+  };
+}
 SaveBackups::SaveBackups(QString home, QString configPath, QString root,
                          std::function<bool()> running, QObject* parent)
     : QObject(parent), m_home(std::move(home)), m_config(std::move(configPath)),
@@ -833,6 +840,11 @@ bool SaveBackups::keepCurrentSaves() {
 bool SaveBackups::protectLaunch(const QString& source, const QString& game, const QString& core,
                                 bool flatpak, const QString& id, const QString& runner,
                                 const QString& target) {
+  if (m_ludusaviBusy) {
+    report(QStringLiteral("Wait for the Ludusavi save restore to finish before launching a game."),
+           true);
+    return false;
+  }
   const QJsonObject context{{"source", source},   {"game", game}, {"core", core},
                             {"flatpak", flatpak}, {"id", id},     {"runner", runner},
                             {"target", target}};
@@ -853,7 +865,7 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
     return true;
   }
   QString syncRecoveryErr;
-  if (!SaveSync::recoverPendingRollbacks(SaveSync::defaultStateDir(), &syncRecoveryErr)) {
+  if (!SaveSync::recoverPendingRollbacks(SaveSync::defaultStateDir(), m_running, &syncRecoveryErr)) {
     report(syncRecoveryErr + " Launch is paused until save sync recovery succeeds.", true);
     return false;
   }
@@ -892,18 +904,42 @@ bool SaveBackups::protectLaunch(const QString& source, const QString& game, cons
                                 "Keep Remote."),
              true);
       return false;
+    } else if (preSync.outcome == SaveSync::Outcome::InvalidTarget ||
+               preSync.outcome == SaveSync::Outcome::SharedRefused) {
+      report(preSync.message, true);
+      // Do not enqueue a background loop for a permanent non-retryable local sync error.
+      return true;
     } else if (preSync.outcome == SaveSync::Outcome::Error) {
       report(preSync.message, true);
+      const bool permanent =
+          preSync.message.contains(QStringLiteral("symbolic link"), Qt::CaseInsensitive) ||
+          preSync.message.contains(QStringLiteral("exceeds sync size limit"), Qt::CaseInsensitive) ||
+          preSync.message.contains(QStringLiteral("Invalid save sync role"), Qt::CaseInsensitive);
+      if (permanent) return true;
+      // Transient errors (lock contention, temporary I/O failure) still enqueue post-exit sync
+      // so the daemon retries after the game exits.
     }
     // Persist a post-exit sync job for omakade-sessiond so headless launches (--play / auto-close)
     // still stabilize and push saves after the emulator exits.
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
     SaveSync::PendingJob job;
     job.portableId = targets.portableId;
     job.title = targets.title;
     job.source = source;
     job.shared = targets.shared;
     job.targets = targets.targets;
-    SaveSync::enqueuePendingJob(SaveSync::defaultStateDir(), job);
+    job.queuedAt = now;
+    job.launchedAt = now;
+    QString baselineErr;
+    const QString baseline = SaveSync::computeLocalHash(targets.targets, &baselineErr);
+    if (baselineErr.isEmpty()) {
+      job.launchHash = baseline;
+      job.hasLaunchHash = true;
+    }
+    QString enqueueErr;
+    if (!SaveSync::enqueuePendingJob(SaveSync::defaultStateDir(), job, &enqueueErr)) {
+      report(QStringLiteral("Could not queue post-exit save sync: %1").arg(enqueueErr), true);
+    }
     return true;
   };
 
@@ -1030,23 +1066,136 @@ QVariantList SaveBackups::syncConflicts() const {
   return out;
 }
 
+bool SaveBackups::hasSyncConflictForSelected() const {
+  if (m_context.isEmpty()) return false;
+  const auto layout = resolve(m_context);
+  if (!layout.valid()) return false;
+  SaveSync::GameContext ctx;
+  ctx.source = m_context.value(QStringLiteral("source")).toString();
+  ctx.appId = m_context.value(QStringLiteral("id")).toString();
+  ctx.title = QFileInfo(m_game).completeBaseName();
+  ctx.romPath = m_game;
+  ctx.core = m_context.value(QStringLiteral("core")).toString();
+  ctx.flatpak = m_context.value(QStringLiteral("flatpak")).toBool();
+  const QString id = SaveSync::portableIdentity(ctx);
+  if (id.isEmpty()) return false;
+  for (const SaveSync::ConflictInfo& c : SaveSync::loadConflicts(SaveSync::defaultStateDir())) {
+    if (c.portableId == id) return true;
+  }
+  return false;
+}
+
 bool SaveBackups::ludusaviBackup(const QString& title, const QString& backupPath) {
-  QString output, error;
-  const bool ok = SaveSync::runLudusavi(QStringLiteral("backup"), title, backupPath, &output, &error);
-  report(ok ? QStringLiteral("Ludusavi backed up saves for %1.").arg(title) : error, !ok);
-  ++m_revision;
-  emit changed();
-  return ok;
+  if (m_ludusaviBusy) {
+    report(QStringLiteral("Another Ludusavi operation is already running."), true);
+    return false;
+  }
+  const QString exe = SaveSync::ludusaviExecutable();
+  const QStringList args = SaveSync::ludusaviArguments(QStringLiteral("backup"), title, backupPath);
+  if (exe.isEmpty() || args.isEmpty()) {
+    report(exe.isEmpty() ? QStringLiteral("Ludusavi is not installed on PATH.")
+                         : QStringLiteral("Invalid Ludusavi game title."),
+           true);
+    return false;
+  }
+  auto* proc = new QProcess(this);
+  auto* timeout = new QTimer(proc);
+  timeout->setSingleShot(true);
+  m_ludusaviBusy = true;
+  report(QStringLiteral("Backing up PC saves for %1 with Ludusavi…").arg(title), false);
+  connect(timeout, &QTimer::timeout, this, [this, proc] {
+    if (proc->state() == QProcess::NotRunning) return;
+    proc->kill();
+    if (m_ludusaviBusy) {
+      m_ludusaviBusy = false;
+      report(QStringLiteral("Ludusavi backup timed out."), true);
+    }
+  });
+  connect(proc, &QProcess::finished, this,
+          [this, proc, timeout, title](int code, QProcess::ExitStatus status) {
+            timeout->stop();
+            const bool stillBusy = m_ludusaviBusy;
+            m_ludusaviBusy = false;
+            if (stillBusy) {
+              const QString combined =
+                  QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
+                      .trimmed();
+              const bool ok = status == QProcess::NormalExit && code == 0;
+              report(ok ? QStringLiteral("Ludusavi backed up saves for %1.").arg(title)
+                        : (combined.isEmpty() ? QStringLiteral("Ludusavi backup failed.") : combined),
+                     !ok);
+            }
+            proc->deleteLater();
+          });
+  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError) {
+    timeout->stop();
+    if (!m_ludusaviBusy) return;
+    m_ludusaviBusy = false;
+    report(QStringLiteral("Could not launch Ludusavi."), true);
+    proc->deleteLater();
+  });
+  timeout->start(60000);
+  proc->start(exe, args);
+  return true;
 }
 
 bool SaveBackups::ludusaviRestore(const QString& title, const QString& backupPath) {
-  QString output, error;
-  const bool ok =
-      SaveSync::runLudusavi(QStringLiteral("restore"), title, backupPath, &output, &error);
-  report(ok ? QStringLiteral("Ludusavi restored saves for %1.").arg(title) : error, !ok);
-  ++m_revision;
-  emit changed();
-  return ok;
+  if (m_ludusaviBusy) {
+    report(QStringLiteral("Another Ludusavi operation is already running."), true);
+    return false;
+  }
+  if ((m_running && m_running()) || (m_anyGameRunning && m_anyGameRunning())) {
+    report(QStringLiteral("Close the running game or emulator before restoring PC saves."), true);
+    return false;
+  }
+  const QString exe = SaveSync::ludusaviExecutable();
+  const QStringList args =
+      SaveSync::ludusaviArguments(QStringLiteral("restore"), title, backupPath);
+  if (exe.isEmpty() || args.isEmpty()) {
+    report(exe.isEmpty() ? QStringLiteral("Ludusavi is not installed on PATH.")
+                         : QStringLiteral("Invalid Ludusavi game title."),
+           true);
+    return false;
+  }
+  auto* proc = new QProcess(this);
+  auto* timeout = new QTimer(proc);
+  timeout->setSingleShot(true);
+  m_ludusaviBusy = true;
+  report(QStringLiteral("Restoring PC saves for %1 with Ludusavi…").arg(title), false);
+  connect(timeout, &QTimer::timeout, this, [this, proc] {
+    if (proc->state() == QProcess::NotRunning) return;
+    proc->kill();
+    if (m_ludusaviBusy) {
+      m_ludusaviBusy = false;
+      report(QStringLiteral("Ludusavi restore timed out."), true);
+    }
+  });
+  connect(proc, &QProcess::finished, this,
+          [this, proc, timeout, title](int code, QProcess::ExitStatus status) {
+            timeout->stop();
+            const bool stillBusy = m_ludusaviBusy;
+            m_ludusaviBusy = false;
+            if (stillBusy) {
+              const QString combined =
+                  QString::fromUtf8(proc->readAllStandardOutput() + proc->readAllStandardError())
+                      .trimmed();
+              const bool ok = status == QProcess::NormalExit && code == 0;
+              report(ok ? QStringLiteral("Ludusavi restored saves for %1.").arg(title)
+                        : (combined.isEmpty() ? QStringLiteral("Ludusavi restore failed.") : combined),
+                     !ok);
+            }
+            proc->deleteLater();
+          });
+  connect(proc, &QProcess::errorOccurred, this, [this, proc, timeout](QProcess::ProcessError) {
+    timeout->stop();
+    if (!m_ludusaviBusy) return;
+    m_ludusaviBusy = false;
+    report(QStringLiteral("Could not launch Ludusavi."), true);
+    proc->deleteLater();
+  });
+  timeout->start(60000);
+  proc->start(exe, args);
+  return true;
 }
 void SaveBackups::selectLaunch(const QString& source, const QString& game, const QString& core,
                                bool flatpak, const QString& id, const QString& runner,

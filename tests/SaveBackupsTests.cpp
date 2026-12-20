@@ -614,6 +614,14 @@ private slots:
     QCOMPARE(treeHashes(sharedRoot), sharedFiles);
     QCOMPARE(get(oldAlias), oldAliasBytes);
   }
+  void ludusaviRestoreRefusesWhenPcGameRunning() {
+    Fixture f;
+    bool pcGameRunning = true;
+    f.backups.setAnyGameRunning([&] { return pcGameRunning; });
+    QVERIFY(!f.backups.ludusaviRestore(QStringLiteral("Hades")));
+    QVERIFY(f.backups.message().contains(QStringLiteral("Close the running game"),
+                                         Qt::CaseInsensitive));
+  }
 };
 QTEST_GUILESS_MAIN(SaveBackupsTests)
 #include "SaveBackupsTests.moc"

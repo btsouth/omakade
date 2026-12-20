@@ -14,7 +14,8 @@ constexpr qint64 kMaxIniBytes = 512 * 1024;
 constexpr int kMaxGames = 1000;
 
 bool validTargetId(const QString& id) {
-  static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9._:-]{1,128}$"));
+  // Refuse leading '-' so target IDs are never parsed as ScummVM CLI options.
+  static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$"));
   return re.match(id).hasMatch();
 }
 } // namespace
@@ -46,6 +47,7 @@ LauncherScanResult ScummvmScanner::scan(const Options& options) {
       continue;
     }
     if (info.size() > kMaxIniBytes) {
+      result.partial = true;
       result.warnings.append(QStringLiteral("Skipped oversized ScummVM config: %1").arg(cfgPath));
       continue;
     }

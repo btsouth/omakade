@@ -252,6 +252,10 @@ LauncherScanResult BottlesScanner::scan(const Options& options) {
           return result;
         }
         if (isBattleNetDuplicate(prog.name, prog.executable, prog.path)) continue;
+        // Refuse bottle or program names starting with '-' so bottles-cli never parses them as flags.
+        if (parsed.name.startsWith(QLatin1Char('-')) || prog.name.startsWith(QLatin1Char('-'))) {
+          continue;
+        }
         const QString gameId = boundedBottlesGameId(
             isFlatpak, parsed.name, prog.id.isEmpty() ? prog.name : prog.id);
         if (seenIds.contains(gameId)) continue;

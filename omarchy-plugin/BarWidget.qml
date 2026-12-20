@@ -7,11 +7,14 @@ import qs.Ui
 
 // Opt-in Omarchy bar status widget for Omakade. Completely invisible (zero width)
 // when no game is running; shows a compact theme-matched pill while playing.
-// Left-click opens the in-game guide. Never signals unrelated recorders.
+// Watches $XDG_RUNTIME_DIR/omakade/live-sessions.json directly via FileView so idle
+// desktops spawn zero helper processes. Left-click opens the in-game guide.
 BarWidget {
   id: root
   moduleName: "omakade.guide"
 
+  readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
+  readonly property string sessionsPath: runtimeDir ? (runtimeDir + "/omakade/live-sessions.json") : ""
   readonly property string helper: String(Qt.resolvedUrl("guide-files.py")).replace("file://", "")
   property var live: ({running: false, title: "", source: "", recording: false})
   readonly property bool active: !!live.running
@@ -22,24 +25,79 @@ BarWidget {
   implicitWidth: active ? row.implicitWidth + Style.space(12) : 0
   implicitHeight: barSize
 
-  Process {
-    id: poller
-    command: ["python3", "-I", root.helper, "bar-status"]
-    running: false
-    stdout: StdioCollector {
-      onStreamFinished: {
-        try { root.live = JSON.parse(text.trim() || "{}") } catch (e) {}
+  function applySessionsJson(raw) {
+    try {
+      var parsed = JSON.parse((raw || "").trim() || "{}")
+      var entries = Array.isArray(parsed.sessions) ? parsed.sessions : []
+      var updated = Number(parsed.updatedAt || 0)
+      var nowSec = Math.floor(Date.now() / 1000)
+      if (entries.length > 0 && (updated === 0 || nowSec - updated <= 30)) {
+        var first = entries[0] || {}
+        var title = String(first.name || "").trim()
+        if (!title && first.path) {
+          var parts = String(first.path).split("/")
+          title = parts[parts.length - 1] || "Playing"
+        }
+        root.live = {
+          running: true,
+          title: title || "Playing",
+          source: String(first.source || ""),
+          recording: !!root.live.recording
+        }
+        return
+      }
+    } catch (e) {}
+    if (root.live.recording) {
+      // Keep recording pill up until recPoller confirms the clip stopped.
+      root.live = {running: true, title: "Recording", source: "", recording: true}
+      if (!recPoller.running) recPoller.running = true
+    } else {
+      root.live = {running: false, title: "", source: "", recording: false}
+    }
+  }
+
+  FileView {
+    id: sessionsFile
+    path: root.sessionsPath
+    printErrors: false
+    watchChanges: root.sessionsPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
+    onLoaded: root.applySessionsJson(text())
+    onFileChanged: reload()
+    onLoadFailed: {
+      if (root.live.recording) {
+        root.live = {running: true, title: "Recording", source: "", recording: true}
+        if (!recPoller.running) recPoller.running = true
+      } else {
+        root.live = {running: false, title: "", source: "", recording: false}
       }
     }
   }
 
-  // Lightweight polling of owner-only runtime status JSON; skips when bar is hidden or locked.
+  Process {
+    id: recPoller
+    command: ["python3", "-I", root.helper, "bar-status"]
+    running: false
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var s = JSON.parse(text.trim() || "{}")
+          root.live = {
+            running: !!s.running,
+            title: String(s.title || ""),
+            source: String(s.source || ""),
+            recording: !!s.recording
+          }
+        } catch (e) {}
+      }
+    }
+  }
+
+  // Only poll recorder status while a game session is active; zero subprocesses when idle.
   Timer {
     interval: 4000
-    running: !root.bar || (!root.bar.barHidden && !root.bar.sessionLocked)
+    running: root.active && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
     repeat: true
-    triggeredOnStart: true
-    onTriggered: if (!poller.running) poller.running = true
+    onTriggered: if (!recPoller.running) recPoller.running = true
   }
 
   Row {

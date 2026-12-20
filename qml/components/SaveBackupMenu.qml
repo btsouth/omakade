@@ -19,12 +19,17 @@ ActionMenu {
         property bool pendingDelete: false
         property string pendingLabel: ""
         property bool pendingKeep: false
+        property bool pendingLudusaviRestore: false
         property bool syncConflict: false
+        onOpened: {
+            syncConflict = typeof SaveBackups !== "undefined" && SaveBackups.hasSyncConflictForSelected()
+        }
         onClosed: {
             pendingVersion = ""
             pendingDelete = false
             pendingLabel = ""
             pendingKeep = false
+            pendingLudusaviRestore = false
             syncConflict = false
         }
         Text {
@@ -196,9 +201,12 @@ ActionMenu {
             objectName: saveBackupsMenu.namePrefix + "ludusaviBackup"
             Layout.fillWidth: true
             visible: saveBackupsMenu.pendingVersion === "" && !saveBackupsMenu.pendingKeep
+                     && !saveBackupsMenu.pendingLudusaviRestore
                      && typeof SaveBackups !== "undefined" && SaveBackups.ludusaviAvailable
                      && saveBackupsMenu.gameTitle.length > 0
-            text: "BACK UP PC SAVES (LUDUSAVI)"
+            enabled: typeof SaveBackups === "undefined" || !SaveBackups.ludusaviBusy
+            text: typeof SaveBackups !== "undefined" && SaveBackups.ludusaviBusy
+                  ? "LUDUSAVI RUNNING…" : "BACK UP PC SAVES (LUDUSAVI)"
             onClicked: {
                 SaveBackups.ludusaviBackup(saveBackupsMenu.gameTitle)
                 saveBackupsMenu.doneControl.forceActiveFocus()
@@ -208,11 +216,48 @@ ActionMenu {
             objectName: saveBackupsMenu.namePrefix + "ludusaviRestore"
             Layout.fillWidth: true
             visible: saveBackupsMenu.pendingVersion === "" && !saveBackupsMenu.pendingKeep
+                     && !saveBackupsMenu.pendingLudusaviRestore
                      && typeof SaveBackups !== "undefined" && SaveBackups.ludusaviAvailable
                      && saveBackupsMenu.gameTitle.length > 0
-            text: "RESTORE PC SAVES (LUDUSAVI)"
+            enabled: typeof SaveBackups === "undefined" || !SaveBackups.ludusaviBusy
+            text: "RESTORE PC SAVES (LUDUSAVI)…"
+            onClicked: {
+                saveBackupsMenu.pendingLudusaviRestore = true
+                Qt.callLater(cancelLudusaviRestore.forceActiveFocus)
+            }
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.pendingLudusaviRestore
+            wrapMode: Text.Wrap
+            color: Theme.foreground
+            font.family: Theme.fontFamily
+            font.pixelSize: 12
+            lineHeight: 1.2
+            text: "Restore PC saves for " + (saveBackupsMenu.gameTitle || "this game")
+                  + " from Ludusavi? Close the game first. This will overwrite the current PC save files."
+        }
+        MenuAction {
+            id: cancelLudusaviRestore
+            objectName: saveBackupsMenu.namePrefix + "cancelLudusaviRestore"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.pendingLudusaviRestore
+            text: "CANCEL"
+            onClicked: {
+                saveBackupsMenu.pendingLudusaviRestore = false
+                saveBackupsMenu.doneControl.forceActiveFocus()
+            }
+        }
+        MenuAction {
+            objectName: saveBackupsMenu.namePrefix + "confirmLudusaviRestore"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.pendingLudusaviRestore
+            text: "RESTORE PC SAVES"
+            destructive: true
             onClicked: {
                 SaveBackups.ludusaviRestore(saveBackupsMenu.gameTitle)
+                saveBackupsMenu.pendingLudusaviRestore = false
                 saveBackupsMenu.doneControl.forceActiveFocus()
             }
         }

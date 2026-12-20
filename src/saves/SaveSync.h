@@ -87,8 +87,14 @@ struct PendingJob {
   bool allowSharedContainer = false;
   QVector<RoleTarget> targets;
   qint64 queuedAt = 0;
+  qint64 launchedAt = 0;
+  QString launchHash;
+  bool hasLaunchHash = false;
+  bool seenRunning = false;
   QString lastObservedHash;
   int stablePolls = 0;
+  int failedAttempts = 0;
+  qint64 nextRetryAt = 0;
 };
 
 struct PendingPassReport {
@@ -113,9 +119,16 @@ struct PendingPassReport {
                                         QString* error = nullptr);
 
 // Recovers any interrupted remote pull left behind by an earlier crash before launching
-// or running another sync. Returns false only if a pending recovery journal could not be
-// cleanly restored (caller should pause launch for that game).
-[[nodiscard]] bool recoverPendingRollbacks(const QString& stateDir, QString* error = nullptr);
+// or running another sync. Serialized under save-sync.lock and defers if an emulator is
+// currently running. Returns false if recovery was deferred or could not be restored.
+[[nodiscard]] bool recoverPendingRollbacks(const QString& stateDir,
+                                           const std::function<bool()>& emulatorRunning = {},
+                                           QString* error = nullptr);
+
+// Marks pending jobs as having observed a running game session so post-exit sync does not
+// prematurely drop jobs during slow cold starts or before an emulator writes saves.
+// When activeSources is non-empty, only jobs matching an active source are marked.
+bool markPendingJobsRunning(const QString& stateDir, const QStringList& activeSources = {});
 
 // Performs 3-way hash sync (localHash, remoteHash, lastSyncedHash). Never uses mtime.
 Result sync(const TargetSet& targets, const QString& syncRoot, const QString& stateDir,

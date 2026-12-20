@@ -1071,18 +1071,33 @@ bool PowerProfilesGameModePower::holdPerformanceWithHandshake(
 
 bool PowerProfilesGameModePower::releaseHold(const GameModePowerHold& hold, QString* error) {
   if (!hold.valid()) return true;
-  if (!ProcFs::processAlive(hold.pid, hold.procStart)) return true;
+  if (!ProcFs::processAlive(hold.pid, hold.procStart)) {
+    // Only reap if this PID still belongs to our hold helper (never reap an unrelated recycled PID).
+    if (isOwnedPowerHoldProcess(hold.pid)) {
+      int status = 0;
+      (void)::waitpid(static_cast<pid_t>(hold.pid), &status, WNOHANG);
+    }
+    return true;
+  }
   if (!isOwnedPowerHoldProcess(hold.pid)) {
     setError(error, QStringLiteral("Recorded power hold process no longer matches."));
     return false;
   }
-  ::kill(static_cast<pid_t>(hold.pid), SIGTERM);
+  // The hold helper called setsid(), so signal its entire process group to avoid orphaning
+  // `sleep infinity`, and reap our direct child so no zombie remains.
+  const pid_t pid = static_cast<pid_t>(hold.pid);
+  if (::kill(-pid, SIGTERM) != 0) (void)::kill(pid, SIGTERM);
+  int status = 0;
   for (int i = 0; i < 20; ++i) {
-    if (!ProcFs::processAlive(hold.pid, hold.procStart)) return true;
+    if (::waitpid(pid, &status, WNOHANG) == pid || !ProcFs::processAlive(hold.pid, hold.procStart)) {
+      (void)::waitpid(pid, &status, WNOHANG);
+      return true;
+    }
     QThread::msleep(25);
   }
   if (ProcFs::processAlive(hold.pid, hold.procStart) && isOwnedPowerHoldProcess(hold.pid)) {
-    ::kill(static_cast<pid_t>(hold.pid), SIGKILL);
+    if (::kill(-pid, SIGKILL) != 0) (void)::kill(pid, SIGKILL);
+    (void)::waitpid(pid, &status, 0);
   }
   return true;
 }

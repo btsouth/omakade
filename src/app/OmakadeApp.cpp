@@ -90,6 +90,7 @@
 #include "tracking/ProcFs.h"
 #include "tracking/SessionDatabase.h"
 #include "saves/SaveBackups.h"
+#include "tracking/LiveSessions.h"
 
 #include <QAbstractItemModel>
 #include <QDebug>
@@ -1199,6 +1200,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                                                game.value(QStringLiteral("appId")).toString());
                    });
   if (!syntheticLibrary) launcher.setSaveBackups(&saveBackups);
+  if (!syntheticLibrary) {
+    saveBackups.setAnyGameRunning([&gameStop, &launcher] {
+      return !gameStop.liveGames().isEmpty() || !launcher.trackedGames().isEmpty() ||
+             !LiveSessions::readSnapshot(LiveSessions::defaultSnapshotPath()).isEmpty();
+    });
+  }
   launcher.setPreferStandaloneEmulators(preferences.preferStandaloneEmulators());
   launcher.setGameModeByDefault(preferences.gameModeByDefault());
   launcher.setMangoHudOverlayByDefault(preferences.mangoHudOverlayByDefault());

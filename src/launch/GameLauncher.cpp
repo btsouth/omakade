@@ -1321,6 +1321,11 @@ LaunchCommand GameLauncher::gogCommand(const QString& id, const QString& install
 bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak,
                           const QString& runner, const QString& installPath,
                           const QString& launchTarget, const QString& system) {
+  if (m_saveBackups && m_saveBackups->ludusaviBusy()) {
+    setError(QStringLiteral(
+        "A Ludusavi save restore is in progress. Wait for it to finish before launching."));
+    return false;
+  }
   const bool keyedById =
       source == QLatin1String("Manual") || source == QLatin1String("Ports") ||
       source == QLatin1String("Minecraft") || source == QLatin1String("GeForce NOW") ||

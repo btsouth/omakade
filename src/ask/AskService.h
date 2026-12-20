@@ -30,6 +30,8 @@ public:
     std::function<qint64()> now = [] { return QDateTime::currentSecsSinceEpoch(); };
     int timeoutMs = 60000;
     int exitGraceMs = 5000;
+    // Maximum time a follow-up lookup screenshot is retained before automatic deletion (5 min).
+    int shotTtlMs = 5 * 60 * 1000;
     std::function<bool(qint64 pid, qint64 procStart)> alive;
   };
 
@@ -68,6 +70,7 @@ private:
   [[nodiscard]] bool available() const;
   [[nodiscard]] QString acceptedImage(const QString& path) const;
   [[nodiscard]] QString program() const;
+  [[nodiscard]] bool verifySupportedCli(const QString& programPath, QString* error);
 
   Environment m_environment;
   bool m_enabled = false;
@@ -80,4 +83,7 @@ private:
   QPointer<QProcess> m_process;
   QByteArray m_output, m_errors;
   QTimer m_deadline;
+  QTimer m_shotTtl;
+  QString m_verifiedCliKey;
+  bool m_verifiedCliOk = false;
 };

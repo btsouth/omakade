@@ -159,19 +159,26 @@ local `ludusavi` binary on PATH only when explicitly triggered by the user.
 
 Ask is off by default. When turned on in Settings, **What now?** in the in-game guide sends
 your default Omarchy AI agent (Claude Code or Codex) the game's title, platform when known,
-and one resized JPEG screenshot of the paused game's display (excluding the guide itself).
-Omakade invokes the CLI agent you installed under your own account, so the question and
-screenshot are transmitted to that agent's provider under your account and terms. Omakade
-does not contact AI services directly and does not store AI credentials.
+and one resized JPEG screenshot cropped to the verified active game window's rectangle
+(verifying window address, owning PID, monitor, and no overlapping mapped windows on the
+same workspace, and excluding the guide overlay, neighboring windows, and other displays;
+brief Wayland compositor layer surfaces such as desktop notifications can still appear if
+visible over that rectangle at capture time). Ask refuses to capture if the game window
+is no longer active on its display or is overlapped by another window. Omakade invokes the
+CLI agent you installed under your own account, so the question and screenshot are
+transmitted to that agent's provider under your account and terms. Omakade does not contact
+AI services directly and does not store AI credentials.
 
-The agent runs in an isolated empty directory with a scrubbed environment (stripping SSH,
-DBus, GPG, Wayland, and Hyprland session sockets). Local file, shell, and MCP tools are
-disabled, and Omakade checks the agent's stream and fails closed if any unexpected tool or
-MCP server is reported. With Claude Code only, **Look it up** allows web search and page
-fetching for a follow-up answer. Screenshots are stored exclusively in owner-only,
-non-symlink `$XDG_RUNTIME_DIR/omakade/ask/shots` (never `/tmp`) and deleted automatically
-when the answer finishes (or immediately after Look it up), on failure, timeout, policy
-violation, game switch, game exit, or startup. Answers are not written to disk.
+The agent runs in an isolated empty directory with a strict environment allowlist (stripping
+SSH, DBus, GPG, Wayland, Hyprland sockets, and arbitrary agent config overrides) and checks
+for a supported CLI version before invoking it. Local file, shell, and MCP tools are
+disabled, and Omakade checks the agent's stream against a strict allowlist and fails closed
+if any unexpected tool or MCP server is reported. With Claude Code only, **Look it up**
+allows web search and page fetching for a follow-up answer. Screenshots are stored
+exclusively in owner-only, non-symlink `$XDG_RUNTIME_DIR/omakade/ask/shots` (never `/tmp`)
+and deleted automatically when the answer finishes (for Codex immediately; for Claude
+immediately after **Look it up** or after a 5-minute TTL), as well as on failure, timeout,
+policy violation, game switch, game exit, or startup. Answers are not written to disk.
 
 ## Optional RomM library
 

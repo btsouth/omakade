@@ -270,6 +270,42 @@ void AskTests::readsCodexAndFailsClosedOnTools() {
   QVERIFY(blocked.policyViolation);
   QVERIFY(blocked.answer.isEmpty());
   QVERIFY(!blocked.error.isEmpty());
+
+  // Unknown future item type fails closed (strict allowlist, not denylist).
+  const QByteArray unknownItem =
+      "{\"type\":\"item.started\",\"item\":{\"type\":\"future_browser_tool\"}}\n";
+  const auto blockedUnknown = AskAgent::read(agent, unknownItem, AskAgent::Mode::Next);
+  QVERIFY(blockedUnknown.done);
+  QVERIFY(blockedUnknown.policyViolation);
+
+  // Informational warning diagnostic item (e.g. code-mode disabled) is permitted.
+  const QByteArray warningAndOk =
+      "{\"type\":\"item.completed\",\"item\":{\"type\":\"error\",\"severity\":\"warning\",\"message\":\"code mode disabled\"}}\n"
+      "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Climb the ladder.\"}}\n"
+      "{\"type\":\"turn.completed\"}\n";
+  const auto warnReply = AskAgent::read(agent, warningAndOk, AskAgent::Mode::Next);
+  QVERIFY(warnReply.done);
+  QVERIFY(!warnReply.policyViolation);
+  QCOMPARE(warnReply.answer, QStringLiteral("Climb the ladder."));
+
+  // Supported CLI version gate accepts current Claude/Codex releases and rejects old/unknown ones.
+  QVERIFY(AskAgent::supportedVersionOutput(agent, QStringLiteral("codex-cli 0.179.0")));
+  QVERIFY(!AskAgent::supportedVersionOutput(agent, QStringLiteral("codex-cli 0.100.0")));
+  QVERIFY(!AskAgent::supportedVersionOutput(agent, QStringLiteral("codex-cli 0.1.0")));
+  QVERIFY(AskAgent::supportedVersionOutput(AskAgent::named(QStringLiteral("claude")),
+                                           QStringLiteral("2.1.353 (Claude Code)")));
+  QVERIFY(!AskAgent::supportedVersionOutput(AskAgent::named(QStringLiteral("claude")),
+                                            QStringLiteral("1.0.0 (Claude Code)")));
+
+  // Scrubbed env refuses arbitrary CLAUDE_*/CODEX_* config overrides while preserving API keys.
+  QProcessEnvironment dirty;
+  dirty.insert(QStringLiteral("CLAUDE_CONFIG_DIR"), QStringLiteral("/tmp/evil"));
+  dirty.insert(QStringLiteral("CODEX_HOME"), QStringLiteral("/tmp/evil"));
+  dirty.insert(QStringLiteral("ANTHROPIC_API_KEY"), QStringLiteral("sk-test"));
+  const QProcessEnvironment clean = AskAgent::scrubbedEnvironment(dirty);
+  QVERIFY(!clean.contains(QStringLiteral("CLAUDE_CONFIG_DIR")));
+  QVERIFY(!clean.contains(QStringLiteral("CODEX_HOME")));
+  QCOMPARE(clean.value(QStringLiteral("ANTHROPIC_API_KEY")), QStringLiteral("sk-test"));
 }
 
 void AskTests::readsClaudeAndFailsClosedOnTools() {
@@ -589,6 +625,20 @@ void AskTests::turningOffStopsTheQuestion() {
   service.follow(game());
   QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
            QStringLiteral("ready"));
+
+  // Claude follow-up lookup screenshot expires automatically once shotTtlMs elapses.
+  setAgent(QStringLiteral("claude"));
+  auto ttlEnv = environment();
+  ttlEnv.shotTtlMs = 150;
+  AskService ttlService(ttlEnv);
+  ttlService.follow(game());
+  const QString ttlShot = shot(ttlService, QStringLiteral("ttl.jpg"));
+  QVERIFY(ttlService.ask(QStringLiteral("next"), ttlShot));
+  QTRY_COMPARE(ttlService.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  QVERIFY(QFileInfo::exists(ttlShot));
+  QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(ttlShot), 3000);
+  QCOMPARE(ttlService.guideStatus().value(QStringLiteral("lookup")).toBool(), false);
 }
 
 QTEST_GUILESS_MAIN(AskTests)

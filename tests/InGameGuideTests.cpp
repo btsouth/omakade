@@ -1429,6 +1429,30 @@ void InGameGuideTests::barWidgetShellLayoutOptIn() {
 
   QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, false));
   QVERIFY(!GuidePlugin::barWidgetEnabled(paths));
+  QVERIFY(QFileInfo::exists(shellJson + QStringLiteral(".omakade.bak")));
+
+  // Fresh Omarchy enablePlugin places dual overlay+bar-widget plugins in centerEnd with plugins:[].
+  // usable() and barWidgetEnabled() must recognize centerEnd, setBarWidgetEnabled(true) must not
+  // duplicate into right, and setBarWidgetEnabled(false) must preserve plugins[] so overlay stays enabled.
+  {
+    QFile f(shellJson);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"({"plugins":[],"bar":{"layout":{"centerEnd":[{"id":"omakade.guide"}],"right":[{"id":"clock"}]}}})");
+  }
+  QVERIFY(GuidePlugin::usable(paths));
+  QVERIFY(GuidePlugin::barWidgetEnabled(paths));
+  QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, true));
+  {
+    QFile f(shellJson);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const QJsonObject doc = QJsonDocument::fromJson(f.readAll()).object();
+    QCOMPARE(doc.value(QStringLiteral("bar")).toObject().value(QStringLiteral("layout")).toObject()
+                 .value(QStringLiteral("right")).toArray().size(),
+             1);
+  }
+  QVERIFY(GuidePlugin::setBarWidgetEnabled(paths, false));
+  QVERIFY(!GuidePlugin::barWidgetEnabled(paths));
+  QVERIFY(GuidePlugin::usable(paths));
 }
 
 QTEST_GUILESS_MAIN(InGameGuideTests)

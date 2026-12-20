@@ -2,6 +2,10 @@
 # Stands in for `codex exec --json`, logging its arguments to $FAKE_ASK_LOG, one per line.
 # FAKE_ASK picks a behaviour: "answer", "linger", "fail", "turnfail", "hang", "silent",
 # or "violation" (emits a forbidden command_execution item to verify fail-closed enforcement).
+if [ "$1" = "--version" ]; then
+  echo "codex-cli 0.179.0"
+  exit 0
+fi
 printf '%s\n' "$@" > "$FAKE_ASK_LOG"
 case "$FAKE_ASK" in
   answer|linger)
