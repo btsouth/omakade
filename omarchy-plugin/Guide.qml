@@ -85,6 +85,8 @@ Item {
   readonly property int achievementsTotal: root.achievementsData ? Number(root.achievementsData.total || 0) : 0
   readonly property int achievementsUnlocked: root.achievementsData ? Number(root.achievementsData.unlocked || 0) : 0
   readonly property bool showAchievements: !!root.game && root.achievementsTotal > 0
+  readonly property bool showNotes: !!root.game && !!root.game.note && String(root.game.note).trim().length > 0
+  signal notesScrollRequested(int delta)
   readonly property var system: root.fixtureMode ? (root.model.system || ({})) : liveSystem.status
   readonly property var systemRows: [].concat(
     root.system.powerAvailable ? ["power"] : [],
@@ -115,7 +117,8 @@ Item {
   readonly property var grid: Focus.grid({game: !!root.game, replay: !!root.replay || !!root.highlights,
                                           desktop: root.showDesktop, retroarch: root.showRetroarch,
                                           ask: root.showAsk, lookup: root.showLookup,
-                                          achievements: root.showAchievements, system: root.showSystem,
+                                          achievements: root.showAchievements, notes: root.showNotes,
+                                          system: root.showSystem,
                                           volume: root.volumeAvailable, outputs: root.outputs.length})
   readonly property var rows: [].concat.apply([], root.grid)
   // Where across the card the cursor is (0..1), kept through one-item rows.
@@ -164,7 +167,7 @@ Item {
   readonly property var icons: ({
     resume: "\u{f040a}", pause: "\u{f03e4}", desktop: "\u{f0379}", retroarch: "\u{f035c}",
     screenshot: "\u{f0d5d}", record: "\u{f043e}", stop: "\u{f0666}", replay: "\u{f02da}",
-    ask: "\u{f02d6}", lookup: "\u{f0349}", achievements: "\u{f0538}", system: "\u{f0493}",
+    ask: "\u{f02d6}", lookup: "\u{f0349}", achievements: "\u{f0538}", notes: "\u{f039a}", system: "\u{f0493}",
     power: "\u{f0210}", nightlight: "\u{f0594}", brightness: "\u{f00e0}",
     volume: "\u{f057e}", volumeOff: "\u{f0581}", speaker: "\u{f04c3}", headphones: "\u{f02cb}",
     chevron: "\u{f0142}", quit: "\u{f0425}", gamepad: "\u{f0297}", keyboard: "\u{f030c}"
@@ -594,6 +597,14 @@ Item {
       else if (action === "y") root.activate("screenshot")
       return "ok"
     }
+    if (root.view === "notes") {
+      if (action === "up") root.notesScrollRequested(-1)
+      else if (action === "down") root.notesScrollRequested(1)
+      else if (action === "b") { root.cursor = "notes"; root.back() }
+      else if (action === "guide" || action === "start") root.close()
+      else if (action === "y") root.activate("screenshot")
+      return "ok"
+    }
     if (root.view === "system") {
       var srows = root.systemRows
       var idx = srows.indexOf(root.systemCursor)
@@ -678,6 +689,8 @@ Item {
     case "achievements":
       return {icon: root.icons.achievements, label: "Achievements",
               value: root.achievementsUnlocked + "/" + root.achievementsTotal}
+    case "notes":
+      return {icon: root.icons.notes, label: "Notes"}
     case "system":
       return {icon: root.icons.system, label: "System"}
     // The urgent colour and the clip's time while a clip runs.
@@ -737,6 +750,11 @@ Item {
       if (!root.showAchievements) break
       root.achievementsIndex = 0
       root.view = "achievements"
+      root.resetFitZoom()
+      break
+    case "notes":
+      if (!root.showNotes) break
+      root.view = "notes"
       root.resetFitZoom()
       break
     case "system":
@@ -845,7 +863,10 @@ Item {
           root.notice("Could not capture game screen", "Ask needs an active monitor output")
         }
       })
-    } else capture.screenshot(function() { if (root.captureKind === "") root.capturing = false })
+    } else capture.screenshot(function(ok, shotPath) {
+      if (root.captureKind === "") root.capturing = false
+      if (ok && shotPath && root.backend) root.notify("screenshot-saved", {path: shotPath})
+    })
   }
 
   Connections {

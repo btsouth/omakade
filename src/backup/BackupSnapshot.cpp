@@ -164,9 +164,10 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
             row.insert(column, schema.key() == "user_game_flags" && value.isNull()
                                    ? QJsonValue(QJsonValue::Null)
                                    : QJsonValue(value.toBool()));
-          } else if (column == "created_at" || column == "last_launched" ||
-                     column == "launch_count" || column == "linked_at" || column == "position" ||
-                     column == "started_at" || column == "ended_at" || column == "seconds" ||
+          } else if (column == "created_at" || column == "updated_at" ||
+                     column == "last_launched" || column == "launch_count" ||
+                     column == "linked_at" || column == "position" || column == "started_at" ||
+                     column == "ended_at" || column == "seconds" ||
                      column == "baseline_seconds" || column == "captured_at" ||
                      column == "schema" || column == "imported_seconds" ||
                      column == "observed_seconds" || column == "gamescope_width" ||

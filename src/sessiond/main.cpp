@@ -1,6 +1,8 @@
 #include "tracking/AppNotify.h"
 #include "guide/ResidentGuide.h"
 #include "highlights/ReplayBuffer.h"
+#include "saves/SaveSync.h"
+#include <QProcess>
 #include <QThread>
 #include "tracking/AttributionAdapter.h"
 #include "tracking/DiscordPresence.h"
@@ -24,6 +26,8 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
 #include <QRegularExpression>
@@ -110,6 +114,8 @@ public:
       m_discordPresence = false;
       m_steamEnabled = true;
       m_epicEnabled = true;
+      m_saveSyncEnabled = false;
+      m_saveSyncFolder.clear();
       if (fromEnvironment.isEmpty()) m_discordClientId.clear();
       return true;
     }
@@ -140,6 +146,22 @@ public:
         presenceMatch.hasMatch() && presenceMatch.captured(1) == QStringLiteral("true");
     m_steamEnabled = SteamInstalls::sourceEnabled(contents);
     m_epicEnabled = EpicGames::sourceEnabled(contents);
+    const QRegularExpression syncEnabledPattern(
+        QStringLiteral("(?m)^save_sync_enabled\\s*=\\s*(true|false)\\s*$"));
+    const auto syncEnabledMatch = syncEnabledPattern.match(contents);
+    m_saveSyncEnabled =
+        syncEnabledMatch.hasMatch() && syncEnabledMatch.captured(1) == QStringLiteral("true");
+    const QRegularExpression syncFolderPattern(
+        QStringLiteral("(?m)^save_sync_folder\\s*=\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*$"));
+    const auto syncFolderMatch = syncFolderPattern.match(contents);
+    m_saveSyncFolder.clear();
+    if (syncFolderMatch.hasMatch()) {
+      const auto arr =
+          QJsonDocument::fromJson("[" + syncFolderMatch.captured(1).toUtf8() + "]").array();
+      if (!arr.isEmpty() && arr.first().isString()) {
+        m_saveSyncFolder = arr.first().toString().trimmed();
+      }
+    }
     // The Discord application id the presence is published under. Discord shows the
     // application's own name, so this only selects which one it is. The environment
     // variable read at the top of this method wins over the config file.
@@ -156,6 +178,8 @@ public:
   [[nodiscard]] bool discordPresence() const { return m_discordPresence; }
   [[nodiscard]] bool steamEnabled() const { return m_steamEnabled; }
   [[nodiscard]] bool epicEnabled() const { return m_epicEnabled; }
+  [[nodiscard]] bool saveSyncEnabled() const { return m_saveSyncEnabled; }
+  [[nodiscard]] QString saveSyncFolder() const { return m_saveSyncFolder; }
   [[nodiscard]] QString discordClientId() const { return m_discordClientId; }
 
 private:
@@ -165,6 +189,8 @@ private:
   bool m_discordPresence = false;
   bool m_steamEnabled = true;
   bool m_epicEnabled = true;
+  bool m_saveSyncEnabled = false;
+  QString m_saveSyncFolder;
   QString m_discordClientId;
 };
 
@@ -635,6 +661,35 @@ int main(int argc, char* argv[]) {
       }
     }
     publishPresence(liveEntries);
+    // Surviving exit observer for headless/auto-close launches: once no games are running,
+    // stabilize local save files and run 3-way hash sync against the configured sync folder.
+    if (toggle.saveSyncEnabled() && !toggle.saveSyncFolder().isEmpty() && liveEntries.isEmpty()) {
+      const auto report = SaveSync::processPendingJobs(
+          SaveSync::defaultStateDir(), toggle.saveSyncFolder(),
+          [&] {
+            // Re-probe live processes immediately before writing/pulling saves so a game
+            // launched during a slow hash pass is never overwritten.
+            const Poll fresh = pollOnce();
+            return !fresh.matches.isEmpty();
+          },
+          2);
+      if (report.completed > 0 || !report.conflicts.isEmpty()) {
+        AppNotify::send("save-sync-changed");
+      }
+      if (!report.conflicts.isEmpty()) {
+        const QString notifier = QStandardPaths::findExecutable(QStringLiteral("omarchy-notification-send"));
+        if (!notifier.isEmpty()) {
+          const QString gameName = !report.conflicts.first().title.isEmpty()
+                                       ? report.conflicts.first().title
+                                       : report.conflicts.first().portableId;
+          QProcess::startDetached(
+              notifier,
+              {QStringLiteral("Save sync conflict"),
+               QStringLiteral("%1 changed on both machines. Open Omakade Save Backups to choose.")
+                   .arg(gameName)});
+        }
+      }
+    }
     if (recorder != nullptr) {
       if (recorder->takeStorageFailure()) {
         qWarning("omakade-sessiond: session storage failed; pending progress may be lost if the "

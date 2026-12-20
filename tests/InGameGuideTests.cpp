@@ -320,6 +320,11 @@ void InGameGuideTests::pluginFocus() {
   QCOMPARE(global.property("home").call({rows}).toString(), QStringLiteral("resume"));
   auto all = full; all.insert("desktop", true); all.insert("retroarch", true); all.insert("replay", true); all.insert("outputs", 3);
   QCOMPARE(keys(grid(all)), (QStringList{"resume", "desktop,retroarch", "screenshot,record,replay", "volume", "output", "quit"}));
+  auto withSubviews = full;
+  withSubviews.insert("achievements", true);
+  withSubviews.insert("notes", true);
+  withSubviews.insert("system", true);
+  QCOMPARE(keys(grid(withSubviews)), (QStringList{"resume", "screenshot,record", "achievements", "notes,system", "volume", "quit"}));
   auto desktop = full; desktop.insert("desktop", true);
   QCOMPARE(keys(grid(desktop)), (QStringList{"resume", "desktop", "screenshot,record", "volume", "quit"}));
   QCOMPARE(keys(grid({{"game", true}})), (QStringList{"resume", "screenshot,record", "quit"}));

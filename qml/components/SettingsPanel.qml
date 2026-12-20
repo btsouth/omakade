@@ -2584,6 +2584,71 @@ import "Counts.js" as Counts
                     Layout.fillWidth: true
                     spacing: 8
                     Text {
+                        text: "CROSS-MACHINE SAVE SYNC"
+                        color: Theme.brightForeground
+                        font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.section * settingsPanel.uiScale
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: "Syncs emulator saves to a shared folder (Syncthing, NAS, or cloud-mounted directory) using 3-way SHA-256 verification and automatic pre-restore backups. Shared memory cards are refused automatically unless opted in. Conflicts never overwrite silently."
+                        color: Theme.mutedText; font.family: Theme.fontFamily
+                        font.pixelSize: UiMetrics.body * settingsPanel.uiScale
+                    }
+                    GlassButton {
+                        objectName: "saveSyncEnabledButton"
+                        compact: true
+                        text: "SAVE SYNC: " + (Preferences.saveSyncEnabled ? "ON" : "OFF")
+                        selectable: true
+                        selected: Preferences.saveSyncEnabled
+                        onClicked: Preferences.saveSyncEnabled = !Preferences.saveSyncEnabled
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        TextField {
+                            id: saveSyncFolderField
+                            objectName: "saveSyncFolderField"
+                            property bool controllerNavigation: host.couchMode || (Controller !== null && Controller.driving)
+                            Layout.fillWidth: true
+                            placeholderText: "/path/to/shared/omakade-saves"
+                            Accessible.name: "Save sync folder path"
+                            text: Preferences.saveSyncFolder
+                            color: Theme.foreground
+                            placeholderTextColor: Theme.mutedText
+                            font.family: Theme.fontFamily
+                            selectByMouse: true
+                            background: Rectangle {
+                                radius: Math.max(5, Theme.cornerRadius)
+                                color: Qt.alpha(Theme.foreground, 0.045)
+                                border.color: saveSyncFolderField.activeFocus
+                                              ? Theme.accent
+                                              : Qt.alpha(Theme.foreground, 0.15)
+                            }
+                            function acceptInput(event) {
+                                if (TextEntry.keyboardNeeded) {
+                                    host.handleCouchTextEntry(event, saveSyncFolderField, "SAVE SYNC FOLDER", false, placeholderText)
+                                } else {
+                                    Preferences.saveSyncFolder = saveSyncFolderField.text
+                                }
+                            }
+                            function controllerAccept() { acceptInput({ modifiers: Qt.NoModifier, accepted: false }) }
+                            Keys.onReturnPressed: event => acceptInput(event)
+                            Keys.onEnterPressed: event => acceptInput(event)
+                        }
+                        GlassButton {
+                            objectName: "saveSyncFolderSaveButton"
+                            compact: true
+                            text: "SAVE"
+                            onClicked: Preferences.saveSyncFolder = saveSyncFolderField.text
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
                         text: "BACKUP & RESTORE"
                         color: Theme.brightForeground
                         font.family: Theme.fontFamily

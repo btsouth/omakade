@@ -26,6 +26,7 @@ int sortRoleFor(LibraryFilterModel::SortMode mode) {
   case LibraryFilterModel::SortMode::RecentlyPlayed: return GameRoles::LastPlayed;
   case LibraryFilterModel::SortMode::Playtime: return GameRoles::PlaytimeSeconds;
   case LibraryFilterModel::SortMode::Installed: return GameRoles::Installed;
+  case LibraryFilterModel::SortMode::Size: return GameRoles::InstallBytes;
   default: return GameRoles::Title;
   }
 }
@@ -186,6 +187,11 @@ void LibraryFilterModel::setSourceModel(QAbstractItemModel* source) {
   if (auto* games = qobject_cast<UnifiedGameModel*>(source)) {
     connect(games, &QAbstractItemModel::modelReset, this, &LibraryFilterModel::reconcileSelection);
     connect(games, &UnifiedGameModel::savedFiltersChanged, this, &LibraryFilterModel::savedFiltersChanged);
+    connect(games, &UnifiedGameModel::diskUsageInvalidated, this, [this, games] {
+      if (m_sortMode == SortMode::Size) {
+        games->requestAllDiskUsage();
+      }
+    });
     connect(games, &UnifiedGameModel::collectionsChanged, this, [this] {
       emit organizationNamesChanged();
       emit savedFiltersChanged();
@@ -294,7 +300,8 @@ void LibraryFilterModel::setSavedFilterMessage(const QString& value) {
 }
 
 QVariantMap LibraryFilterModel::filterState() const {
-  QVariantMap state{{"version", m_reviewFilter.isEmpty() ? 2 : 3},
+  const int version = m_sortMode == SortMode::Size ? 4 : (m_reviewFilter.isEmpty() ? 2 : 3);
+  QVariantMap state{{"version", version},
           {"search", m_searchText},
           {"mode", int(m_mode)},
           {"sort", int(m_sortMode)},
@@ -308,7 +315,7 @@ QVariantMap LibraryFilterModel::filterState() const {
           {"decade", m_decadeFilter},
           {"platform", m_platformFilter},
           {"console", m_consoleFilter}};
-  if (!m_reviewFilter.isEmpty()) state.insert("review", m_reviewFilter);
+  if (version >= 3) state.insert("review", m_reviewFilter);
   return state;
 }
 
@@ -417,6 +424,11 @@ bool LibraryFilterModel::applyFilterState(const QVariantMap& state) {
   m_reviewFilter = state.value("review").toString();
   m_consoleFilter = state.value("console").toString();
   setSortRole(activeSortRole());
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   recountSystems();
   invalidate();
   sort(0);
@@ -437,8 +449,13 @@ int LibraryFilterModel::revealGame(const QString& source, const QString& runner,
   for (const auto* field :
        {"search", "status", "collection", "tag", "genre", "decade", "platform", "console"})
     state[field] = "";
-  state.remove("review");
-  state["version"] = 2;
+  if (m_sortMode == SortMode::Size) {
+    state["version"] = 4;
+    state["review"] = "";
+  } else {
+    state.remove("review");
+    state["version"] = 2;
+  }
   state["source"] = QStringList{};
   state["mode"] = 0;
   state["availability"] = 1;
@@ -499,10 +516,20 @@ void LibraryFilterModel::setSortMode(SortMode value) {
   }
   m_sortMode = value;
   setSortRole(activeSortRole());
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   const bool hadConsoleCards = hasConsoleCards();
   recountSystems();
   emit metadataOptionsChanged();
   invalidate();
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   if (hadConsoleCards != hasConsoleCards())
     emit consoleNavigationChanged();
   sort(0);
@@ -927,6 +954,11 @@ void LibraryFilterModel::rebuildProxy() {
   recountSystems();
   emit metadataOptionsChanged();
   invalidate();
+  if (m_sortMode == SortMode::Size) {
+    if (auto* games = qobject_cast<UnifiedGameModel*>(sourceModel())) {
+      games->requestAllDiskUsage();
+    }
+  }
   if (hadConsoleCards != hasConsoleCards())
     emit consoleNavigationChanged();
 }
@@ -1163,6 +1195,31 @@ bool LibraryFilterModel::setTags(int row, const QString& tags) {
          games->setTags(mapToSource(index(row, 0)).row(), tags);
 }
 
+QString LibraryFilterModel::gameNote(int row) const {
+  const auto* games = qobject_cast<const UnifiedGameModel*>(sourceModel());
+  return games != nullptr && row >= 0 && row < rowCount()
+             ? games->gameNote(mapToSource(index(row, 0)).row())
+             : QString{};
+}
+
+bool LibraryFilterModel::setGameNote(int row, const QString& note) {
+  auto* games = qobject_cast<UnifiedGameModel*>(sourceModel());
+  return games != nullptr && row >= 0 && row < rowCount() &&
+         games->setGameNote(mapToSource(index(row, 0)).row(), note);
+}
+
+void LibraryFilterModel::requestDiskUsage(int row) {
+  auto* games = qobject_cast<UnifiedGameModel*>(sourceModel());
+  if (games != nullptr && row >= 0 && row < rowCount()) {
+    games->requestDiskUsage(mapToSource(index(row, 0)).row());
+  }
+}
+
+bool LibraryFilterModel::openInstallFolder(const QString& path) const {
+  const auto* games = qobject_cast<const UnifiedGameModel*>(sourceModel());
+  return games != nullptr && games->openInstallFolder(path);
+}
+
 bool LibraryFilterModel::createCollection(const QString& name) {
   auto* games = qobject_cast<UnifiedGameModel*>(sourceModel());
   return games != nullptr && games->createCollection(name);
@@ -1329,6 +1386,17 @@ bool LibraryFilterModel::lessThan(const QModelIndex& left, const QModelIndex& ri
     const qint64 leftPlayed = left.data(GameRoles::LastPlayed).toLongLong();
     const qint64 rightPlayed = right.data(GameRoles::LastPlayed).toLongLong();
     if (leftPlayed != rightPlayed) return leftPlayed > rightPlayed;
+  }
+  if (m_sortMode == SortMode::Size) {
+    const qint64 leftBytes = left.data(GameRoles::InstallBytes).isValid()
+                                 ? left.data(GameRoles::InstallBytes).toLongLong()
+                                 : -1;
+    const qint64 rightBytes = right.data(GameRoles::InstallBytes).isValid()
+                                  ? right.data(GameRoles::InstallBytes).toLongLong()
+                                  : -1;
+    if (leftBytes != rightBytes) {
+      return leftBytes > rightBytes;
+    }
   }
   if (m_sortMode == SortMode::Installed) {
     const bool leftInstalled = gameIsInstalled(left);

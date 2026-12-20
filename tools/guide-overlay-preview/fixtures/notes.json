@@ -1,0 +1,16 @@
+{
+  "clock": "20:15",
+  "battery": {"percent": 82, "charging": false},
+  "game": {
+    "title": "Hollow Knight",
+    "source": "Steam",
+    "session": "1h 12m",
+    "paused": true,
+    "note": "Charm build: Quick Slash + Shaman Stone + Unbreakable Strength.\n\nNext checks:\n- Return to City of Tears with Monarch Wings\n- Check the hidden wall left of Royal Waterways bench\n- Save 1800 Geo for Lantern before Deepnest"
+  },
+  "audio": {
+    "volume": 0.65,
+    "muted": false,
+    "outputs": [{"id": "1", "name": "HDMI Audio", "current": true}]
+  }
+}

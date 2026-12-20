@@ -215,6 +215,16 @@ def main(scales):
     s = press('b')
     expect((s['view'], s['opened']), ('main', True), 'B returns from Achievements to main card')
 
+    # Wave 6: Read-only Notes sub-view navigation & return.
+    s = summon('notes')
+    check('notes' in s['rows'], 'notes row present when game has a note')
+    while s['cursor'] != 'notes':
+        s = press('down')
+    s = press('a')
+    expect(s['view'], 'notes', 'A opens Notes sub-view')
+    s = press('down', 'up', 'b')
+    expect((s['view'], s['cursor'], s['opened']), ('main', 'notes', True), 'B returns from Notes to notes row')
+
     # Wave 4: System Quick Controls sub-view navigation & return.
     s = summon('system')
     check('system' in s['rows'], 'system row present')

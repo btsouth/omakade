@@ -38,6 +38,12 @@ Column {
     width: parent.width
   }
 
+  NotesView {
+    visible: card.g.view === "notes"
+    g: card.g
+    width: parent.width
+  }
+
   SystemView {
     visible: card.g.view === "system"
     g: card.g
@@ -113,10 +119,24 @@ Column {
     }
   }
 
-  // Achievements and System sub-views share one compact row to keep the main card short.
+  // Achievements keeps a full-width row so the unlocked/total count never elides;
+  // Notes and System share one compact row underneath.
+  ActionButton {
+    readonly property var spec: card.g.rowSpec("achievements")
+    visible: card.g.onMain && card.g.showAchievements
+    g: card.g
+    key: "achievements"
+    width: parent.width
+    height: card.g.sized(Style.space(48))
+    icon: spec.icon
+    label: spec.label
+    value: spec.value || ""
+  }
+
   Row {
     id: subviews
-    readonly property var keys: [].concat(card.g.showAchievements ? ["achievements"] : [], card.g.showSystem ? ["system"] : [])
+    readonly property var keys: [].concat(card.g.showNotes ? ["notes"] : [],
+                                          card.g.showSystem ? ["system"] : [])
     visible: card.g.onMain && subviews.keys.length > 0
     width: parent.width
     spacing: card.gap

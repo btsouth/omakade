@@ -1,5 +1,6 @@
 #pragma once
 
+#include "library/DiskUsageScanner.h"
 #include "library/ReviewAvailability.h"
 
 #include <QAbstractListModel>
@@ -82,6 +83,11 @@ public:
   // Keeps one game in the main library even when its system sits behind a console card.
   Q_INVOKABLE bool setPinned(int row, bool pinned);
   Q_INVOKABLE bool setTags(int row, const QString& tags);
+  Q_INVOKABLE QString gameNote(int row) const;
+  Q_INVOKABLE bool setGameNote(int row, const QString& note);
+  Q_INVOKABLE void requestDiskUsage(int row);
+  Q_INVOKABLE void requestAllDiskUsage();
+  Q_INVOKABLE bool openInstallFolder(const QString& path) const;
   Q_INVOKABLE bool createCollection(const QString& name);
   Q_INVOKABLE bool deleteCollection(const QString& name);
   Q_INVOKABLE bool setCollectionMembership(int row, const QString& name, bool included);
@@ -95,6 +101,7 @@ public:
 signals:
   void collectionsChanged();
   void savedFiltersChanged();
+  void diskUsageInvalidated();
 
 private slots:
   void refreshSourceErrors();
@@ -126,6 +133,7 @@ private:
   void loadLinks();
   void loadLaunchActivity();
   void loadOrganization();
+  void loadNotes();
   void loadUserFlags();
   void loadCollections();
   void updateCollectionMembership(const QString& key, const QString& collection, bool included);
@@ -198,6 +206,8 @@ private:
   // This session's last recorded launch of each game, by source and app id.
   QHash<QString, RecordedLaunch> m_recordedLaunches;
   QHash<QString, OrganizationState> m_organizationForGame;
+  QHash<QString, QString> m_notesForGame;
+  DiskUsageScanner m_diskUsage;
   QHash<QString, QVariantMap> m_userFlags;
   QHash<QString, QStringList> m_collectionsForGame;
   QStringList m_collectionNames;

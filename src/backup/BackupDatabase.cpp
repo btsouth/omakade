@@ -33,6 +33,9 @@ const QMap<QString, QString> schemas{
      "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, completion_status TEXT NOT "
      "NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]', pinned INTEGER NOT NULL DEFAULT 0, "
      "PRIMARY KEY(source,runner,app_id)"},
+    {"game_notes",
+     "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, note TEXT NOT NULL "
+     "DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source,runner,app_id)"},
     {"collections", "name TEXT PRIMARY KEY COLLATE NOCASE, created_at INTEGER NOT NULL"},
     {"collection_games",
      "collection_name TEXT NOT NULL, source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT "
@@ -177,7 +180,7 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
     for (auto schema = schemas.begin(); schema != schemas.end(); ++schema)
       if (((schema.key() != "game_metadata" && schema.key() != "play_sessions" &&
             schema.key() != "play_baselines" && schema.key() != "play_queue" &&
-            schema.key() != "launch_tools") ||
+            schema.key() != "launch_tools" && schema.key() != "game_notes") ||
            payload.library.contains(schema.key())) &&
           !query.exec("DELETE FROM " + schema.key()))
         return fail("Could not replace existing personal records.");
@@ -316,11 +319,11 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
   }
   const auto columns = BackupArchive::tableColumns();
   const QStringList order{"automatic_links",   "collections",        "user_game_flags",
-                          "game_organization", "manual_games",       "artwork_overrides",
-                          "launch_activity",   "saved_filters",      "collection_games",
-                          "game_link_members", "launch_preferences", "game_metadata",
-                          "play_sessions",     "play_baselines",     "play_queue",
-                          "launch_tools"};
+                          "game_organization", "game_notes",         "manual_games",
+                          "artwork_overrides", "launch_activity",    "saved_filters",
+                          "collection_games",  "game_link_members",  "launch_preferences",
+                          "game_metadata",     "play_sessions",      "play_baselines",
+                          "play_queue",        "launch_tools"};
   for (const auto& table : order) {
     const auto key = primaryKey(table);
     const auto fields = columns.value(table);

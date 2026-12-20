@@ -9,11 +9,14 @@ Super + Ctrl + G keeps the existing Game Mode behavior.
 
 The panel shows the game's art, session and total time, the clock and any
 controller battery UPower reports. Below that: Resume, optional [Ask](ASK.md)
-("What now?"), Screenshot and Record clip, Achievements (for games with cached
-Steam, RetroAchievements, or Xbox achievements, reporting exact total and
-unlocked counts even above 300 entries), System quick controls (Power profile,
-Night light, and per-output Brightness), sound volume and output, the
-performance readings that are available, and Quit, which asks before it acts.
+("What now?"), Screenshot (indexed for that game's Media gallery in Game
+Details) and Record clip, Achievements (for games with cached Steam,
+RetroAchievements, or Xbox achievements, reporting exact total and unlocked
+counts even above 300 entries), read-only Notes (shown only when you have saved
+a personal note for that game, and never sent to Ask or Discord), System quick
+controls (Power profile, Night light, and per-output Brightness), sound volume
+and output, the performance readings that are available, and Quit, which asks
+before it acts.
 Clip N s appears while [highlights](HIGHLIGHTS.md) are recording the game, and
 Save last N seconds while an outside replay buffer runs. Unknown readings stay
 absent.

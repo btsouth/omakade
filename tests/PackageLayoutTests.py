@@ -88,7 +88,7 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(manifest["entryPoints"], {"overlay": "Guide.qml", "barWidget": "BarWidget.qml"})
         for rel in ("Guide.qml", "BarWidget.qml", "LiveSystem.qml", "guide-files.py",
                     "components/AskBlock.qml", "components/AchievementsView.qml",
-                    "components/SystemView.qml"):
+                    "components/NotesView.qml", "components/SystemView.qml"):
             self.assertTrue((plugin_dir / rel).is_file(), rel)
 
     def test_installed_documentation_links_resolve(self) -> None:

@@ -18,6 +18,7 @@ class SaveBackups final : public QObject {
   Q_PROPERTY(QString message READ message NOTIFY changed)
   Q_PROPERTY(QString backupRoot READ backupRoot CONSTANT)
   Q_PROPERTY(bool recoveryPending READ recoveryPending NOTIFY changed)
+  Q_PROPERTY(bool ludusaviAvailable READ ludusaviAvailable CONSTANT)
 public:
   explicit SaveBackups(QObject* parent = nullptr);
   SaveBackups(QString home, QString config, QString root, std::function<bool()> emulatorRunning,
@@ -25,6 +26,17 @@ public:
   // True when a process name or argv[0] belongs to an emulator whose saves restore must not touch.
   static bool isEmulatorProcess(const QString& comm, const QString& argv0);
   void setEnabled(bool enabled) { m_enabled = enabled; }
+  void setSyncConfig(bool enabled, const QString& folder) {
+    m_syncEnabled = enabled;
+    m_syncFolder = folder;
+  }
+  bool ludusaviAvailable() const;
+  Q_INVOKABLE QVariantMap syncSelected(const QString& title = {}, bool allowSharedContainer = false);
+  Q_INVOKABLE QVariantMap resolveSyncConflict(const QString& title, bool keepLocal,
+                                              bool allowSharedContainer = false);
+  Q_INVOKABLE QVariantList syncConflicts() const;
+  Q_INVOKABLE bool ludusaviBackup(const QString& title, const QString& backupPath = {});
+  Q_INVOKABLE bool ludusaviRestore(const QString& title, const QString& backupPath = {});
   int retention() const { return m_retention; }
   int storageLimitMiB() const { return m_storageLimitMiB; }
   Q_INVOKABLE bool setPolicy(int retention,int storageLimitMiB);
@@ -81,6 +93,8 @@ private:
   std::function<bool()> m_running;
   SaveSetStore m_sets;
   bool m_enabled = true;
+  bool m_syncEnabled = false;
+  QString m_syncFolder;
   int m_revision = 0;
   QVariantList m_versions;
 };

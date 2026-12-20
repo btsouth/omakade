@@ -93,6 +93,22 @@ UnifiedGameModel::UnifiedGameModel(const QString& databasePath, QObject* parent)
   });
   connect(this, &QAbstractItemModel::modelReset, this, [this] { m_reviewIndexDirty = true; });
   connect(this, &QAbstractItemModel::rowsInserted, this, [this] { m_reviewIndexDirty = true; });
+  connect(&m_diskUsage, &DiskUsageScanner::sizesUpdated, this, [this](const QStringList& keys) {
+    QSet<int> affectedRows;
+    for (const QString& key : keys) {
+      const int row = m_unifiedIndexForKey.value(key, -1);
+      if (row >= 0 && row < m_rows.size()) affectedRows.insert(row);
+      const QString group = m_groupForGame.value(key);
+      if (!group.isEmpty()) {
+        const int gRow = m_unifiedIndexForGroup.value(group, -1);
+        if (gRow >= 0 && gRow < m_rows.size()) affectedRows.insert(gRow);
+      }
+    }
+    for (const int row : affectedRows) {
+      emit dataChanged(index(row), index(row),
+                       {GameRoles::InstallBytes, GameRoles::InstallSizeText});
+    }
+  });
   connect(this, &QAbstractItemModel::rowsRemoved, this, [this] { m_reviewIndexDirty = true; });
   m_reviewAvailabilityTimer.setSingleShot(true);
   m_reviewAvailabilityTimer.setInterval(500);
@@ -223,7 +239,10 @@ void UnifiedGameModel::setReviewPlanContext(const QString& rommRoot, bool prefer
 }
 bool UnifiedGameModel::refreshSource(const QString& source) {
   auto* model = m_modelForSource.value(source, nullptr);
-  return model && QMetaObject::invokeMethod(model, "refresh");
+  if (!model) return false;
+  m_diskUsage.invalidate();
+  emit diskUsageInvalidated();
+  return QMetaObject::invokeMethod(model, "refresh");
 }
 QStringList UnifiedGameModel::reviewKeysUnderPath(const QString& path) const {
   QStringList keys;
@@ -525,6 +544,9 @@ QVariant UnifiedGameModel::data(const QModelIndex& index, int role) const {
   case GameRoles::Pinned:
   case GameRoles::ReviewReasons:
   case GameRoles::ReasonDetails:
+  case GameRoles::InstallBytes:
+  case GameRoles::InstallSizeText:
+  case GameRoles::Note:
     break;
   case GameRoles::CoverPath:
   case GameRoles::CustomCover: {
@@ -603,6 +625,24 @@ QVariant UnifiedGameModel::data(const QModelIndex& index, int role) const {
       }
     }
     return QString{};
+  }
+  if (role == GameRoles::Note) {
+    for (const SourceRow& member : members) {
+      const QString note = m_notesForGame.value(gameKey(member));
+      if (!note.isEmpty()) {
+        return note;
+      }
+    }
+    return QString{};
+  }
+  if (role == GameRoles::InstallBytes || role == GameRoles::InstallSizeText) {
+    qint64 bestBytes = -1;
+    for (const SourceRow& member : members) {
+      const qint64 b = m_diskUsage.bytesFor(gameKey(member));
+      if (b > bestBytes) bestBytes = b;
+    }
+    if (role == GameRoles::InstallBytes) return bestBytes;
+    return DiskUsageScanner::formatSize(bestBytes);
   }
   if (role == GameRoles::Tags || role == GameRoles::Collections) {
     QStringList values;
@@ -1364,6 +1404,111 @@ bool UnifiedGameModel::setTags(int row, const QString& tags) {
   return true;
 }
 
+QString UnifiedGameModel::gameNote(int row) const {
+  const SourceRow source = mapRow(row);
+  if (source.model == nullptr) return {};
+  for (const SourceRow& member : groupRows(source)) {
+    const QString note = m_notesForGame.value(gameKey(member));
+    if (!note.isEmpty()) return note;
+  }
+  return {};
+}
+
+bool UnifiedGameModel::setGameNote(int row, const QString& rawNote) {
+  const SourceRow source = mapRow(row);
+  if (source.model == nullptr || !m_database.isOpen()) return false;
+  QString normalized = rawNote;
+  normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+  normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+  if (normalized.size() > PersonalDataRules::kMaxGameNoteLength ||
+      PersonalDataRules::hasDisallowedNoteControlCharacters(normalized)) {
+    return false;
+  }
+  const QString stored = normalized.trimmed().isEmpty() ? QString{} : normalized;
+  if (!m_database.transaction()) return false;
+  QSqlQuery query(m_database);
+  const QVector<SourceRow> members = groupRows(source);
+  const qint64 now = QDateTime::currentSecsSinceEpoch();
+  for (const SourceRow& member : members) {
+    const QModelIndex game = member.model->index(member.row, 0);
+    if (stored.isEmpty()) {
+      query.prepare(QStringLiteral(
+          "DELETE FROM game_notes WHERE source = ? AND runner = ? AND app_id = ?"));
+      query.addBindValue(game.data(GameRoles::Source).toString());
+      query.addBindValue(runnerFor(game));
+      query.addBindValue(game.data(GameRoles::AppId).toString());
+    } else {
+      query.prepare(QStringLiteral(
+          "INSERT INTO game_notes(source, runner, app_id, note, updated_at) VALUES(?, ?, ?, ?, ?) "
+          "ON CONFLICT(source, runner, app_id) DO UPDATE SET note = excluded.note, "
+          "updated_at = excluded.updated_at"));
+      query.addBindValue(game.data(GameRoles::Source).toString());
+      query.addBindValue(runnerFor(game));
+      query.addBindValue(game.data(GameRoles::AppId).toString());
+      query.addBindValue(stored);
+      query.addBindValue(now);
+    }
+    if (!query.exec()) {
+      m_database.rollback();
+      return false;
+    }
+  }
+  if (!m_database.commit()) return false;
+  for (const SourceRow& member : members) {
+    const QString key = gameKey(member);
+    if (stored.isEmpty()) {
+      m_notesForGame.remove(key);
+    } else {
+      m_notesForGame.insert(key, stored);
+    }
+  }
+  emit dataChanged(index(row), index(row), {GameRoles::Note});
+  return true;
+}
+
+void UnifiedGameModel::requestDiskUsage(int row) {
+  const SourceRow source = mapRow(row);
+  if (source.model == nullptr) return;
+  QVector<DiskUsageScanner::Request> requests;
+  for (const SourceRow& member : groupRows(source)) {
+    const QModelIndex game = member.model->index(member.row, 0);
+    if (game.data(GameRoles::IsPortal).toBool()) continue;
+    const QString key = gameKey(member);
+    const QString overridePath = m_launchSetups.value(key).value(QStringLiteral("path")).toString();
+    const QString installPath =
+        !overridePath.isEmpty() ? overridePath : game.data(GameRoles::InstallPath).toString();
+    requests.append({key, game.data(GameRoles::Source).toString(),
+                     game.data(GameRoles::AppId).toString(), installPath,
+                     game.data(GameRoles::LaunchTarget).toString()});
+  }
+  if (!requests.isEmpty()) m_diskUsage.request(requests);
+}
+
+void UnifiedGameModel::requestAllDiskUsage() {
+  QVector<DiskUsageScanner::Request> requests;
+  requests.reserve(m_rows.size());
+  for (const SourceRow& row : m_rows) {
+    if (!row.model) continue;
+    const QModelIndex game = row.model->index(row.row, 0);
+    if (game.data(GameRoles::IsPortal).toBool()) continue;
+    const QVariant installed = game.data(GameRoles::Installed);
+    if (installed.isValid() && !installed.toBool()) continue;
+    const QString key = gameKey(row);
+    const QString overridePath = m_launchSetups.value(key).value(QStringLiteral("path")).toString();
+    const QString installPath =
+        !overridePath.isEmpty() ? overridePath : game.data(GameRoles::InstallPath).toString();
+    if (installPath.isEmpty() && game.data(GameRoles::LaunchTarget).toString().isEmpty()) continue;
+    requests.append({key, game.data(GameRoles::Source).toString(),
+                     game.data(GameRoles::AppId).toString(), installPath,
+                     game.data(GameRoles::LaunchTarget).toString()});
+  }
+  if (!requests.isEmpty()) m_diskUsage.request(requests);
+}
+
+bool UnifiedGameModel::openInstallFolder(const QString& path) const {
+  return m_diskUsage.openInstallFolder(path);
+}
+
 bool UnifiedGameModel::createCollection(const QString& name) {
   const QString normalized = normalizedCollectionName(name);
   if (normalized.isEmpty() || !m_database.isOpen()) {
@@ -1957,6 +2102,12 @@ bool UnifiedGameModel::openArtworkDatabase(const QString& path) {
           "linked_at INTEGER NOT NULL)"))) {
     return false;
   }
+  if (!query.exec(QStringLiteral(
+          "CREATE TABLE IF NOT EXISTS game_notes (source TEXT NOT NULL, runner TEXT NOT NULL, "
+          "app_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL "
+          "DEFAULT 0, PRIMARY KEY(source, runner, app_id))"))) {
+    return false;
+  }
   QSet<QString> artworkColumns;
   if (!query.exec(QStringLiteral("PRAGMA table_info(artwork_overrides)"))) return false;
   while (query.next()) artworkColumns.insert(query.value(1).toString());
@@ -1970,6 +2121,7 @@ bool UnifiedGameModel::openArtworkDatabase(const QString& path) {
   loadLinks();
   loadLaunchActivity();
   loadOrganization();
+  loadNotes();
   loadUserFlags();
   loadCollections();
   return true;
@@ -2053,6 +2205,22 @@ void UnifiedGameModel::loadOrganization() {
     m_organizationForGame.insert(key, {.status = normalizedStatus(query.value(3).toString()),
                                        .tags = tags,
                                        .pinned = query.value(5).toBool()});
+  }
+}
+
+void UnifiedGameModel::loadNotes() {
+  m_notesForGame.clear();
+  QSqlQuery query(m_database);
+  if (!query.exec(QStringLiteral(
+          "SELECT source, runner, app_id, note FROM game_notes"))) {
+    return;
+  }
+  while (query.next()) {
+    const QString note = query.value(3).toString();
+    if (note.isEmpty()) continue;
+    const QString key = query.value(0).toString() + QChar::Null + query.value(1).toString() +
+                        QChar::Null + query.value(2).toString();
+    m_notesForGame.insert(key, note);
   }
 }
 

@@ -341,6 +341,33 @@ QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& pa
   return achievementSnapshot(appId, path).items;
 }
 
+QString InGameGuide::gameNoteFor(const QString& source, const QString& appId, const QString& path) {
+  if (appId.isEmpty() || path.isEmpty() || !QFileInfo::exists(path)) return {};
+  const auto connection = QStringLiteral("omakade-guide-note-") + QUuid::createUuid().toString();
+  const auto cleanup = qScopeGuard([connection] { QSqlDatabase::removeDatabase(connection); });
+  {
+    auto database = QSqlDatabase::contains(connection)
+                        ? QSqlDatabase::database(connection, false)
+                        : QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connection);
+    database.setDatabaseName(path);
+    database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=200"));
+    if (!database.isOpen() && !database.open()) return {};
+    QSqlQuery query(database);
+    if (!source.isEmpty()) {
+      query.prepare(QStringLiteral(
+          "SELECT note FROM game_notes WHERE source = ? AND app_id = ? AND note != '' LIMIT 1"));
+      query.addBindValue(source);
+      query.addBindValue(appId);
+      if (query.exec() && query.next()) return query.value(0).toString();
+    }
+    query.prepare(QStringLiteral(
+        "SELECT note FROM game_notes WHERE app_id = ? AND note != '' LIMIT 1"));
+    query.addBindValue(appId);
+    if (query.exec() && query.next()) return query.value(0).toString();
+  }
+  return {};
+}
+
 // Where the running game's achievements are cached: Steam by app ID, RetroAchievements by
 // the library's game ID, and Xbox under the key XodusAchievementsService writes.
 static QString achievementKey(const QString& source, const QVariantMap& metadata) {
@@ -370,30 +397,42 @@ void InGameGuide::invalidateAchievements() {
 
 void InGameGuide::cacheAchievements() {
   const auto id = achievementKey(m_session.value("source").toString(), m_metadata);
+  const auto source = m_session.value("source").toString();
+  const auto noteAppId = m_metadata.value("appId").toString().isEmpty()
+                             ? m_session.value("path").toString()
+                             : m_metadata.value("appId").toString();
+  const auto noteKey = source + QChar::Null + noteAppId;
   const auto stamp = achievementDatabaseStamp(m_achievementDatabase);
-  if (id == m_achievementKey && stamp == m_achievementStamp) return;
-  const bool gameChanged = id != m_achievementKey;
+  if (id == m_achievementKey && noteKey == m_noteKey && stamp == m_achievementStamp) return;
+  const bool gameChanged = id != m_achievementKey || noteKey != m_noteKey;
   m_achievementKey = id;
+  m_noteKey = noteKey;
   m_achievementStamp = stamp;
   if (gameChanged) {
     m_achievements = {};
     m_achievementsTotal = 0;
     m_achievementsUnlocked = 0;
+    m_note.clear();
   }
-  if (id.isEmpty()) return;
-  auto* watcher = new QFutureWatcher<AchievementSnapshot>(this);
-  connect(watcher, &QFutureWatcher<AchievementSnapshot>::finished, this, [this, watcher, id] {
-    if (id == m_achievementKey) {
+  if (id.isEmpty() && noteAppId.isEmpty()) return;
+  struct GuideDbSnap {
+    AchievementSnapshot achievements;
+    QString note;
+  };
+  auto* watcher = new QFutureWatcher<GuideDbSnap>(this);
+  connect(watcher, &QFutureWatcher<GuideDbSnap>::finished, this, [this, watcher, id, noteKey] {
+    if (id == m_achievementKey && noteKey == m_noteKey) {
       const auto snap = watcher->result();
-      m_achievements = snap.items;
-      m_achievementsTotal = snap.total;
-      m_achievementsUnlocked = snap.unlocked;
+      m_achievements = snap.achievements.items;
+      m_achievementsTotal = snap.achievements.total;
+      m_achievementsUnlocked = snap.achievements.unlocked;
+      m_note = snap.note;
       if (m_opened) send({{"type", "update"}, {"payload", payload()}});
     }
     watcher->deleteLater();
   });
-  watcher->setFuture(QtConcurrent::run([id, path = m_achievementDatabase] {
-    return achievementSnapshot(id, path);
+  watcher->setFuture(QtConcurrent::run([id, source, noteAppId, path = m_achievementDatabase] {
+    return GuideDbSnap{achievementSnapshot(id, path), gameNoteFor(source, noteAppId, path)};
   }));
 }
 
@@ -411,6 +450,8 @@ QJsonObject InGameGuide::payload() const {
     game.insert("forceReady", m_forceReady);
     // How to reach RetroArch's own menu now that Home opens the guide.
     if (!m_retroArchCombo.isEmpty()) game.insert("retroarchMenu", m_retroArchCombo);
+    // Read-only personal note for display inside the guide card only (never sent to Ask/Discord).
+    if (!m_note.isEmpty()) game.insert("note", m_note);
     const auto items = m_achievements;
     if (!items.isEmpty() || m_achievementsTotal > 0) {
       auto achievements = game.value("achievements").toObject();
@@ -680,6 +721,9 @@ void InGameGuide::message(const QJsonObject& data) {
     }
   } else if (action == "save-highlight" && m_opened && !m_session.isEmpty() && !m_highlights.isEmpty()) {
     emit highlightRequested(summonElapsedMs());
+  } else if (action == "screenshot-saved" && !m_session.isEmpty()) {
+    const QString path = data.value("value").toObject().value("path").toString();
+    if (!path.isEmpty()) emit screenshotSaved(path, m_session, m_metadata);
   } else if (action == "ask") {
     const auto request = data.value("value").toObject();
     const QString image = request.value("image").toString();
@@ -872,7 +916,7 @@ void InGameGuide::poll() {
     }
     if (!m_session.isEmpty() && m_quitSession.isEmpty() && !sessionLive(m_session)) {
       stopGuard(); m_session.clear(); m_metadata.clear(); m_window = {}; m_achievements = {};
-      m_achievementsTotal = 0; m_achievementsUnlocked = 0;
+      m_achievementsTotal = 0; m_achievementsUnlocked = 0; m_note.clear(); m_noteKey.clear();
       emit gameExited();
     } else if (!m_session.isEmpty()) {
       cacheAchievements();

@@ -19,11 +19,13 @@ ActionMenu {
         property bool pendingDelete: false
         property string pendingLabel: ""
         property bool pendingKeep: false
+        property bool syncConflict: false
         onClosed: {
             pendingVersion = ""
             pendingDelete = false
             pendingLabel = ""
             pendingKeep = false
+            syncConflict = false
         }
         Text {
             textFormat: Text.PlainText
@@ -150,6 +152,67 @@ ActionMenu {
             text: "BACK UP NOW"
             onClicked: {
                 SaveBackups.snapshotSelected()
+                saveBackupsMenu.doneControl.forceActiveFocus()
+            }
+        }
+        MenuAction {
+            objectName: saveBackupsMenu.namePrefix + "syncSavesNow"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.pendingVersion === "" && !saveBackupsMenu.pendingKeep
+                     && !saveBackupsMenu.syncConflict
+                     && typeof Preferences !== "undefined" && Preferences.saveSyncEnabled
+                     && Preferences.saveSyncFolder !== ""
+                     && typeof SaveBackups !== "undefined" && SaveBackups.canSnapshot
+            text: "SYNC SAVES NOW"
+            onClicked: {
+                const res = SaveBackups.syncSelected(saveBackupsMenu.gameTitle, false)
+                saveBackupsMenu.syncConflict = res.status === "conflict"
+                saveBackupsMenu.doneControl.forceActiveFocus()
+            }
+        }
+        MenuAction {
+            objectName: saveBackupsMenu.namePrefix + "syncKeepLocal"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.syncConflict
+            text: "CONFLICT: KEEP LOCAL (PUSH)"
+            onClicked: {
+                const res = SaveBackups.resolveSyncConflict(saveBackupsMenu.gameTitle, true, false)
+                if (res.status !== "conflict") saveBackupsMenu.syncConflict = false
+                saveBackupsMenu.doneControl.forceActiveFocus()
+            }
+        }
+        MenuAction {
+            objectName: saveBackupsMenu.namePrefix + "syncKeepRemote"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.syncConflict
+            text: "CONFLICT: KEEP REMOTE (PULL)"
+            onClicked: {
+                const res = SaveBackups.resolveSyncConflict(saveBackupsMenu.gameTitle, false, false)
+                if (res.status !== "conflict") saveBackupsMenu.syncConflict = false
+                saveBackupsMenu.doneControl.forceActiveFocus()
+            }
+        }
+        MenuAction {
+            objectName: saveBackupsMenu.namePrefix + "ludusaviBackup"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.pendingVersion === "" && !saveBackupsMenu.pendingKeep
+                     && typeof SaveBackups !== "undefined" && SaveBackups.ludusaviAvailable
+                     && saveBackupsMenu.gameTitle.length > 0
+            text: "BACK UP PC SAVES (LUDUSAVI)"
+            onClicked: {
+                SaveBackups.ludusaviBackup(saveBackupsMenu.gameTitle)
+                saveBackupsMenu.doneControl.forceActiveFocus()
+            }
+        }
+        MenuAction {
+            objectName: saveBackupsMenu.namePrefix + "ludusaviRestore"
+            Layout.fillWidth: true
+            visible: saveBackupsMenu.pendingVersion === "" && !saveBackupsMenu.pendingKeep
+                     && typeof SaveBackups !== "undefined" && SaveBackups.ludusaviAvailable
+                     && saveBackupsMenu.gameTitle.length > 0
+            text: "RESTORE PC SAVES (LUDUSAVI)"
+            onClicked: {
+                SaveBackups.ludusaviRestore(saveBackupsMenu.gameTitle)
                 saveBackupsMenu.doneControl.forceActiveFocus()
             }
         }
