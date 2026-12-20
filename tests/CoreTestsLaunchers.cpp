@@ -2843,11 +2843,14 @@ void CoreTests::wave5OmarchyAndLinuxSources() {
     QVERIFY(WindowSession::isWindowSessionSource(QStringLiteral("Xbox Cloud Gaming")));
     QVERIFY(WindowSession::matchesClass(QStringLiteral("chrome-www.xbox.com__en-US_play-Default"),
                                         QStringLiteral("Xbox Cloud Gaming")));
+    QVERIFY(!WindowSession::matchesClass(QStringLiteral("chrome-www.xbox.com__en-US_games-Default"),
+                                         QStringLiteral("Xbox Cloud Gaming")));
     QVERIFY(!WindowSession::matchesClass(QStringLiteral("chrome-127.0.0.1__game-vibes-Default"),
                                          QStringLiteral("Xbox Cloud Gaming")));
-    // Simultaneous web apps keep separate window addresses.
+    // Simultaneous web apps (and non-game Xbox store web apps) keep separate window addresses.
     const QJsonArray clients{
         QJsonObject{{"address", "0x111"}, {"mapped", true}, {"class", "chrome-127.0.0.1__game-vibes-Default"}},
+        QJsonObject{{"address", "0x155"}, {"mapped", true}, {"class", "chrome-www.xbox.com__en-US_games-Default"}},
         QJsonObject{{"address", "0x222"}, {"mapped", true}, {"class", "chrome-www.xbox.com__en-US_play-Default"}},
     };
     QCOMPARE(WindowSession::find(clients, QStringLiteral("Game Vibes")).value("address").toString(),
@@ -2944,6 +2947,32 @@ void CoreTests::wave5OmarchyAndLinuxSources() {
     QCOMPARE(sv.games.size(), 1);
     QCOMPARE(sv.games.first().title, QStringLiteral("The Secret of Monkey Island"));
     QCOMPARE(sv.games.first().arguments, QStringList{QStringLiteral("monkey-vga")});
+
+    // ScummVM idle launcher must NOT match a single cached ScummVM game; target ID must match.
+    const LauncherInstalls::Record scummRec{
+        .source = QStringLiteral("ScummVM"),
+        .sessionKey = QStringLiteral("monkey-vga"),
+        .title = QStringLiteral("The Secret of Monkey Island"),
+        .installPath = QStringLiteral("/games/scummvm/mi1"),
+        .executablePath = QStringLiteral("/usr/bin/scummvm"),
+        .extraExecutables = {},
+        .launchArguments = {QStringLiteral("monkey-vga")},
+        .winePrefix = {},
+    };
+    ProcessSnapshot idleScumm;
+    idleScumm.pid = 7001;
+    idleScumm.procStart = 100;
+    idleScumm.comm = QStringLiteral("scummvm");
+    idleScumm.exePath = QStringLiteral("/usr/bin/scummvm");
+    idleScumm.arguments = {QStringLiteral("/usr/bin/scummvm")};
+    QVERIFY(LauncherInstalls::matchProcesses({idleScumm}, {scummRec}).isEmpty());
+
+    ProcessSnapshot activeScumm = idleScumm;
+    activeScumm.pid = 7002;
+    activeScumm.arguments = {QStringLiteral("/usr/bin/scummvm"), QStringLiteral("monkey-vga")};
+    const auto scummMatches = LauncherInstalls::matchProcesses({activeScumm}, {scummRec});
+    QCOMPARE(scummMatches.size(), 1);
+    QCOMPARE(scummMatches.first().gamePath, QStringLiteral("monkey-vga"));
 
     const ConsoleDefinition* n3ds = ConsoleCatalog::find(QStringLiteral("3DS"));
     QVERIFY(n3ds != nullptr);

@@ -530,6 +530,9 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
     {
       QVector<const Record*> hits;
       for (const Prepared& item : prepared) {
+        // ScummVM requires matching the explicit target ID argument in step 2 so the idle
+        // launcher or another target never claims a single cached ScummVM game.
+        if (item.record->source == QLatin1String("ScummVM")) continue;
         bool matched = false;
         for (const QString& candidateExe : item.canonicalExes) {
           if (exeCounts.value(candidateExe) != 1) continue;

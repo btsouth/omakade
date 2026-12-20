@@ -163,7 +163,9 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
                                                  {"picodrive_libretro", "PicoDrive"},
                                                  {"pcsx_rearmed_libretro", "PCSX-ReARMed"},
                                                  {"swanstation_libretro", "SwanStation"},
-                                                 {"flycast_libretro", "Flycast"}};
+                                                 {"flycast_libretro", "Flycast"},
+                                                 {"azahar_libretro", "Azahar"},
+                                                 {"citra_libretro", "Citra"}};
     const QString name = names.value(core);
     if (name.isEmpty()) {
       l.error = "This RetroArch core has no verified save layout.";
@@ -244,6 +246,13 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
       }
       l.shared = true;
       l.description = "Dreamcast VMUs (including shared cards)";
+    }
+    if (core == "azahar_libretro" || core == "citra_libretro") {
+      l.files.clear();
+      l.relocationFiles.clear();
+      l.trees << folder + '/' + name + "/sdmc";
+      l.shared = true;
+      l.description = name + " 3DS SDMC save bank (all titles)";
     }
   } else if (source == "PCSX2") {
     sandbox("net.pcsx2.PCSX2");
@@ -690,6 +699,28 @@ SaveLayout resolveSaveLayout(const QJsonObject& c, const QString& home, const QS
       }
       l.patterns = {"*vmu_save_*.bin"};
       l.shared = true;
+    } else if (source == "azahar" || source == "azahar-qt" || source == "citra" ||
+               source == "citra-qt") {
+      const QString root =
+          data + (source.startsWith("azahar") ? "/azahar-emu/sdmc" : "/citra-emu/sdmc");
+      l.trees << root;
+      l.shared = true;
+      l.description = "3DS SDMC save bank (all titles)";
+    } else if (source == "xemu") {
+      QString hdd = data + "/xemu/xemu/xbox_hdd.qcow2";
+      const QString toml = text(data + "/xemu/xemu/xemu.toml");
+      const auto match =
+          QRegularExpression(QStringLiteral("(?:^|\\n)\\s*hdd_path\\s*=\\s*(?:'([^']+)'|\"([^\"]+)\")"))
+              .match(toml);
+      if (match.hasMatch()) {
+        const QString configured =
+            !match.captured(1).isEmpty() ? match.captured(1) : match.captured(2);
+        const QString resolved = expand(configured, home, data + "/xemu/xemu");
+        if (!resolved.isEmpty()) hdd = resolved;
+      }
+      l.files << hdd;
+      l.shared = true;
+      l.description = "xemu Xbox hard-disk image (all titles)";
     } else {
       l.error = "This emulator has no verified save layout.";
       return l;

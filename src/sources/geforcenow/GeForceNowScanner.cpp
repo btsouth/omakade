@@ -50,6 +50,7 @@ LauncherScanResult GeForceNowScanner::scan(const Options& options) {
     rec.coverPath = findIcon(exportDir);
     rec.executable = options.flatpakExecutable;
     rec.arguments = {QStringLiteral("run"), QString::fromLatin1(kAppId)};
+    rec.directory = QDir::homePath();
     rec.desktopEntry = info.canonicalFilePath();
     rec.flatpak = true;
     result.games.append(std::move(rec));

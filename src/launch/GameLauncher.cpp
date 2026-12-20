@@ -754,8 +754,12 @@ bool GameLauncher::launchWindowSession(const QString& source, const QString& id,
   if (source == QLatin1String("Game Vibes")) {
     validSourceArgs = validBase && arguments == QStringList{id} && GameVibesScanner::validName(id);
   } else if (source == QLatin1String("Xbox Cloud Gaming")) {
-    validSourceArgs =
-        validBase && arguments.size() == 1 && XboxCloudScanner::isAllowedUrl(arguments.first());
+    if (validBase && arguments.size() == 1) {
+      const QString& arg = arguments.first();
+      validSourceArgs = XboxCloudScanner::isAllowedUrl(arg) ||
+                        (arg.startsWith(QStringLiteral("--app=")) &&
+                         XboxCloudScanner::isAllowedUrl(arg.mid(6)));
+    }
   }
   if (!validSourceArgs) {
     setError(QStringLiteral("%1, or this entry, is missing or invalid. Rescan %1 in Settings.")

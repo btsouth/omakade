@@ -81,7 +81,7 @@ LauncherGameRecord decoded(const QByteArray& json) {
 }
 
 QString historyKeyFor(const QString& source, const LauncherGameRecord& record) {
-  if (source == QLatin1String("Kyty")) return record.path;
+  if (source == QLatin1String("Kyty") || source == QLatin1String("Epic Games")) return record.path;
   return record.gameId;
 }
 } // namespace

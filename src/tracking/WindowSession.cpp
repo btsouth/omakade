@@ -21,7 +21,7 @@ struct SourceSpec {
 const SourceSpec* specFor(const QString& source) {
   static constexpr SourceSpec kSpecs[] = {
       {"Game Vibes", "^[a-z0-9-]+-127\\.0\\.0\\.1__game-vibes-.+$"},
-      {"Xbox Cloud Gaming", "^[a-z0-9-]+-www\\.xbox\\.com__.*$"},
+      {"Xbox Cloud Gaming", "^[a-z0-9-]+-www\\.xbox\\.com__([a-z]{2}-[a-z]{2}_)?play([_-].*)?$"},
   };
   for (const auto& spec : kSpecs) {
     if (source == QLatin1String(spec.source)) return &spec;

@@ -93,6 +93,7 @@ LauncherScanResult XboxCloudScanner::scan(const Options& options) {
     }
 
     QString targetUrl;
+    bool desktopUsedAppFlag = false;
     for (const QString& arg : execArgs) {
       if (isAllowedUrl(arg)) {
         targetUrl = arg.trimmed();
@@ -102,6 +103,7 @@ LauncherScanResult XboxCloudScanner::scan(const Options& options) {
         const QString candidate = arg.mid(6);
         if (isAllowedUrl(candidate)) {
           targetUrl = candidate.trimmed();
+          desktopUsedAppFlag = true;
           break;
         }
       }
@@ -113,9 +115,23 @@ LauncherScanResult XboxCloudScanner::scan(const Options& options) {
       continue;
     }
 
-    const QString launcher = !options.webappLauncher.isEmpty() ? options.webappLauncher
-                                                               : execProgram;
-    if (launcher.isEmpty()) continue;
+    QString launcher;
+    QStringList launchArgs;
+    if (!options.webappLauncher.isEmpty()) {
+      launcher = options.webappLauncher;
+      launchArgs = {targetUrl};
+    } else if (!execProgram.isEmpty() &&
+               (QFileInfo(execProgram).fileName() == QLatin1String("omarchy-launch-webapp") ||
+                desktopUsedAppFlag)) {
+      launcher = execProgram;
+      launchArgs = desktopUsedAppFlag ? QStringList{QStringLiteral("--app=") + targetUrl}
+                                      : QStringList{targetUrl};
+    } else {
+      result.warnings.append(
+          QStringLiteral("Skipped Xbox Cloud Gaming desktop entry without app-mode launcher: %1")
+              .arg(desktopPath));
+      continue;
+    }
 
     result.roots.append(QDir::cleanPath(dir));
     LauncherGameRecord rec;
@@ -125,7 +141,7 @@ LauncherScanResult XboxCloudScanner::scan(const Options& options) {
     rec.path = info.canonicalFilePath();
     rec.coverPath = iconPath(iconRaw);
     rec.executable = launcher;
-    rec.arguments = {targetUrl};
+    rec.arguments = launchArgs;
     rec.directory = QDir::homePath();
     rec.desktopEntry = info.canonicalFilePath();
     result.games.append(std::move(rec));
