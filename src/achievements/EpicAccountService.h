@@ -60,8 +60,11 @@ public:
   // Cached rows are kept under this key so an Epic app name cannot meet a Steam app ID.
   [[nodiscard]] static QString cacheKey(const QString& appName);
 
-  // Exchanges the code Epic's page shows after sign-in for tokens.
+  // Exchanges the code Epic's page shows after sign-in for tokens. The whole page can be
+  // pasted: the code is picked out of it.
   Q_INVOKABLE void signIn(QString pastedCode);
+  // The same, with the page the player copied from Epic's website.
+  Q_INVOKABLE void signInFromClipboard();
   // Ends the session at Epic when it can, and deletes the stored sign-in and every cached
   // Epic achievement.
   Q_INVOKABLE void signOut();

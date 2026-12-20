@@ -4,9 +4,10 @@
 
 - Games from Epic's Linux launcher show their Epic achievements on the game page, the
   library card, the in-game guide and Stats. Sign in to Epic once in Settings →
-  Connections → Epic Games Achievements: Epic's website shows a code to paste back, and
-  Omakade keeps the sign-in in Secret Service and refreshes it on its own. Sign Out of Epic
-  deletes it with the cached Epic achievements. This uses Epic's unofficial endpoints, the
+  Connections → Epic Games Achievements: copy the page Epic's website shows after
+  sign-in and select Sign In With Copied Page. Omakade keeps the sign-in in Secret Service
+  and refreshes it on its own. Sign Out of Epic deletes it with the cached Epic
+  achievements. This uses Epic's unofficial endpoints, the
   same ones Legendary and Heroic use, so a change at Epic can stop the list refreshing;
   the cached one stays.
 

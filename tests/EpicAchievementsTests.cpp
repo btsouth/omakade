@@ -547,6 +547,11 @@ private slots:
     service.signIn(QStringLiteral("nothing to see"));
     QCOMPARE(service.state(), QStringLiteral("invalid-key"));
     QVERIFY(network.sent.isEmpty());
+    // With no clipboard, or nothing usable on it, the copied-page sign-in asks again.
+    service.signInFromClipboard();
+    QCOMPARE(service.state(), QStringLiteral("invalid-key"));
+    QVERIFY(service.statusText().contains(QStringLiteral("Ctrl+A")));
+    QVERIFY(network.sent.isEmpty());
 
     network.token = {fixture("token-invalid-grant.json"), 400};
     service.signIn(QStringLiteral("0123456789abcdef0123456789abcdef"));

@@ -433,9 +433,12 @@ Achievements appear on a game's details page, on its card and in the
   progress for the matched game. Disc-based systems are not matched yet.
 - **Epic** achievements for games from Epic's Linux launcher come from your Epic
   account. Open **Settings → Connections → Epic Games Achievements**, select **Open Epic
-  Sign-In**, sign in on Epic's website, and paste the `authorizationCode` value the page
-  shows into the field, then select **Sign In**. The code works once and only for a few
-  minutes. Omakade keeps the sign-in in Secret Service and refreshes it on its own; it
+  Sign-In**, and sign in on Epic's website. The page then shows a block of text: select
+  all of it with Ctrl+A, copy it with Ctrl+C, and select **Sign In With Copied Page**.
+  Copy the whole page; you don't need to find the code in it. Pasting the whole page into
+  the field below and selecting **Sign In** works too. The code in the page works once and
+  only for a few minutes, so sign in right after copying. Omakade clears the clipboard once
+  it has read the code. Omakade keeps the sign-in in Secret Service and refreshes it on its own; it
   never reads the Epic launcher's own sign-in. **Sign Out of Epic** deletes the stored
   sign-in and the cached Epic achievements. This uses Epic's unofficial endpoints, the
   same ones Legendary and Heroic use, so it can stop working if Epic changes them. Many

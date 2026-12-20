@@ -355,7 +355,9 @@ in your Epic account.
 
 Open Epic Sign-In opens Epic's login page in your browser
 (`www.epicgames.com/id/login`). You sign in on Epic's website; Omakade never sees your
-password. Epic then shows an authorization code, which you paste into Omakade. Omakade
+password. Epic then shows a page with an authorization code. You copy the page, and Sign
+In With Copied Page reads it from the clipboard once, when you select it, and clears the
+clipboard afterwards; you can paste the page into the field instead. Omakade
 sends that code once to Epic's account service
 (`account-public-service-prod03.ol.epicgames.com`) with the public client ID of Epic's
 own launcher, the one Legendary and Heroic use, and receives an access token, a refresh

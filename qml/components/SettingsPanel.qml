@@ -1583,17 +1583,37 @@ import "Counts.js" as Counts
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: "Shows achievements for games from Epic's Linux launcher. Select Open Epic Sign-In, sign in on Epic's website, then paste the authorizationCode the page shows. Omakade keeps the sign-in in Secret Service and never reads the Epic launcher's own. This uses the same unofficial Epic endpoints as Legendary and Heroic, so it can stop working if Epic changes them."
+                    text: "Shows achievements for games from Epic's Linux launcher. Select Open Epic Sign-In and sign in on Epic's website. The page then shows a block of text: select all of it with Ctrl+A, copy it with Ctrl+C, and select Sign In With Copied Page. You don't need to find the code in it. Omakade keeps the sign-in in Secret Service and never reads the Epic launcher's own. This uses the same unofficial Epic endpoints as Legendary and Heroic, so it can stop working if Epic changes them."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
                     wrapMode: Text.Wrap
                 }
-                GlassButton {
-                    compact: true
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 10
                     visible: epicConnection.epic !== null && !epicConnection.epic.hasApiKey
-                    text: "OPEN EPIC SIGN-IN"
-                    onClicked: Qt.openUrlExternally(EpicAchievements.loginUrl)
+                    GlassButton {
+                        compact: true
+                        text: "OPEN EPIC SIGN-IN"
+                        onClicked: Qt.openUrlExternally(EpicAchievements.loginUrl)
+                    }
+                    GlassButton {
+                        objectName: "epicClipboardSignIn"
+                        compact: true
+                        enabled: epicConnection.epic !== null && !epicConnection.epic.busy
+                        text: "SIGN IN WITH COPIED PAGE"
+                        onClicked: EpicAchievements.signInFromClipboard()
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    visible: epicConnection.epic !== null && !epicConnection.epic.hasApiKey
+                    text: "Or paste the whole page here:"
+                    color: Theme.mutedText
+                    font.family: Theme.fontFamily
+                    font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
+                    wrapMode: Text.Wrap
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -1603,15 +1623,15 @@ import "Counts.js" as Counts
                         id: epicCodeField
                         property bool controllerNavigation: host.couchMode || (Controller !== null && Controller.driving)
                         Layout.fillWidth: true
-                        placeholderText: "Epic authorization code"
-                        Accessible.name: "Epic authorization code"
+                        placeholderText: "Page Epic shows after sign-in"
+                        Accessible.name: "Page Epic shows after sign-in"
                         color: Theme.foreground
                         placeholderTextColor: Theme.mutedText
                         echoMode: TextInput.Password
                         font.family: Theme.fontFamily
 
                         function acceptInput(event) {
-                            host.handleCouchTextEntry(event, epicCodeField, "EPIC AUTHORIZATION CODE", true,
+                            host.handleCouchTextEntry(event, epicCodeField, "PAGE EPIC SHOWS AFTER SIGN-IN", true,
                                                       epicCodeField.placeholderText)
                         }
                         function controllerAccept() { acceptInput({ modifiers: Qt.NoModifier, accepted: false }) }

@@ -3,7 +3,9 @@
 #include "app/AppSettings.h"
 #include "tracking/EpicGames.h"
 
+#include <QClipboard>
 #include <QDateTime>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMutexLocker>
@@ -171,7 +173,8 @@ void EpicAccountService::signIn(QString pastedCode) {
   pastedCode.fill(QChar::Null);
   if (code.isEmpty()) {
     setStatus(QStringLiteral("invalid-key"),
-              QStringLiteral("Paste the authorizationCode value from Epic's page."));
+              QStringLiteral("That text has no Epic sign-in code. Copy the whole page Epic "
+                             "shows after you sign in, then try again."));
     return;
   }
   setBusy(true);
@@ -184,6 +187,25 @@ void EpicAccountService::signIn(QString pastedCode) {
   code.fill(QChar::Null);
   send(request, body, RequestKind::SignIn);
   body.fill('\0');
+}
+
+void EpicAccountService::signInFromClipboard() {
+  if (reportBusy()) return;
+  // Without a GUI application, as in tests, there is no clipboard to read.
+  QClipboard* clipboard = qobject_cast<QGuiApplication*>(QCoreApplication::instance()) != nullptr
+                              ? QGuiApplication::clipboard()
+                              : nullptr;
+  QString copied = clipboard != nullptr ? clipboard->text() : QString{};
+  if (EpicAchievementApi::authorizationCode(copied).isEmpty()) {
+    copied.fill(QChar::Null);
+    setStatus(QStringLiteral("invalid-key"),
+              QStringLiteral("The copied text has no Epic sign-in code. On Epic's page, select "
+                             "everything with Ctrl+A, copy it with Ctrl+C, then try again."));
+    return;
+  }
+  // The code is a one-time credential for the account, so it does not stay on the clipboard.
+  if (clipboard->text() == copied) clipboard->clear();
+  signIn(std::move(copied));
 }
 
 void EpicAccountService::finishSignIn(EpicApiState state, const QByteArray& body) {
