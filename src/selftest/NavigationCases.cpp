@@ -460,6 +460,7 @@ void driveCouchNavigation(QQuickWindow* quickWindow, QGuiApplication& applicatio
       }
       regressionLibrary->setProperty("mode", 0);
       regressionLibrary->setProperty("sourceFilter", QString{});
+      regressionLibrary->setProperty("sortMode", 0);
       auto* filters = quickWindow->findChild<QQuickItem*>(QStringLiteral("couchFiltersButton"));
       if (!filters) { fail(QStringLiteral("Missing couch Filters control")); return; }
       // A filter only the panel shows has to be stated on the bar, and CLEAR FILTERS and

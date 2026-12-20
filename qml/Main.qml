@@ -4766,34 +4766,46 @@ ApplicationWindow {
         // Re-resolve the open game by identity so detail actions (notes, artwork, launch) never
         // land on whichever game now occupies the old row index.
         target: Library
+        function syncSelectedRow() {
+            if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
+                return
+            }
+            const src = root.selectedGame.source || ""
+            const runner = root.selectedGame.runner || ""
+            const appId = root.selectedGame.appId || ""
+            const moved = Library.indexOf(src, runner, appId)
+            if (moved >= 0 && moved !== root.selectedIndex) {
+                root.selectedIndex = moved
+                const updated = Library.get(moved)
+                root.selectedGame = updated
+                root.selectedInstallations = Library.installations(moved)
+                root.selectedInstallation = root.preferredInstallation(root.selectedInstallations, updated)
+            }
+        }
         function onDataChanged(topLeft, bottomRight) {
             if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
                 return
             }
-            const current = root.selectedIndex >= 0 ? Library.get(root.selectedIndex) : null
-            const sameIdentity = current
-                    && current.source === root.selectedGame.source
-                    && (current.runner || "") === (root.selectedGame.runner || "")
-                    && current.appId === root.selectedGame.appId
-            if (!sameIdentity) {
-                if (!root.refreshSelected(root.selectedGame.source,
-                                          root.selectedGame.runner || "",
-                                          root.selectedGame.appId)) {
-                    root.closeDetails()
+            syncSelectedRow()
+            if (root.selectedIndex >= topLeft.row && root.selectedIndex <= bottomRight.row) {
+                const current = Library.get(root.selectedIndex)
+                if (current && current.source === root.selectedGame.source
+                        && (current.runner || "") === (root.selectedGame.runner || "")
+                        && current.appId === root.selectedGame.appId) {
+                    if (current.installBytes !== root.selectedGame.installBytes
+                            || current.installSizeText !== root.selectedGame.installSizeText
+                            || current.note !== root.selectedGame.note) {
+                        const merged = Object.assign({}, root.selectedGame)
+                        merged.installBytes = current.installBytes
+                        merged.installSizeText = current.installSizeText
+                        merged.note = current.note
+                        root.selectedGame = merged
+                    }
                 }
-            } else if (root.selectedIndex >= topLeft.row && root.selectedIndex <= bottomRight.row) {
-                root.selectedGame = current
             }
         }
         function onLayoutChanged() {
-            if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
-                return
-            }
-            if (!root.refreshSelected(root.selectedGame.source,
-                                      root.selectedGame.runner || "",
-                                      root.selectedGame.appId)) {
-                root.closeDetails()
-            }
+            syncSelectedRow()
         }
         function onModelReset() {
             if (!root.detailOpen || !root.selectedGame || !root.selectedGame.appId) {
