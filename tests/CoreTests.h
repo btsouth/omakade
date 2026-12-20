@@ -327,4 +327,5 @@ private slots:
   void gamingSetupInstallerValidationAndState();
   void launcherPrefixExtractionAndMigration();
   void launcherInstallsMatchingAndPrecedence();
+  void wave5OmarchyAndLinuxSources();
 };

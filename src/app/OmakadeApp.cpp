@@ -52,10 +52,16 @@
 #include "library/XeniaGameModel.h"
 #include "library/LauncherGameModel.h"
 #include "library/NativePortAdvisor.h"
+#include "sources/bottles/BottlesScanner.h"
 #include "sources/epic/EpicLauncherScanner.h"
+#include "sources/geforcenow/GeForceNowScanner.h"
+#include "sources/itch/ItchScanner.h"
 #include "sources/kyty/KytyScanner.h"
+#include "sources/minecraft/MinecraftScanner.h"
 #include "sources/ports/NativePortScanner.h"
+#include "sources/scummvm/ScummvmScanner.h"
 #include "sources/vibes/GameVibesScanner.h"
+#include "sources/xboxcloud/XboxCloudScanner.h"
 #include "tracking/WindowSession.h"
 #include "sources/ports/PortCatalog.h"
 #include "metadata/GameInsightsService.h"
@@ -385,6 +391,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   std::unique_ptr<LauncherGameModel> kytyGames;
   std::unique_ptr<LauncherGameModel> nativePortGames;
   std::unique_ptr<LauncherGameModel> gameVibesGames;
+  std::unique_ptr<LauncherGameModel> minecraftGames;
+  std::unique_ptr<LauncherGameModel> geforceNowGames;
+  std::unique_ptr<LauncherGameModel> xboxCloudGames;
+  std::unique_ptr<LauncherGameModel> bottlesGames;
+  std::unique_ptr<LauncherGameModel> itchGames;
+  std::unique_ptr<LauncherGameModel> scummvmGames;
   std::unique_ptr<DolphinGameModel> dolphinGames;
   std::unique_ptr<BattleNetGameModel> battleNetGames;
   std::unique_ptr<XodusGameModel> xodusGames;
@@ -408,6 +420,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   LauncherGameModel* kytyLibrary = nullptr;
   LauncherGameModel* nativePortLibrary = nullptr;
   LauncherGameModel* gameVibesLibrary = nullptr;
+  LauncherGameModel* minecraftLibrary = nullptr;
+  LauncherGameModel* geforceNowLibrary = nullptr;
+  LauncherGameModel* xboxCloudLibrary = nullptr;
+  LauncherGameModel* bottlesLibrary = nullptr;
+  LauncherGameModel* itchLibrary = nullptr;
+  LauncherGameModel* scummvmLibrary = nullptr;
   DolphinGameModel* dolphinLibrary = nullptr;
   BattleNetGameModel* battleNetLibrary = nullptr;
   XodusGameModel* xodusLibrary = nullptr;
@@ -512,6 +530,54 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
             .scan = [] { return GameVibesScanner::scan(GameVibesScanner::defaultOptions()); }},
         steamLibrary->databasePath(), playSessionStore.get());
     gameVibesLibrary = gameVibesGames.get();
+    minecraftGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("Minecraft"),
+            .key = QStringLiteral("minecraft"),
+            .description = QStringLiteral("Minecraft instance from Prism Launcher or the official launcher."),
+            .scan = [] { return MinecraftScanner::scan(MinecraftScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    minecraftLibrary = minecraftGames.get();
+    geforceNowGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("GeForce NOW"),
+            .key = QStringLiteral("geforcenow"),
+            .description = QStringLiteral("NVIDIA GeForce NOW Linux Flatpak client."),
+            .scan = [] { return GeForceNowScanner::scan(GeForceNowScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    geforceNowLibrary = geforceNowGames.get();
+    xboxCloudGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("Xbox Cloud Gaming"),
+            .key = QStringLiteral("xboxcloud"),
+            .description = QStringLiteral("Xbox Cloud Gaming web app. Note: pressing the Xbox Home button also opens the Xbox guide inside the stream."),
+            .scan = [] { return XboxCloudScanner::scan(XboxCloudScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    xboxCloudLibrary = xboxCloudGames.get();
+    bottlesGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("Bottles"),
+            .key = QStringLiteral("bottles"),
+            .description = QStringLiteral("Windows program configured in Bottles."),
+            .scan = [] { return BottlesScanner::scan(BottlesScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    bottlesLibrary = bottlesGames.get();
+    itchGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("Itch.io"),
+            .key = QStringLiteral("itch"),
+            .description = QStringLiteral("Game installed through the Itch.io desktop app."),
+            .scan = [] { return ItchScanner::scan(ItchScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    itchLibrary = itchGames.get();
+    scummvmGames = std::make_unique<LauncherGameModel>(
+        LauncherGameModel::Definition{
+            .source = QStringLiteral("ScummVM"),
+            .key = QStringLiteral("scummvm"),
+            .description = QStringLiteral("Classic adventure game configured in ScummVM."),
+            .scan = [] { return ScummvmScanner::scan(ScummvmScanner::defaultOptions()); }},
+        steamLibrary->databasePath(), playSessionStore.get());
+    scummvmLibrary = scummvmGames.get();
     dolphinGames =
         std::make_unique<DolphinGameModel>(steamLibrary->databasePath(), playSessionStore.get());
     dolphinLibrary = dolphinGames.get();
@@ -621,6 +687,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   if (gameVibesGames != nullptr) {
     unifiedGames.addSourceModel(gameVibesGames.get());
   }
+  if (minecraftGames != nullptr) unifiedGames.addSourceModel(minecraftGames.get());
+  if (geforceNowGames != nullptr) unifiedGames.addSourceModel(geforceNowGames.get());
+  if (xboxCloudGames != nullptr) unifiedGames.addSourceModel(xboxCloudGames.get());
+  if (bottlesGames != nullptr) unifiedGames.addSourceModel(bottlesGames.get());
+  if (itchGames != nullptr) unifiedGames.addSourceModel(itchGames.get());
+  if (scummvmGames != nullptr) unifiedGames.addSourceModel(scummvmGames.get());
   if (nativePortGames != nullptr) {
     unifiedGames.addSourceModel(nativePortGames.get());
   }
@@ -660,6 +732,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     unifiedGames.setSourceEnabled(QStringLiteral("Kyty"), preferences.kytyEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Ports"), preferences.nativePortsEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Game Vibes"), preferences.gameVibesEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("Minecraft"), preferences.minecraftEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("GeForce NOW"), preferences.geforceNowEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("Xbox Cloud Gaming"), preferences.xboxCloudEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("Bottles"), preferences.bottlesEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("Itch.io"), preferences.itchEnabled());
+    unifiedGames.setSourceEnabled(QStringLiteral("ScummVM"), preferences.scummvmEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Dolphin"), preferences.dolphinEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Battle.net"), preferences.battleNetEnabled());
     unifiedGames.setSourceEnabled(QStringLiteral("Xodus Nexus"), preferences.xodusEnabled());
@@ -727,6 +805,24 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     } else if (key.source.compare(QStringLiteral("Game Vibes"), Qt::CaseInsensitive) == 0 &&
                preferences.gameVibesAutoEnabled()) {
       unifiedGames.setSourceEnabled(QStringLiteral("Game Vibes"), true);
+    } else if (key.source.compare(QStringLiteral("Minecraft"), Qt::CaseInsensitive) == 0 &&
+               preferences.minecraftAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("Minecraft"), true);
+    } else if (key.source.compare(QStringLiteral("GeForce NOW"), Qt::CaseInsensitive) == 0 &&
+               preferences.geforceNowAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("GeForce NOW"), true);
+    } else if (key.source.compare(QStringLiteral("Xbox Cloud Gaming"), Qt::CaseInsensitive) == 0 &&
+               preferences.xboxCloudAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("Xbox Cloud Gaming"), true);
+    } else if (key.source.compare(QStringLiteral("Bottles"), Qt::CaseInsensitive) == 0 &&
+               preferences.bottlesAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("Bottles"), true);
+    } else if (key.source.compare(QStringLiteral("Itch.io"), Qt::CaseInsensitive) == 0 &&
+               preferences.itchAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("Itch.io"), true);
+    } else if (key.source.compare(QStringLiteral("ScummVM"), Qt::CaseInsensitive) == 0 &&
+               preferences.scummvmAutoEnabled()) {
+      unifiedGames.setSourceEnabled(QStringLiteral("ScummVM"), true);
     }
     if (PlayRequest::findInstallation(unifiedGames, key, nullptr).isEmpty() && key.isValid()) {
       bool refreshStarted = false;
@@ -818,6 +914,36 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                  gameVibesLibrary != nullptr &&
                  (preferences.gameVibesEnabled() || preferences.gameVibesAutoEnabled())) {
         gameVibesLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("Minecraft"), Qt::CaseInsensitive) == 0 &&
+                 minecraftLibrary != nullptr &&
+                 (preferences.minecraftEnabled() || preferences.minecraftAutoEnabled())) {
+        minecraftLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("GeForce NOW"), Qt::CaseInsensitive) == 0 &&
+                 geforceNowLibrary != nullptr &&
+                 (preferences.geforceNowEnabled() || preferences.geforceNowAutoEnabled())) {
+        geforceNowLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("Xbox Cloud Gaming"), Qt::CaseInsensitive) == 0 &&
+                 xboxCloudLibrary != nullptr &&
+                 (preferences.xboxCloudEnabled() || preferences.xboxCloudAutoEnabled())) {
+        xboxCloudLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("Bottles"), Qt::CaseInsensitive) == 0 &&
+                 bottlesLibrary != nullptr &&
+                 (preferences.bottlesEnabled() || preferences.bottlesAutoEnabled())) {
+        bottlesLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("Itch.io"), Qt::CaseInsensitive) == 0 &&
+                 itchLibrary != nullptr &&
+                 (preferences.itchEnabled() || preferences.itchAutoEnabled())) {
+        itchLibrary->refresh();
+        refreshStarted = true;
+      } else if (key.source.compare(QStringLiteral("ScummVM"), Qt::CaseInsensitive) == 0 &&
+                 scummvmLibrary != nullptr &&
+                 (preferences.scummvmEnabled() || preferences.scummvmAutoEnabled())) {
+        scummvmLibrary->refresh();
         refreshStarted = true;
       } else if (key.source.compare(QStringLiteral("RomM"), Qt::CaseInsensitive) == 0 && rommGames && preferences.rommEnabled()) {
         rommGames->refresh();
@@ -1352,6 +1478,12 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   engine.rootContext()->setContextProperty(QStringLiteral("KytyLibrary"), kytyLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("NativePortLibrary"), nativePortLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("GameVibesLibrary"), gameVibesLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("MinecraftLibrary"), minecraftLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("GeForceNowLibrary"), geforceNowLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("XboxCloudLibrary"), xboxCloudLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("BottlesLibrary"), bottlesLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("ItchLibrary"), itchLibrary);
+  engine.rootContext()->setContextProperty(QStringLiteral("ScummvmLibrary"), scummvmLibrary);
   NativePortAdvisor nativePortAdvisor(PortCatalog::bundled(), nativePortLibrary);
   engine.rootContext()->setContextProperty(QStringLiteral("NativePorts"), &nativePortAdvisor);
   // After the library changes, a port found beside its dump joins it as one game.
@@ -1992,6 +2124,37 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                        }
                      });
   }
+  const auto wireAutoLauncherScan = [&](int delayMs, LauncherGameModel* model, bool enabled,
+                                        bool autoEnabled, auto isAuto, auto setAuto,
+                                        auto setEnabled) {
+    if (model == nullptr || (!enabled && !autoEnabled)) return;
+    scheduleStartupScan(delayMs, model, &LauncherGameModel::refresh);
+    QObject::connect(model, &LauncherGameModel::statusChanged, model,
+                     [&preferences, model, isAuto, setAuto, setEnabled] {
+                       if (model->detected() && (preferences.*isAuto)()) {
+                         (preferences.*setAuto)(false);
+                         (preferences.*setEnabled)(true);
+                       }
+                     });
+  };
+  wireAutoLauncherScan(780, minecraftLibrary, preferences.minecraftEnabled(),
+                       preferences.minecraftAutoEnabled(), &AppSettings::minecraftAutoEnabled,
+                       &AppSettings::setMinecraftAutoEnabled, &AppSettings::setMinecraftEnabled);
+  wireAutoLauncherScan(785, geforceNowLibrary, preferences.geforceNowEnabled(),
+                       preferences.geforceNowAutoEnabled(), &AppSettings::geforceNowAutoEnabled,
+                       &AppSettings::setGeforceNowAutoEnabled, &AppSettings::setGeforceNowEnabled);
+  wireAutoLauncherScan(790, xboxCloudLibrary, preferences.xboxCloudEnabled(),
+                       preferences.xboxCloudAutoEnabled(), &AppSettings::xboxCloudAutoEnabled,
+                       &AppSettings::setXboxCloudAutoEnabled, &AppSettings::setXboxCloudEnabled);
+  wireAutoLauncherScan(795, bottlesLibrary, preferences.bottlesEnabled(),
+                       preferences.bottlesAutoEnabled(), &AppSettings::bottlesAutoEnabled,
+                       &AppSettings::setBottlesAutoEnabled, &AppSettings::setBottlesEnabled);
+  wireAutoLauncherScan(800, itchLibrary, preferences.itchEnabled(), preferences.itchAutoEnabled(),
+                       &AppSettings::itchAutoEnabled, &AppSettings::setItchAutoEnabled,
+                       &AppSettings::setItchEnabled);
+  wireAutoLauncherScan(805, scummvmLibrary, preferences.scummvmEnabled(),
+                       preferences.scummvmAutoEnabled(), &AppSettings::scummvmAutoEnabled,
+                       &AppSettings::setScummvmAutoEnabled, &AppSettings::setScummvmEnabled);
 
   if (harness && harness->drive(app)) {
     // The harness's self-test ends the run.

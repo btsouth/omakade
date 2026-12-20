@@ -10,7 +10,7 @@
 
 namespace {
 // Catalog consoles with no master artwork yet. Their cards show the generated gradient.
-const QSet<QString> kNoArtYet = {QStringLiteral("ps5")};
+const QSet<QString> kNoArtYet = {QStringLiteral("ps5"), QStringLiteral("3ds")};
 // The whole bundle, so art for unsupported consoles or full-size masters cannot creep back in.
 constexpr qint64 kBudgetBytes = 12 * 1024 * 1024;
 const QSize kCardSize(768, 1152);

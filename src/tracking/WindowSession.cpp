@@ -11,10 +11,22 @@ namespace WindowSession {
 namespace {
 // Chromium-family browsers name a --app window <browser>-<host>__<path>-<profile>, so Game
 // Vibes Studio's window is chrome-127.0.0.1__game-vibes-Default in Chrome or Chromium,
-// brave-127.0.0.1__game-vibes-Default in Brave, and so on.
-const QRegularExpression& gameVibesClass() {
-  static const QRegularExpression pattern(QStringLiteral("^[a-z0-9-]+-127\\.0\\.0\\.1__game-vibes-.+$"));
-  return pattern;
+// brave-127.0.0.1__game-vibes-Default in Brave, and so on. Xbox Cloud Gaming opens
+// https://www.xbox.com/en-US/play as <browser>-www.xbox.com__<path>-<profile>.
+struct SourceSpec {
+  const char* source;
+  const char* classPattern;
+};
+
+const SourceSpec* specFor(const QString& source) {
+  static constexpr SourceSpec kSpecs[] = {
+      {"Game Vibes", "^[a-z0-9-]+-127\\.0\\.0\\.1__game-vibes-.+$"},
+      {"Xbox Cloud Gaming", "^[a-z0-9-]+-www\\.xbox\\.com__.*$"},
+  };
+  for (const auto& spec : kSpecs) {
+    if (source == QLatin1String(spec.source)) return &spec;
+  }
+  return nullptr;
 }
 
 bool run(const QProcessEnvironment& environment, const QStringList& arguments, QByteArray* output) {
@@ -38,9 +50,7 @@ QString luaString(const QString& value) {
 }
 } // namespace
 
-bool isWindowSessionSource(const QString& source) {
-  return source == QLatin1String("Game Vibes");
-}
+bool isWindowSessionSource(const QString& source) { return specFor(source) != nullptr; }
 
 bool isWindowSession(const QVariantMap& session) {
   return session.value(QStringLiteral("kind")).toString() == QLatin1String(kKind);
@@ -51,7 +61,11 @@ bool isWindowSession(const QJsonObject& session) {
 }
 
 bool matchesClass(const QString& windowClass, const QString& source) {
-  return isWindowSessionSource(source) && gameVibesClass().match(windowClass).hasMatch();
+  const SourceSpec* spec = specFor(source);
+  if (!spec || windowClass.isEmpty()) return false;
+  const QRegularExpression pattern(QString::fromLatin1(spec->classPattern),
+                                   QRegularExpression::CaseInsensitiveOption);
+  return pattern.match(windowClass).hasMatch();
 }
 
 bool matches(const QJsonObject& client, const QString& source) {
@@ -61,14 +75,15 @@ bool matches(const QJsonObject& client, const QString& source) {
          matchesClass(client.value(QStringLiteral("initialClass")).toString(), source);
 }
 
-QJsonObject find(const QJsonArray& clients, const QString& source, const QString& preferredAddress) {
+QJsonObject find(const QJsonArray& clients, const QString& source, const QString& preferredAddress,
+                 const QSet<QString>& excludedAddresses) {
   QJsonObject first;
   for (const auto& value : clients) {
     const QJsonObject client = value.toObject();
-    if (!matches(client, source) || !validAddress(client.value(QStringLiteral("address")).toString()))
-      continue;
-    if (!preferredAddress.isEmpty() && client.value(QStringLiteral("address")).toString() == preferredAddress)
-      return client;
+    const QString address = client.value(QStringLiteral("address")).toString();
+    if (!matches(client, source) || !validAddress(address)) continue;
+    if (!preferredAddress.isEmpty() && address == preferredAddress) return client;
+    if (excludedAddresses.contains(address)) continue;
     if (first.isEmpty()) first = client;
   }
   return first;

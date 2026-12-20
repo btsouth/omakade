@@ -376,6 +376,16 @@ std::optional<QVector<Record>> read(const QSqlDatabase& database) {
     return std::nullopt;
   if (!readLauncherTable(QStringLiteral("kyty_games"), QStringLiteral("Kyty"), false))
     return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("minecraft_games"), QStringLiteral("Minecraft"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("geforcenow_games"), QStringLiteral("GeForce NOW"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("bottles_games"), QStringLiteral("Bottles"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("itch_games"), QStringLiteral("Itch.io"), true))
+    return std::nullopt;
+  if (!readLauncherTable(QStringLiteral("scummvm_games"), QStringLiteral("ScummVM"), true))
+    return std::nullopt;
 
   return records;
 }
@@ -543,6 +553,9 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
       QVector<const Record*> bestHits;
       const bool isKytyProc =
           !exePath.isEmpty() && QFileInfo(exePath).fileName().toLower().contains(QLatin1String("kyty"));
+      const QString exeBase = QFileInfo(exePath).fileName().toLower();
+      const bool isJavaProc = exeBase == QLatin1String("java") || exeBase == QLatin1String("javaw");
+      const bool isScummvmProc = exeBase == QLatin1String("scummvm");
       for (const Prepared& item : prepared) {
         const bool nativeHit = !item.canonicalInstall.isEmpty() && !exePath.isEmpty() &&
                                !isSharedInterpreterOrRunner(exePath) &&
@@ -561,6 +574,29 @@ QVector<SessionMatch> matchProcesses(const QVector<ProcessSnapshot>& processes,
                 argHit = true;
                 break;
               }
+            }
+          } else if (item.record->source == QLatin1String("Minecraft") && isJavaProc &&
+                     !item.canonicalInstall.isEmpty()) {
+            // Dedicated Minecraft/Prism Java matcher: require the Java command line to
+            // reference this instance's canonical folder (e.g. --gameDir or -Djava.library.path)
+            // so unrelated Java applications never match.
+            const QString prefix = item.canonicalInstall + QLatin1Char('/');
+            for (int a = 1; a < process.arguments.size(); ++a) {
+              const QString& arg = process.arguments.at(a);
+              if (arg == item.canonicalInstall || arg.startsWith(prefix) ||
+                  arg.contains(QLatin1Char('=') + item.canonicalInstall) ||
+                  arg.contains(QLatin1Char('=') + prefix)) {
+                argHit = true;
+                break;
+              }
+            }
+          } else if (item.record->source == QLatin1String("ScummVM") && isScummvmProc &&
+                     !item.record->launchArguments.isEmpty()) {
+            const QString targetId = item.record->launchArguments.constLast();
+            if (!targetId.isEmpty() && !targetId.startsWith(QLatin1Char('-')) &&
+                process.arguments.contains(targetId)) {
+              argHit = true;
+              hitDepth = std::max(hitDepth, targetId.size());
             }
           } else if ((item.record->source == QLatin1String("Manual") ||
                       item.record->source == QLatin1String("Ports")) &&

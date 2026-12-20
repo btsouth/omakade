@@ -33,6 +33,15 @@ QByteArray encoded(const LauncherGameRecord& game) {
   if (!game.matchExecutables.isEmpty()) {
     obj.insert(QStringLiteral("matchExecutables"), QJsonArray::fromStringList(game.matchExecutables));
   }
+  if (game.playtimeSeconds >= 0) {
+    obj.insert(QStringLiteral("playtimeSeconds"), game.playtimeSeconds);
+  }
+  if (game.lastPlayed > 0) {
+    obj.insert(QStringLiteral("lastPlayed"), game.lastPlayed);
+  }
+  if (game.flatpak) {
+    obj.insert(QStringLiteral("flatpak"), true);
+  }
   return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
@@ -47,6 +56,10 @@ LauncherGameRecord decoded(const QByteArray& json) {
     const QString path = value.toString();
     if (!path.isEmpty()) matchExecutables.append(path);
   }
+  const qint64 playtimeSeconds =
+      object.contains(QStringLiteral("playtimeSeconds"))
+          ? object.value(QStringLiteral("playtimeSeconds")).toVariant().toLongLong()
+          : -1;
   return {.gameId = object.value("gameId").toString(),
           .title = object.value("title").toString(),
           .system = object.value("system").toString(),
@@ -61,7 +74,15 @@ LauncherGameRecord decoded(const QByteArray& json) {
           .matchExecutables = matchExecutables,
           .desktopEntry = object.value("desktopEntry").toString(),
           .link = object.value("link").toString(),
-          .keyboardOnly = object.value("keyboardOnly").toBool()};
+          .keyboardOnly = object.value("keyboardOnly").toBool(),
+          .playtimeSeconds = playtimeSeconds,
+          .lastPlayed = object.value(QStringLiteral("lastPlayed")).toVariant().toLongLong(),
+          .flatpak = object.value(QStringLiteral("flatpak")).toBool()};
+}
+
+QString historyKeyFor(const QString& source, const LauncherGameRecord& record) {
+  if (source == QLatin1String("Kyty")) return record.path;
+  return record.gameId;
 }
 } // namespace
 
@@ -168,6 +189,10 @@ void LauncherGameModel::loadDatabase() {
     if (record.gameId.isEmpty()) {
       continue;
     }
+    if (m_playSessions != nullptr && record.playtimeSeconds >= 0) {
+      const QString key = historyKeyFor(m_definition.source, record);
+      if (!key.isEmpty()) m_playSessions->observeImportedPlaytime(key, record.playtimeSeconds);
+    }
     loaded.append({.record = record,
                    .favorite = query.value(1).toBool(),
                    .hidden = query.value(2).toBool(),
@@ -264,12 +289,11 @@ void LauncherGameModel::applyScan(const LauncherScanResult& result) {
 
 QVariant LauncherGameModel::valueForRole(const Game& game, int role) const {
   const LauncherGameRecord& record = game.record;
-  const QString historyKey =
-      m_definition.source == QLatin1String("Ports") || m_definition.source == QLatin1String("Game Vibes")
-          ? record.gameId
-          : record.path;
-  if (const QVariant playtime =
-          GameModelUtils::trackedPlaytimeRole(m_playSessions, historyKey, role);
+  const QString historyKey = historyKeyFor(m_definition.source, record);
+  const qint64 fallbackSeconds = record.playtimeSeconds >= 0 ? record.playtimeSeconds : 0;
+  if (const QVariant playtime = GameModelUtils::trackedPlaytimeRole(
+          m_playSessions, historyKey, role, fallbackSeconds, record.lastPlayed,
+          record.playtimeSeconds);
       playtime.isValid()) {
     return playtime;
   }
@@ -309,7 +333,7 @@ QVariant LauncherGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::LaunchTarget:
     return m_launchTarget ? m_launchTarget(record) : launchTarget(record);
   case GameRoles::Flatpak:
-    return false;
+    return record.flatpak;
   case GameRoles::Hidden:
     return game.hidden;
   case GameRoles::System:

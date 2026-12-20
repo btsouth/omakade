@@ -165,6 +165,7 @@ bool SaveBackups::isEmulatorProcess(const QString& comm, const QString& argv0) {
                                    "fceux",
                                    "mednafen",
                                    "mgba",
+                                   "mgba-qt",
                                    "sameboy",
                                    "bsnes",
                                    "mupen64plus",
@@ -172,6 +173,13 @@ bool SaveBackups::isEmulatorProcess(const QString& comm, const QString& argv0) {
                                    "gens",
                                    "duckstation",
                                    "duckstation-qt",
+                                   "duckstation-nogui",
+                                   "azahar",
+                                   "azahar-qt",
+                                   "citra",
+                                   "citra-qt",
+                                   "xemu",
+                                   "scummvm",
                                    "flycast"};
   return names.contains(comm.toLower()) || names.contains(QFileInfo(argv0).fileName().toLower());
 }

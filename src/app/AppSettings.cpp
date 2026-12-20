@@ -118,6 +118,18 @@ QJsonObject AppSettings::backupSettings() const {
           {"native_ports_auto", m_nativePortsAuto},
           {"game_vibes_enabled", m_gameVibesEnabled},
           {"game_vibes_auto", m_gameVibesAuto},
+          {"minecraft_enabled", m_minecraftEnabled},
+          {"minecraft_auto", m_minecraftAuto},
+          {"geforcenow_enabled", m_geforceNowEnabled},
+          {"geforcenow_auto", m_geforceNowAuto},
+          {"xboxcloud_enabled", m_xboxCloudEnabled},
+          {"xboxcloud_auto", m_xboxCloudAuto},
+          {"bottles_enabled", m_bottlesEnabled},
+          {"bottles_auto", m_bottlesAuto},
+          {"itch_enabled", m_itchEnabled},
+          {"itch_auto", m_itchAuto},
+          {"scummvm_enabled", m_scummvmEnabled},
+          {"scummvm_auto", m_scummvmAuto},
           {"shadps4_enabled", m_shadps4Enabled},
           {"cemu_enabled", m_cemuEnabled},
           {"melonds_enabled", m_melondsEnabled},
@@ -178,6 +190,18 @@ void AppSettings::assignBackupSettings(const QJsonObject& settings) {
   m_nativePortsAuto = settings.value("native_ports_auto").toBool();
   m_gameVibesEnabled = settings.value("game_vibes_enabled").toBool();
   m_gameVibesAuto = settings.value("game_vibes_auto").toBool();
+  m_minecraftEnabled = settings.value("minecraft_enabled").toBool();
+  m_minecraftAuto = settings.value("minecraft_auto").toBool();
+  m_geforceNowEnabled = settings.value("geforcenow_enabled").toBool();
+  m_geforceNowAuto = settings.value("geforcenow_auto").toBool();
+  m_xboxCloudEnabled = settings.value("xboxcloud_enabled").toBool();
+  m_xboxCloudAuto = settings.value("xboxcloud_auto").toBool();
+  m_bottlesEnabled = settings.value("bottles_enabled").toBool();
+  m_bottlesAuto = settings.value("bottles_auto").toBool();
+  m_itchEnabled = settings.value("itch_enabled").toBool();
+  m_itchAuto = settings.value("itch_auto").toBool();
+  m_scummvmEnabled = settings.value("scummvm_enabled").toBool();
+  m_scummvmAuto = settings.value("scummvm_auto").toBool();
   m_shadps4Enabled = settings.value("shadps4_enabled").toBool();
   m_cemuEnabled = settings.value("cemu_enabled").toBool();
   m_melondsEnabled = settings.value("melonds_enabled").toBool();
@@ -254,6 +278,12 @@ bool AppSettings::applyBackupSettings(const QJsonObject& settings, bool replace)
   for (const auto& key :
        QStringList{"kyty_enabled", "kyty_auto", "native_ports_enabled", "native_ports_auto",
                    "game_vibes_enabled", "game_vibes_auto",
+                   "minecraft_enabled", "minecraft_auto",
+                   "geforcenow_enabled", "geforcenow_auto",
+                   "xboxcloud_enabled", "xboxcloud_auto",
+                   "bottles_enabled", "bottles_auto",
+                   "itch_enabled", "itch_auto",
+                   "scummvm_enabled", "scummvm_auto",
                    "shadps4_enabled", "cemu_enabled", "melonds_enabled", "rpcs3_enabled",
                    "ppsspp_enabled", "dolphin_enabled", "shadps4_auto", "cemu_auto",
                    "melonds_auto", "rpcs3_auto", "ppsspp_auto", "dolphin_auto",
@@ -796,6 +826,60 @@ void AppSettings::setGameVibesEnabled(bool value) {
     return;
   }
   m_gameVibesEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+void AppSettings::setMinecraftEnabled(bool value) {
+  const bool wasAuto = m_minecraftAuto;
+  m_minecraftAuto = false;
+  if (m_minecraftEnabled == value && !wasAuto) return;
+  m_minecraftEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+void AppSettings::setGeforceNowEnabled(bool value) {
+  const bool wasAuto = m_geforceNowAuto;
+  m_geforceNowAuto = false;
+  if (m_geforceNowEnabled == value && !wasAuto) return;
+  m_geforceNowEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+void AppSettings::setXboxCloudEnabled(bool value) {
+  const bool wasAuto = m_xboxCloudAuto;
+  m_xboxCloudAuto = false;
+  if (m_xboxCloudEnabled == value && !wasAuto) return;
+  m_xboxCloudEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+void AppSettings::setBottlesEnabled(bool value) {
+  const bool wasAuto = m_bottlesAuto;
+  m_bottlesAuto = false;
+  if (m_bottlesEnabled == value && !wasAuto) return;
+  m_bottlesEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+void AppSettings::setItchEnabled(bool value) {
+  const bool wasAuto = m_itchAuto;
+  m_itchAuto = false;
+  if (m_itchEnabled == value && !wasAuto) return;
+  m_itchEnabled = value;
+  save();
+  emit sourcesChanged();
+}
+
+void AppSettings::setScummvmEnabled(bool value) {
+  const bool wasAuto = m_scummvmAuto;
+  m_scummvmAuto = false;
+  if (m_scummvmEnabled == value && !wasAuto) return;
+  m_scummvmEnabled = value;
   save();
   emit sourcesChanged();
 }
@@ -1357,6 +1441,18 @@ void AppSettings::load() {
       QStringLiteral("(?m)^game_vibes_enabled\\s*=\\s*(true|false)\\s*$"));
   m_gameVibesAuto = !gameVibesKey.match(contents).hasMatch();
   m_gameVibesEnabled = readEnabled(QStringLiteral("game_vibes_enabled"), false);
+  const auto loadAutoSource = [&](const QString& key, bool& enabledField, bool& autoField) {
+    const QRegularExpression re(
+        QStringLiteral("(?m)^%1\\s*=\\s*(true|false)\\s*$").arg(key));
+    autoField = !re.match(contents).hasMatch();
+    enabledField = readEnabled(key, false);
+  };
+  loadAutoSource(QStringLiteral("minecraft_enabled"), m_minecraftEnabled, m_minecraftAuto);
+  loadAutoSource(QStringLiteral("geforcenow_enabled"), m_geforceNowEnabled, m_geforceNowAuto);
+  loadAutoSource(QStringLiteral("xboxcloud_enabled"), m_xboxCloudEnabled, m_xboxCloudAuto);
+  loadAutoSource(QStringLiteral("bottles_enabled"), m_bottlesEnabled, m_bottlesAuto);
+  loadAutoSource(QStringLiteral("itch_enabled"), m_itchEnabled, m_itchAuto);
+  loadAutoSource(QStringLiteral("scummvm_enabled"), m_scummvmEnabled, m_scummvmAuto);
   const QRegularExpression dolphinKey(QStringLiteral("(?m)^dolphin_enabled\\s*=\\s*(true|false)\\s*$"));
   m_dolphinAuto = !dolphinKey.match(contents).hasMatch();
   m_dolphinEnabled = readEnabled(QStringLiteral("dolphin_enabled"), false);
@@ -1541,6 +1637,18 @@ bool AppSettings::save() {
     contents += QStringLiteral("game_vibes_enabled = %1\n")
                     .arg(m_gameVibesEnabled ? QStringLiteral("true") : QStringLiteral("false"));
   }
+  const auto writeAutoSource = [&](const QString& key, bool enabledField, bool autoField) {
+    if (!autoField) {
+      contents += QStringLiteral("%1 = %2\n")
+                      .arg(key, enabledField ? QStringLiteral("true") : QStringLiteral("false"));
+    }
+  };
+  writeAutoSource(QStringLiteral("minecraft_enabled"), m_minecraftEnabled, m_minecraftAuto);
+  writeAutoSource(QStringLiteral("geforcenow_enabled"), m_geforceNowEnabled, m_geforceNowAuto);
+  writeAutoSource(QStringLiteral("xboxcloud_enabled"), m_xboxCloudEnabled, m_xboxCloudAuto);
+  writeAutoSource(QStringLiteral("bottles_enabled"), m_bottlesEnabled, m_bottlesAuto);
+  writeAutoSource(QStringLiteral("itch_enabled"), m_itchEnabled, m_itchAuto);
+  writeAutoSource(QStringLiteral("scummvm_enabled"), m_scummvmEnabled, m_scummvmAuto);
   if (!m_dolphinAuto) {
     contents += QStringLiteral("dolphin_enabled = %1\n")
                     .arg(m_dolphinEnabled ? QStringLiteral("true") : QStringLiteral("false"));

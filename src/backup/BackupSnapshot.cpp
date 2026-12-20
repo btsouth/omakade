@@ -74,6 +74,12 @@ bool captureDatabase(QSqlDatabase& database, const QJsonObject& settings, Backup
       {"kyty_games", "'Kyty'", "game_id", "''"},
       {"native_port_games", "'Ports'", "game_id", "''"},
       {"game_vibes_games", "'Game Vibes'", "game_id", "''"},
+      {"minecraft_games", "'Minecraft'", "game_id", "''"},
+      {"geforcenow_games", "'GeForce NOW'", "game_id", "''"},
+      {"xboxcloud_games", "'Xbox Cloud Gaming'", "game_id", "''"},
+      {"bottles_games", "'Bottles'", "game_id", "''"},
+      {"itch_games", "'Itch.io'", "game_id", "''"},
+      {"scummvm_games", "'ScummVM'", "game_id", "''"},
       {"manual_games", "'Manual'", "id", "''", "WHERE active = 1"}};
   for (const auto& source : sources) {
     if (!tables.contains(source.table))

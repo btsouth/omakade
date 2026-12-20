@@ -149,7 +149,9 @@ void runEmptyFilterFocusTest(QQuickWindow* window, QGuiApplication* application)
            {"steamEnabled", "battleNetEnabled", "xodusEnabled", "epicEnabled", "lutrisEnabled", "heroicEnabled",
             "gogEnabled", "faugusEnabled", "retroArchEnabled", "pcsx2Enabled", "rpcs3Enabled",
             "ppssppEnabled", "ryujinxEnabled", "shadps4Enabled", "cemuEnabled", "melondsEnabled",
-            "xeniaEnabled", "lichiiEnabled", "kytyEnabled", "nativePortsEnabled", "gameVibesEnabled", "dolphinEnabled", "rommEnabled"})
+            "xeniaEnabled", "lichiiEnabled", "kytyEnabled", "nativePortsEnabled", "gameVibesEnabled",
+            "minecraftEnabled", "geforceNowEnabled", "xboxCloudEnabled", "bottlesEnabled",
+            "itchEnabled", "scummvmEnabled", "dolphinEnabled", "rommEnabled"})
         preferences->setProperty(source, false);
       QMetaObject::invokeMethod(window, "openSourceSettings");
       if (!window->property("diagnosticsOpen").toBool() ||

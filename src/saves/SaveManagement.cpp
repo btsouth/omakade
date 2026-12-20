@@ -99,9 +99,11 @@ QString SaveBackups::layoutFile() const {
 }
 QVariantMap SaveBackups::previewCustomFiles(const QVariantMap& context, const QStringList& files,
                                             bool shared) const {
-  const QStringList supported{"RetroArch",  "PCSX2",    "Ryujinx", "Cemu",    "Dolphin",
-                              "shadPS4",    "mgba",     "sameboy", "bsnes",   "snes9x",
-                              "snes9x-gtk", "nestopia", "fceux",   "mednafen"};
+  const QStringList supported{"RetroArch",  "PCSX2",       "Ryujinx",   "Cemu",     "Dolphin",
+                              "shadPS4",    "mgba",        "mgba-qt",   "sameboy",  "bsnes",
+                              "snes9x",     "snes9x-gtk",  "nestopia",  "fceux",    "mednafen",
+                              "duckstation","duckstation-qt","azahar",  "citra",    "xemu",
+                              "ScummVM"};
   const auto fail = [](const QString& error) {
     return QVariantMap{{"valid", false}, {"error", error}};
   };

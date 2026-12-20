@@ -92,7 +92,10 @@ QVariantMap GameStopService::windowSessionFor(const QString& source, const QStri
 }
 
 namespace {
-const QString kWindowLine = QStringLiteral("Close the Game Vibes window. Nothing else is closed.");
+QString windowLineFor(const QString& source) {
+  return QStringLiteral("Close the %1 window. Nothing else is closed.")
+      .arg(source.isEmpty() ? QStringLiteral("game") : source);
+}
 }
 
 GameStopService::~GameStopService() {
@@ -194,7 +197,7 @@ QVariantList GameStopService::preview(const QVariantMap& game) const {
   const QString source = mapString(game, QStringLiteral("source"));
   if (WindowSession::isWindowSessionSource(source))
     return windowSessionFor(source, mapString(game, QStringLiteral("appId"))).isEmpty() ? QVariantList{}
-                                                                                       : QVariantList{kWindowLine};
+                                                                                       : QVariantList{windowLineFor(source)};
   return linesFor(identityFor(game));
 }
 
@@ -230,7 +233,7 @@ QVariantList findLiveGames(const QVariantList& rows, const QVector<ProcessSnapsh
           session.value(QStringLiteral("appId")).toString() != row.value(QStringLiteral("appId")).toString())
         continue;
       QVariantMap game = row;
-      game.insert(QStringLiteral("lines"), QVariantList{kWindowLine});
+      game.insert(QStringLiteral("lines"), QVariantList{windowLineFor(source)});
       games.append(game);
       break;
     }
@@ -408,15 +411,16 @@ void GameStopService::beginStop(const QVector<GameStop::GameIdentity>& games) {
             const QVariantMap session = windows.value(int(at));
             if (!game.title.isEmpty()) outcome.lines.append(game.title);
             const auto closed = session.isEmpty() ? WindowSession::CloseResult::NotFound : closeWindow(session);
+            const QString winName = game.source.isEmpty() ? QStringLiteral("game") : game.source;
             if (closed == WindowSession::CloseResult::Closed) {
               signalledAnything = true;
-              outcome.lines.append(QStringLiteral("The Game Vibes window closed."));
+              outcome.lines.append(QStringLiteral("The %1 window closed.").arg(winName));
             } else if (closed == WindowSession::CloseResult::NotFound) {
-              outcome.lines.append(QStringLiteral("The Game Vibes window was already closed."));
+              outcome.lines.append(QStringLiteral("The %1 window was already closed.").arg(winName));
             } else {
               signalledAnything = signalledAnything || closed == WindowSession::CloseResult::StillOpen;
               failed = true;
-              outcome.lines.append(QStringLiteral("The Game Vibes window is still open."));
+              outcome.lines.append(QStringLiteral("The %1 window is still open.").arg(winName));
             }
             continue;
           }
