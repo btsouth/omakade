@@ -11,13 +11,18 @@
   <description>
     <p>
       Omakade is a local-first game library for Omarchy. It discovers installed
-      Steam, Epic Games, GOG, Lutris, Heroic, Faugus, RetroArch, PCSX2, Ryujinx, Kyty, native ports, Game Vibes, Battle.net, and Xodus Nexus games, uses local artwork,
-      follows the active Omarchy theme, and delegates launching back to the owning platform.
+      Steam, Epic Games, GOG, Lutris, Heroic, Faugus, Battle.net, Xodus Nexus,
+      Minecraft and Prism Launcher, GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io,
+      ScummVM, native ports, Game Vibes, RetroArch, and standalone console emulator
+      games, uses local artwork, follows the active Omarchy theme, and delegates
+      launching back to the owning platform.
     </p>
     <p>
-      Fullscreen is Game Mode, a controller layout that opens on Home. Start it on the display
-      you are using, or on a chosen TV with its own sound output, and leaving puts the desktop
-      back the way it was.
+      Fullscreen is Game Mode, a controller-first layout with Omarchy power profile
+      holds, Night Light pause, Pro Gamescope scaling, and crash-safe desktop restore.
+      An in-game guide adds live telemetry, achievements, personal notes, Omarchy system
+      quick controls, highlights clips, screenshots, and optional Ask AI hints, backed
+      by pre-launch save backups and 3-way SHA-256 cross-machine save sync.
     </p>
   </description>
   <launchable type="desktop-id">io.github.tsouth89.Omakade.desktop</launchable>
@@ -28,6 +33,14 @@
     <screenshot type="default">
       <image>https://btsouth.github.io/omakade/assets/library-preview.webp</image>
       <caption>A unified, theme-native game library</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://btsouth.github.io/omakade/assets/game-guide.webp</image>
+      <caption>In-game guide overlay with telemetry, Achievements, Notes, System controls, and Highlights</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://btsouth.github.io/omakade/assets/game-details.webp</image>
+      <caption>Game details with playtime, IGDB insights, and Steam achievements</caption>
     </screenshot>
   </screenshots>
   <releases>

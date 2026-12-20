@@ -131,7 +131,7 @@ install(FILES docs/GUIDE.md docs/GAME-MODE.md docs/GAME-GUIDE.md docs/ASK.md doc
   docs/ARCHITECTURE.md
   DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/omakade/docs
 )
-install(FILES docs/assets/library-preview.webp docs/assets/game-details.webp
+install(FILES docs/assets/library-preview.webp docs/assets/game-details.webp docs/assets/game-guide.webp
   DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/omakade/docs/assets
 )
 install(FILES omarchy-plugin/README.md
