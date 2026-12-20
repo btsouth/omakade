@@ -6,8 +6,9 @@
 **Your games, beautifully together.**
 
 Every game on your Linux machine in one library that follows your Omarchy theme.
-Steam, Epic Games, Heroic, Lutris, Faugus, Battle.net, GOG, Game Pass (through Xodus Nexus) and a
-dozen emulators, played with a keyboard, mouse or controller.
+Steam, Epic Games, Heroic, Lutris, Faugus, Battle.net, GOG, Game Pass (through Xodus Nexus),
+Minecraft and Prism Launcher, GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io, ScummVM,
+Game Vibes, and 15 console emulators, played with a keyboard, mouse or controller.
 
 [![Omakade library](docs/assets/library-preview.webp)](https://btsouth.github.io/omakade/assets/omakade-demo.mp4)
 
@@ -17,25 +18,42 @@ dozen emulators, played with a keyboard, mouse or controller.
 
 ## Features
 
-- **One library** for installed games, plus your owned Steam and Heroic libraries
+- **One library** for installed games, plus your owned Steam and Heroic libraries, with
+  background install disk usage, Sort by Size, and Open Install Folder
+- **All your PC and cloud launchers:** Steam, Epic Games, Heroic (Epic, GOG, Amazon),
+  Lutris, Faugus, Battle.net, GOG, Xodus Nexus (Game Pass), Minecraft and Prism Launcher,
+  NVIDIA GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io, and ScummVM
 - **Consoles:** RetroArch, PCSX2, RPCS3, PPSSPP, Ryujinx, Lichii, Cemu, melonDS, shadPS4,
-  Dolphin, Xenia and Kyty, with ROMs in `~/Games/roms` and [native PC ports](docs/NATIVE-PORTS.md)
-  found for you
+  Dolphin, Xenia, Kyty, mGBA, DuckStation, Azahar/Citra, and xemu, with ROMs in
+  `~/Games/roms` and [native PC ports](docs/NATIVE-PORTS.md) found for you
 - **[Game Vibes](docs/GUIDE.md#game-vibes):** Omarchy's own browser games and the ones you
   make in `~/Games/vibes`
 - **[Launch tools](docs/GUIDE.md#gamemode-mangohud-and-gamescope):** GameMode, the MangoHud
-  overlay and Gamescope, for every game Omakade starts or just one
-- **[Game Mode](docs/GAME-MODE.md):** a controller-first fullscreen mode for the couch,
-  on any display and sound output, that puts your desktop back when you leave
-- **[In-game guide](docs/GAME-GUIDE.md)** over any game, and
-  **[Highlights](docs/HIGHLIGHTS.md)** that save the last 30 seconds or clip Steam
-  achievements as they unlock
-- **Stats:** play time, session history and a Year in Review card
-- **Organize:** favorites, collections, tags, saved filters and custom artwork
+  overlay, and Pro Gamescope (render resolution, FSR/NIS/Integer scaling, sharpness,
+  framerate limit, VRR, and HDR), plus per-game custom launch arguments, environment
+  overrides, and Proton runner selection
+- **[Game Mode](docs/GAME-MODE.md):** a controller-first fullscreen mode for the couch or
+  handheld on any display and sound output, with Omarchy Power Profile holds (AC by
+  default), Night Light pause, Hyprland compositor effects suppression, and crash-safe
+  desktop restore when you leave
+- **[In-game guide](docs/GAME-GUIDE.md):** live FPS/CPU/GPU telemetry, pause/resume,
+  Achievements (with exact counts above 300), read-only Personal Notes, Omarchy System
+  quick controls (Power profile, Night light, Brightness), optional opt-in
+  **[Ask](docs/ASK.md)** ("What now?" spoiler-free AI helper with fail-closed sandboxing),
+  an opt-in Omarchy bar status widget, and **[Highlights](docs/HIGHLIGHTS.md)** that save
+  the last 30 seconds or clip Steam achievements as they unlock
+- **Media gallery & Stats:** unified Clips and Screenshots gallery on every game page,
+  universal playtime tracking across launchers, session history, and Year in Review
+- **Organize:** favorites, collections, tags, personal notes, saved filters, and custom
+  artwork
 - **Details:** Steam and Xbox achievements, plus optional RetroAchievements, IGDB,
   SteamGridDB and ProtonDB
-- **Safe saves:** emulator save backups, library backup and restore, and Sunshine and
-  Moonlight export
+- **Safe saves & sync:** emulator save backups, crash-safe 3-way SHA-256 cross-machine
+  save sync (for Syncthing, NAS, or shared folders) with surviving post-exit sync in
+  `omakade-sessiond`, optional Ludusavi PC save actions, Backup v3 export/restore, and
+  Sunshine/Moonlight export
+
+![In-game guide over a running game with Ask AI, Highlights, Achievements, Notes, System controls, and live performance stats](docs/assets/game-guide.webp)
 
 ![Game details, playtime, and achievements](docs/assets/game-details.webp)
 
@@ -99,7 +117,7 @@ Set up `Super+Ctrl+G`, the Home button and your gaming display in **Settings →
 ## Docs
 
 [Guide](docs/GUIDE.md) · [Game Mode](docs/GAME-MODE.md) ·
-[In-game guide](docs/GAME-GUIDE.md) · [Highlights](docs/HIGHLIGHTS.md) ·
+[In-game guide](docs/GAME-GUIDE.md) · [Ask](docs/ASK.md) · [Highlights](docs/HIGHLIGHTS.md) ·
 [Save protection](docs/SAVE-SETS.md) · [Native ports](docs/NATIVE-PORTS.md) ·
 [Compatibility](docs/COMPATIBILITY.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) ·
 [Changelog](CHANGELOG.md)
