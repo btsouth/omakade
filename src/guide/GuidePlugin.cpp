@@ -17,8 +17,29 @@
 #include <QFutureWatcher>
 #include <QtConcurrent>
 
+#include <QSet>
+#include <unistd.h>
+
 namespace GuidePlugin {
 namespace {
+
+QSet<qint64> runningQuickshellPids() {
+  QSet<qint64> pids;
+  const auto uid = static_cast<uint>(::geteuid());
+  QDir proc(QStringLiteral("/proc"));
+  for (const QString& entry : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    bool ok = false;
+    const qint64 pid = entry.toLongLong(&ok);
+    if (!ok || pid <= 0) continue;
+    const QString base = QStringLiteral("/proc/") + entry;
+    if (QFileInfo(base).ownerId() != uid) continue;
+    QFile comm(base + QStringLiteral("/comm"));
+    if (comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == "quickshell") {
+      pids.insert(pid);
+    }
+  }
+  return pids;
+}
 
 QString shellReply(const Paths& paths, const QStringList& arguments, const QProcessEnvironment& environment) {
   const QString program = QStandardPaths::findExecutable(paths.shellProgram, environment.value("PATH").split(':'));
@@ -35,18 +56,47 @@ QString shellReply(const Paths& paths, const QStringList& arguments, const QProc
   return QString::fromUtf8(process.readAllStandardOutput()).trimmed();
 }
 
-bool restartShell(const Paths& paths, const QProcessEnvironment& environment) {
+enum class RestartResult {
+  Succeeded,
+  RefusedLocked,
+  Failed,
+};
+
+RestartResult restartShell(const Paths& paths, const QProcessEnvironment& environment) {
   const QString program = QStandardPaths::findExecutable(paths.restartProgram, environment.value("PATH").split(':'));
-  if (program.isEmpty()) return false;
+  if (program.isEmpty()) return RestartResult::Failed;
+  const QSet<qint64> beforePids = runningQuickshellPids();
   QProcess process;
   process.setProcessEnvironment(environment);
   process.start(program, {});
-  if (!process.waitForFinished(15000)) {
+  // omarchy-restart-shell budgets up to 30s teardown + 60s readiness on heavy bars.
+  if (!process.waitForFinished(75000)) {
     process.kill();
     process.waitForFinished(100);
-    return false;
+    // Even if the wrapper timed out waiting on notification bus registration, check if the
+    // shell itself demonstrably restarted and answers ping.
+    const QSet<qint64> afterPids = runningQuickshellPids();
+    if (!afterPids.isEmpty() && afterPids != beforePids &&
+        shellReply(paths, {"shell", "ping"}, environment) == "ok") {
+      return RestartResult::Succeeded;
+    }
+    return RestartResult::Failed;
   }
-  return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+  if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
+    return RestartResult::Succeeded;
+  }
+  const QByteArray stderrBytes = process.readAllStandardError();
+  if (stderrBytes.contains("session is locked")) {
+    return RestartResult::RefusedLocked;
+  }
+  // omarchy-restart-shell exits 1 if notifications fail to re-register within 2s after a
+  // completed shell restart. Detect the new quickshell instance so we never restart in a loop.
+  const QSet<qint64> afterPids = runningQuickshellPids();
+  if (!afterPids.isEmpty() && afterPids != beforePids &&
+      shellReply(paths, {"shell", "ping"}, environment) == "ok") {
+    return RestartResult::Succeeded;
+  }
+  return RestartResult::Failed;
 }
 
 }  // namespace
@@ -212,12 +262,18 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     QFile loaded(loadedPath);
     const QByteArray recorded = loaded.open(QIODevice::ReadOnly) ? loaded.readAll().trimmed() : QByteArray{};
     if (recorded == current) return true;
-    // Even a fresh enable can follow an earlier copy this shell still holds.
-    if (shellReply(paths, {"shell", "ping"}, environment) == "ok" && (!calm || calm()) &&
-        restartShell(paths, environment)) {
+    if (state->reloadAttempts >= 3) return false;
+    // Ping failure or non-calm desktop is a safe deferral, not a failed restart attempt.
+    if (shellReply(paths, {"shell", "ping"}, environment) != "ok" || (calm && !calm())) return false;
+    const RestartResult result = restartShell(paths, environment);
+    if (result == RestartResult::Succeeded) {
       recordLoaded();
       return true;
     }
+    if (result == RestartResult::Failed) {
+      ++state->reloadAttempts;
+    }
+    // RefusedLocked leaves reloadAttempts unchanged so unlock can retry cleanly.
     return false;
   };
   if (QFileInfo::exists(paths.markerPath)) {
@@ -249,11 +305,15 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     }
   }
   if (enabled) {
-    // Omarchy's enablePlugin automatically places dual overlay+bar-widget plugins into bar.layout.
-    // Keep the bar widget strictly opt-in on fresh automatic enable while keeping the overlay active
-    // in plugins[].
-    if (!wasUsable && barWidgetEnabled(paths)) {
-      setBarWidgetEnabled(paths, false);
+    // Omarchy's enablePlugin writes shell.json asynchronously and automatically places dual
+    // overlay+bar-widget plugins into bar.layout. Poll briefly for shell.json to land, then
+    // keep the bar widget strictly opt-in while keeping the overlay active in plugins[].
+    if (!wasUsable) {
+      for (int wait = 0; wait < 10 && !usable(paths); ++wait) QThread::msleep(50);
+      if (barWidgetEnabled(paths) && !setBarWidgetEnabled(paths, false)) {
+        qWarning("Guide: could not keep bar widget opt-in after enabling %s", kId);
+        return false;
+      }
     }
     QDir().mkpath(QFileInfo(paths.markerPath).absolutePath());
     QFile marker(paths.markerPath);

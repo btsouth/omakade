@@ -1413,6 +1413,8 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
           metadata.insert(QString::fromUtf8(GameRoles::names().value(role)), index.data(role));
         metadata.insert("appId", session.value("appId"));
       }
+      if (const QString runner = session.value("runner").toString(); !runner.isEmpty())
+        metadata.insert("runner", runner);
       session.insert("metadata", metadata); value = session;
     }
     bool couch = preferences.couchModeEnabled();

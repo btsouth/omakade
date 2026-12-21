@@ -213,6 +213,20 @@ void AskTests::promptCarriesGameAndRules() {
   QVERIFY(!ctx.contains(QStringLiteral("Private note")));
   QVERIFY(!ctx.contains(QStringLiteral("Secret Character Name")));
 
+  // A session whose display name came from a compositor window title must not pass that title
+  // into Ask when no trusted library title exists.
+  const auto untrustedNameGame = AskService::gameFrom(
+      {{QStringLiteral("pid"), 4242},
+       {QStringLiteral("procStart"), 99},
+       {QStringLiteral("name"), QStringLiteral("Private Server - Player123")},
+       {QStringLiteral("nameFromWindowTitle"), true}},
+      {});
+  QVERIFY(untrustedNameGame.title.isEmpty());
+  const QString genericPrompt = AskAgent::prompt(
+      {untrustedNameGame.title, {}, AskAgent::Mode::Next, QStringLiteral("/x.jpg"), {}});
+  QVERIFY(!genericPrompt.contains(QStringLiteral("Player123")));
+  QVERIFY(genericPrompt.contains(QStringLiteral("the game")));
+
   AskAgent::Question question{QStringLiteral("Ratchet & Clank"), QStringLiteral("PS4"),
                               AskAgent::Mode::Next, QStringLiteral("/x.jpg"), {}, ctx};
   const auto next = AskAgent::prompt(question);
@@ -434,6 +448,33 @@ void AskTests::refusesEmptyOrSymlinkRuntimeDir() {
     service.follow(game());
     QVERIFY(service.guideStatus().isEmpty());
     QVERIFY(!service.ask(QStringLiteral("next"), target + QStringLiteral("/shot.jpg")));
+  }
+  {
+    // A symlinked shots subdirectory pointing to another user-owned folder must never allow
+    // startup or reset cleanup to delete unrelated files, even when Ask is disabled.
+    const QString victimDir = m_root->filePath(QStringLiteral("victim-photos"));
+    const QString sentinelTxt = victimDir + QStringLiteral("/important.txt");
+    const QString sentinelJpg = victimDir + QStringLiteral("/vacation.jpg");
+    write(sentinelTxt, QByteArrayLiteral("do not delete"));
+    write(sentinelJpg, QByteArrayLiteral("\xff\xd8 vacation photo"));
+
+    const QString askRoot = m_root->filePath(QStringLiteral("ask-with-linked-shots"));
+    QVERIFY(QDir().mkpath(askRoot));
+    const QString linkedShots = askRoot + QStringLiteral("/shots");
+    QCOMPARE(::symlink(victimDir.toUtf8().constData(), linkedShots.toUtf8().constData()), 0);
+
+    setEnabled(false);
+    auto env = environment();
+    env.folder = askRoot;
+    {
+      AskService service(env);
+      service.follow(game());
+      QVERIFY(service.guideStatus().isEmpty());
+      QVERIFY(!service.ask(QStringLiteral("next"), sentinelJpg));
+    }
+    QVERIFY(QFileInfo::exists(sentinelTxt));
+    QVERIFY(QFileInfo::exists(sentinelJpg));
+    setEnabled(true);
   }
 }
 

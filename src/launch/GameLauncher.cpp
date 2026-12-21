@@ -1332,6 +1332,7 @@ bool GameLauncher::launch(const QString& source, const QString& id, bool flatpak
       source == QLatin1String("Bottles") || source == QLatin1String("Itch.io") ||
       source == QLatin1String("ScummVM") || isWindowSessionSource(source);
   m_launchIdentity = {{"source", source}, {"appId", id}, {"path", keyedById ? id : installPath}};
+  if (!runner.isEmpty()) m_launchIdentity.insert("runner", runner);
   // Xodus Nexus runs its game in this prefix, outside the process Omakade starts; the
   // guide finds the game's window by it.
   if (source == QStringLiteral("Xodus Nexus") && !launchTarget.isEmpty())

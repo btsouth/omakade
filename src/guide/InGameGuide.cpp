@@ -297,11 +297,14 @@ void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& met
     // A window session has no process to pause: it may be the user's own browser.
     if (WindowSession::isWindowSession(session)) { m_pauseWhileOpen = false; m_retroArchCombo.clear(); }
   } else if (!WindowSession::isWindowSession(session) && !session.isEmpty()) {
-    // Re-evaluate auto-pause if game metadata arrives after initial detection and the user has
-    // not saved an explicit per-game preference yet.
-    QSettings preferences("Omakade", "Omakade");
-    if (!preferences.contains("guide/pause/" + preferenceKey(session))) {
-      m_pauseWhileOpen = !isOnlineGame(session, nextMetadata);
+    // Re-evaluate auto-pause if online metadata arrives after initial detection and the user has
+    // not saved an explicit per-game preference yet. Keep online detection sticky for the
+    // process so a transient snapshot without metadata never flips an MMO back to auto-pause.
+    if (m_pauseWhileOpen && isOnlineGame(session, nextMetadata)) {
+      QSettings preferences("Omakade", "Omakade");
+      if (!preferences.contains("guide/pause/" + preferenceKey(session))) {
+        m_pauseWhileOpen = false;
+      }
     }
   }
   cacheAchievements();
@@ -408,12 +411,16 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
     query.addBindValue(appId);
     if (query.exec() && query.next()) return query.value(0).toString();
     if (runner.isEmpty()) {
+      // Only fall back across runners when exactly one runner holds a note for this (source, app_id);
+      // reject ambiguous multi-runner matches so the wrong store's note is never displayed.
       query.prepare(QStringLiteral(
-          "SELECT note FROM game_notes WHERE source = ? AND app_id = ? AND note != '' "
-          "ORDER BY updated_at DESC LIMIT 1"));
+          "SELECT note FROM game_notes WHERE source = ? AND app_id = ? AND note != '' LIMIT 2"));
       query.addBindValue(source);
       query.addBindValue(appId);
-      if (query.exec() && query.next()) return query.value(0).toString();
+      if (query.exec() && query.next()) {
+        const QString first = query.value(0).toString();
+        if (!query.next()) return first;
+      }
     }
   }
   return {};
@@ -494,7 +501,7 @@ GameModeWindow InGameGuide::gameWindow(const QVariantMap& session) const {
   return {};
 }
 
-QJsonObject InGameGuide::payload() const {
+QJsonObject InGameGuide::payload(bool includeFull) const {
   auto data = GuidePayload::build(m_session, m_metadata, m_output, m_family, m_pauseWhileOpen, m_paused, {}, false);
   auto model = data.value("data").toObject();
   if (!m_session.isEmpty()) {
@@ -509,8 +516,9 @@ QJsonObject InGameGuide::payload() const {
     }
     // How to reach RetroArch's own menu now that Home opens the guide.
     if (!m_retroArchCombo.isEmpty()) game.insert("retroarchMenu", m_retroArchCombo);
-    // Read-only personal note for display inside the guide card only (never sent to Ask/Discord).
-    if (!m_note.isEmpty()) game.insert("note", m_note);
+    // Keep personal notes and large achievement lists off the CLI summon argv (avoiding E2BIG
+    // and /proc/cmdline exposure); deliver them immediately over the authenticated Unix socket.
+    if (includeFull && !m_note.isEmpty()) game.insert("note", m_note);
     const auto items = m_achievements;
     if (!items.isEmpty() || m_achievementsTotal > 0) {
       auto achievements = game.value("achievements").toObject();
@@ -521,7 +529,7 @@ QJsonObject InGameGuide::payload() const {
       achievements.insert("total", achievements.value("total").toInt(total));
       achievements.insert("unlocked", achievements.value("unlocked").toInt(unlockedCount));
       achievements.insert("truncated", total > int(items.size()));
-      achievements.insert("items", items);
+      if (includeFull) achievements.insert("items", items);
       game.insert("achievements", achievements);
     }
     model.insert("game", game);
@@ -529,7 +537,11 @@ QJsonObject InGameGuide::payload() const {
     if (!stats.isEmpty()) model.insert("performance", stats);
   }
   if (!m_session.isEmpty() && !m_highlights.isEmpty()) model.insert("highlights", m_highlights);
-  if (!m_session.isEmpty() && !m_ask.isEmpty()) model.insert("ask", m_ask);
+  if (!m_session.isEmpty() && !m_ask.isEmpty()) {
+    QJsonObject askPayload = m_ask;
+    if (!includeFull) askPayload.remove("text");
+    model.insert("ask", askPayload);
+  }
   // Desktop is Game Mode's park; a game outside Game Mode or parked is already on the desktop.
   model.insert("desktop", !m_session.isEmpty() && m_context.value("gameModeActive").toBool() &&
                               !m_context.value("gameModeParked").toBool());
@@ -623,13 +635,15 @@ void InGameGuide::stopGuard() {
     connect(guard, &QProcess::finished, this, [this, guard, release] {
       release();
       if (m_stoppingGuard == guard) m_stoppingGuard = nullptr;
-      if (m_pendingPause && m_opened && m_pauseWhileOpen && !m_session.isEmpty()) {
+      if (m_pendingPause && (m_opened || m_opening) && m_pauseWhileOpen && !m_session.isEmpty()) {
         m_pendingPause = false;
         if (!setPaused(true)) {
           m_pauseWhileOpen = false;
           m_persistPauseOnSuccess = false;
-          send({{"type", "update"}, {"payload", payload()}});
-          toast("Could not pause this game", "It stays running while the guide is open");
+          if (m_opened) {
+            send({{"type", "update"}, {"payload", payload()}});
+            toast("Could not pause this game", "It stays running while the guide is open");
+          }
         }
       }
     });
@@ -654,16 +668,16 @@ bool InGameGuide::toggle(const QString& node, bool fallback) {
   m_input.grab(node, &pad, &error);
   m_grabWarning = error;
   if (!node.isEmpty()) m_family = pad;
+  m_opening = true;
   if (!m_session.isEmpty() && m_pauseWhileOpen && !setPaused(true)) {
     m_pauseWhileOpen = false;
     qWarning("Guide: pause unavailable; the game remains running.");
   }
-  m_opening = true;
   m_poll.start();
   const auto token = m_token;
   QTimer::singleShot(3000, this, [this, token] { if (token == m_token && m_opening) finishClose(true); });
   qInfo("Guide timing: summon dispatched elapsed_ms=%lld", m_summonClock.elapsed());
-  shell({"shell", "summon", "omakade.guide", QString::fromUtf8(QJsonDocument(m_lastPayload = payload()).toJson(QJsonDocument::Compact))},
+  shell({"shell", "summon", "omakade.guide", QString::fromUtf8(QJsonDocument(m_lastPayload = payload(false)).toJson(QJsonDocument::Compact))},
         [this, token, fallback](bool ok, const QByteArray& reply) {
           if (token != m_token) return;
           if (!ok || reply.trimmed() == "unknown" || reply.trimmed() == "false" || reply.trimmed() == "error") {

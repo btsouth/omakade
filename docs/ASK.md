@@ -42,8 +42,9 @@ sockets (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`,
   `$XDG_RUNTIME_DIR/omakade/ask/shots` (`0700` directory, `0600` JPEG). If
   `$XDG_RUNTIME_DIR` is unavailable or symlinked, Ask refuses to run rather
   than falling back to `/tmp`.
-- Screenshots are deleted automatically when a non-lookup answer completes,
-  when a lookup completes, on failure, timeout, policy violation, game change,
+- Screenshots are deleted automatically when an answer completes (immediately
+  for Codex; immediately after **Look it up** or after a 5-minute TTL for
+  Claude Code), as well as on failure, timeout, policy violation, game change,
   game exit, or daemon startup.
 - Answers are kept only in memory for the current running game session and
   are never written to disk or included in backups.

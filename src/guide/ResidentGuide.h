@@ -50,8 +50,10 @@ public:
                                                   const WindowProcessLookup& lookup,
                                                   const ProcessCheck& alive,
                                                   const std::function<bool(qint64)>& launcher,
-                                                  const QHash<qint64, qint64>& parents = {});
+                                                  const QHash<qint64, qint64>& parents = {},
+                                                  const std::function<bool(qint64)>& wrapper = &ResidentGuide::isWrapperPid);
   [[nodiscard]] static bool isLauncherPid(qint64 pid);
+  [[nodiscard]] static bool isWrapperPid(qint64 pid);
   // A published game followed by its window, such as Game Vibes, whose window is open:
   // matched by its address and class, never by a process. With `focusedOnly`, only when its
   // window is the active one. Empty when none is.

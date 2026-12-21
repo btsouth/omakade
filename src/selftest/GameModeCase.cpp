@@ -925,7 +925,7 @@ void driveGameMode(Harness& harness, AppContext& app) {
     });
     gameStop.setSnapshotProvider([] {
       ProcessSnapshot process;
-      process.pid = 4242;
+      process.pid = qMax<qint64>(900000, QCoreApplication::applicationPid() + 10000);
       process.procStart = 424200;
       process.comm = "fixture-game";
       process.arguments = {"/fixtures/game/fixture-game"};

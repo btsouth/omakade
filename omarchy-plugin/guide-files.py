@@ -622,6 +622,13 @@ def ask_shot(output, scale, folder, window_addr='', window_pid=''):
     geometry = verified_game_geometry(output, window_addr, pid_val)
     if not geometry:
         return 1
+    try:
+        dims = geometry.split(' ', 1)[1].split('x', 1)
+        longest = max(int(dims[0]), int(dims[1]))
+        if longest > 1600:
+            factor = min(factor, 1600.0 / longest)
+    except (IndexError, ValueError):
+        pass
     target = Path(folder)
     if target.is_symlink():
         return 1

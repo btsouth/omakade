@@ -20,14 +20,43 @@ constexpr qsizetype kOutputLimit = 4 * 1024 * 1024;
 constexpr qsizetype kErrorLimit = 8 * 1024;
 constexpr qint64 kImageLimit = 16 * 1024 * 1024;
 
+bool isOwnedPrivateDir(const QString& path) {
+  if (path.isEmpty()) return false;
+  const QFileInfo info(path);
+  return info.exists() && info.isDir() && !info.isSymLink() &&
+         info.ownerId() == static_cast<uint>(::geteuid());
+}
+
 bool ensurePrivateDir(const QString& path) {
   if (path.isEmpty()) return false;
   const QFileInfo info(path);
   if (info.isSymLink()) return false;
   if (!PrivateStorage::makeDirectory(path)) return false;
-  const QFileInfo created(path);
-  return created.isDir() && !created.isSymLink() &&
-         created.ownerId() == static_cast<uint>(::geteuid());
+  return isOwnedPrivateDir(path);
+}
+
+bool validShotDirectoryChain(const QString& rootFolder, const QString& shotsDir) {
+  if (!isOwnedPrivateDir(rootFolder) || !isOwnedPrivateDir(shotsDir)) return false;
+  const QString canonRoot = QFileInfo(rootFolder).canonicalFilePath();
+  const QString canonShots = QFileInfo(shotsDir).canonicalFilePath();
+  return !canonRoot.isEmpty() && !canonShots.isEmpty() &&
+         canonShots == canonRoot + QStringLiteral("/shots");
+}
+
+void removeOwnedAskCaptures(const QString& rootFolder, const QString& shotsDir,
+                            const QString& keepCanonicalPath = {}) {
+  if (!validShotDirectoryChain(rootFolder, shotsDir)) return;
+  const QString canonShots = QFileInfo(shotsDir).canonicalFilePath();
+  const uint uid = static_cast<uint>(::geteuid());
+  const auto entries = QDir(canonShots).entryInfoList(QDir::Files | QDir::NoSymLinks);
+  for (const auto& entry : entries) {
+    if (entry.isSymLink() || !entry.isFile() || entry.ownerId() != uid) continue;
+    if (!entry.fileName().endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)) continue;
+    const QString canonFile = entry.canonicalFilePath();
+    if (canonFile.isEmpty() || !canonFile.startsWith(canonShots + QLatin1Char('/'))) continue;
+    if (!keepCanonicalPath.isEmpty() && canonFile == keepCanonicalPath) continue;
+    QFile::remove(canonFile);
+  }
 }
 
 void signalGroup(qint64 group, int signal) {
@@ -59,9 +88,9 @@ AskService::AskService(Environment environment, QObject* parent)
       emit statusChanged();
     }
   });
-  if (storageReady()) {
-    ensurePrivateDir(shotFolder());
-    // Purge any leftover screenshot from a prior crashed session on startup.
+  if (storageReady() && ensurePrivateDir(m_environment.folder) && ensurePrivateDir(shotFolder())) {
+    // Purge any leftover screenshot from a prior crashed session on startup, only after the
+    // full directory chain is verified private and non-symlinked.
     dropImage();
   }
   reload();
@@ -130,7 +159,9 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
   game.appId = metadata.value(QStringLiteral("appId")).toString().trimmed();
   if (game.appId.isEmpty()) game.appId = session.value(QStringLiteral("path")).toString().trimmed();
   game.title = metadata.value(QStringLiteral("title")).toString().trimmed();
-  if (game.title.isEmpty()) game.title = session.value(QStringLiteral("name")).toString().trimmed();
+  if (game.title.isEmpty() && !session.value(QStringLiteral("nameFromWindowTitle")).toBool()) {
+    game.title = session.value(QStringLiteral("name")).toString().trimmed();
+  }
   for (const auto& key : {QStringLiteral("platform"), QStringLiteral("system")}) {
     const auto value = metadata.value(key);
     if (value.typeId() == QMetaType::QString && !value.toString().trimmed().isEmpty()) {
@@ -162,6 +193,16 @@ bool AskService::storageReady() const {
   if (rootInfo.exists() && (rootInfo.isSymLink() || !rootInfo.isDir() ||
                             rootInfo.ownerId() != static_cast<uint>(::geteuid()))) {
     return false;
+  }
+  const QFileInfo shotsInfo(shotFolder());
+  if (shotsInfo.exists() && (shotsInfo.isSymLink() || !shotsInfo.isDir() ||
+                             shotsInfo.ownerId() != static_cast<uint>(::geteuid()))) {
+    return false;
+  }
+  if (rootInfo.exists() && shotsInfo.exists()) {
+    const QString canonRoot = rootInfo.canonicalFilePath();
+    const QString canonShots = shotsInfo.canonicalFilePath();
+    if (canonRoot.isEmpty() || canonShots != canonRoot + QStringLiteral("/shots")) return false;
   }
   return true;
 }
@@ -232,11 +273,7 @@ bool AskService::ask(const QString& mode, const QString& image) {
   } else {
     const auto picture = acceptedImage(image);
     if (picture.isEmpty()) return false;
-    const auto entries =
-        QDir(shotFolder()).entryInfoList(QDir::Files | QDir::System | QDir::Hidden);
-    for (const auto& entry : entries) {
-      if (entry.canonicalFilePath() != picture) QFile::remove(entry.absoluteFilePath());
-    }
+    removeOwnedAskCaptures(m_environment.folder, shotFolder(), picture);
     m_image = picture;
   }
 
@@ -401,11 +438,7 @@ void AskService::reset() {
 
 void AskService::dropImage() {
   m_shotTtl.stop();
-  if (!shotFolder().isEmpty()) {
-    const auto entries =
-        QDir(shotFolder()).entryInfoList(QDir::Files | QDir::System | QDir::Hidden);
-    for (const auto& entry : entries) QFile::remove(entry.absoluteFilePath());
-  }
+  removeOwnedAskCaptures(m_environment.folder, shotFolder());
   m_image.clear();
 }
 
@@ -447,13 +480,13 @@ bool AskService::verifySupportedCli(const QString& programPath, QString* error) 
 }
 
 QString AskService::acceptedImage(const QString& path) const {
-  if (path.isEmpty() || shotFolder().isEmpty()) return {};
+  if (path.isEmpty() || !validShotDirectoryChain(m_environment.folder, shotFolder())) return {};
   const QFileInfo info(path);
   if (info.isSymLink() || !info.isFile() || info.size() <= 0 || info.size() > kImageLimit) {
     return {};
   }
   if (info.ownerId() != static_cast<uint>(::geteuid())) return {};
-  const QString expectedDir = QDir(shotFolder()).canonicalPath();
+  const QString expectedDir = QFileInfo(shotFolder()).canonicalFilePath();
   if (expectedDir.isEmpty() || info.absoluteDir().canonicalPath() != expectedDir) return {};
   return info.canonicalFilePath();
 }

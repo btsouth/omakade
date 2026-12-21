@@ -12,6 +12,7 @@ class GuideClient final : public QObject {
 public:
   explicit GuideClient(bool enabled, QObject* parent = nullptr);
   static QString socketPath();
+  static bool isDeletedDaemonExeTarget(QByteArrayView target);
   static void ensureResident(QObject* owner, std::function<void()> done = {});
   static void enableResidentOnce(QObject* owner, std::function<void()> done = {});
   static void setUpRecorder(QObject* owner, bool recording, std::function<void()> done = {});

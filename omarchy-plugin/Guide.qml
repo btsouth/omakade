@@ -885,12 +885,14 @@ Item {
         root.notice("Could not capture game window", "Switch back to the game window before asking")
         return
       }
-      var targetScale = screen.width > 1600 ? (1600 / screen.width) : 1
-      var askToken = root.token
+      var longest = Math.max(screen.width, screen.height)
+      var targetScale = longest > 1600 ? (1600 / longest) : 1
+      var askToken = root.backend ? String(root.backend.token || "") : ""
       capture.askShot(root.outputName, targetScale, folder, winAddr, winPid, function(ok, shotPath) {
         if (root.captureKind === "") root.capturing = false
+        var currentToken = root.backend ? String(root.backend.token || "") : ""
         if (ok && shotPath) {
-          var sameGame = root.opened && root.token === askToken && root.backend
+          var sameGame = root.opened && askToken !== "" && currentToken === askToken && root.backend
                          && root.game && Number(root.game.pid || 0) === gamePid
                          && String(root.game.windowAddress || "") === winAddr
           if (!sameGame) {
@@ -904,7 +906,7 @@ Item {
             procStart: gameStart,
             windowAddress: winAddr
           })
-        } else if (root.opened && root.token === askToken) {
+        } else if (root.opened && askToken !== "" && currentToken === askToken) {
           root.notice("Could not capture game window", "Switch back to the game window before asking")
         }
       })

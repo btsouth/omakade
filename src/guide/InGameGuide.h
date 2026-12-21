@@ -94,7 +94,7 @@ signals:
 private:
   friend class InGameGuideTests;
   void refreshGame();
-  QJsonObject payload() const;
+  QJsonObject payload(bool includeFull = true) const;
   bool setPaused(bool paused);
   void stopGuard();
   void poll();

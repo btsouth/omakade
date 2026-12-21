@@ -433,9 +433,17 @@ private slots:
     qint64 launcherPid = -1;
     const auto session = [&](const QVariantList& sessions, const QJsonArray& windows, qint64 focused) {
       return ResidentGuide::processSession(sessions, windows, focused, noPrefix, &ProcFs::processAlive,
-                                           [&](qint64 pid) { return pid == launcherPid; }, parents);
+                                           [&](qint64 pid) { return pid == launcherPid; }, parents,
+                                           [&](qint64 pid) { return pid == wrapperPid; });
     };
     const QJsonArray clients{QJsonObject{{"pid", wrapperPid}}};
+    // A non-wrapper ancestor (such as a terminal or shell that launched an emulator) must never
+    // be adopted as the game's window owner when using the production wrapper check.
+    QVERIFY(ResidentGuide::processSession(candidates, clients, wrapperPid, noPrefix,
+                                          &ProcFs::processAlive,
+                                          [&](qint64 pid) { return pid == launcherPid; }, parents,
+                                          &ResidentGuide::isWrapperPid)
+                .isEmpty());
     // Focused, and behind another window.
     const auto focused = session(candidates, clients, wrapperPid);
     QCOMPARE(focused.value("path").toString(), QStringLiteral("/roms/game"));

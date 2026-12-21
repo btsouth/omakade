@@ -193,16 +193,17 @@ std::optional<int> renderWindow(Harness& harness, AppContext& app) {
       stopFixtureReads = 0;
       gameStop.setLiveness([](qint64, qint64) { return ++stopFixtureReads % 3 != 0; });
       gameStop.setSnapshotProvider([fixtureInstall, fixtureRom] {
+        const qint64 basePid = qMax<qint64>(900000, QCoreApplication::applicationPid() + 10000);
         QVector<ProcessSnapshot> processes;
         ProcessSnapshot running;
-        running.pid = 4242;
+        running.pid = basePid;
         running.procStart = 424200;
         running.comm = QStringLiteral("fixture-game");
         running.arguments = {QStringLiteral("fixture-game")};
         running.exePath = fixtureInstall + QStringLiteral("/fixture-game");
         processes.append(running);
         ProcessSnapshot emulator;
-        emulator.pid = 4243;
+        emulator.pid = basePid + 1;
         emulator.procStart = 424300;
         emulator.comm = QStringLiteral("cemu");
         emulator.arguments = {QStringLiteral("/usr/bin/cemu"), QStringLiteral("-g"), fixtureRom};

@@ -38,6 +38,17 @@ bool homeButtonOpensGuide() {
   return !off.match(QString::fromUtf8(file.readAll())).hasMatch();
 }
 
+QString configuredSteamId() {
+  const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
+                       QStringLiteral("/omakade/config.toml");
+  QFile file(path);
+  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return {};
+  static const QRegularExpression steamIdPattern(
+      QStringLiteral("(?m)^steam_id\\s*=\\s*\"(7656119[0-9]{10})\"\\s*$"));
+  const QRegularExpressionMatch match = steamIdPattern.match(QString::fromUtf8(file.readAll()));
+  return match.hasMatch() ? match.captured(1) : QString{};
+}
+
 // Fast stat-only parent PID table for process-tree ancestry checks without reading cmdline/exe/environ.
 QHash<qint64, qint64> readParentPids() {
   QHash<qint64, qint64> parents;
@@ -321,11 +332,15 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
                   ? SteamInstalls::installPath(libraryPath, installDir)
                   : QString{};
           qint64 steamMinutes = query.value(7).toLongLong();
-          QSqlQuery ownedQuery(database);
-          ownedQuery.prepare("SELECT MAX(playtime_minutes) FROM owned_games WHERE app_id = ?");
-          ownedQuery.addBindValue(appId);
-          if (ownedQuery.exec() && ownedQuery.next()) {
-            steamMinutes = qMax(steamMinutes, ownedQuery.value(0).toLongLong());
+          const QString steamId = configuredSteamId();
+          if (!steamId.isEmpty()) {
+            QSqlQuery ownedQuery(database);
+            ownedQuery.prepare("SELECT MAX(playtime_minutes) FROM owned_games WHERE app_id = ? AND steam_id = ?");
+            ownedQuery.addBindValue(appId);
+            ownedQuery.addBindValue(steamId);
+            if (ownedQuery.exec() && ownedQuery.next()) {
+              steamMinutes = qMax(steamMinutes, ownedQuery.value(0).toLongLong());
+            }
           }
           result.metadata = {{"title", query.value(1)}, {"appId", appId}, {"coverPath", query.value(4)},
                              {"heroPath", query.value(5)}, {"logoPath", query.value(6)}};
@@ -361,6 +376,29 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
               result.metadata.insert("appId", resolvedId);
             }
             if (xq.value(1).toInt() != 0) result.metadata.insert("online", true);
+          }
+        } else if (source == QLatin1String("RetroArch") && !id.isEmpty()) {
+          QSqlQuery rq(database);
+          rq.prepare("SELECT game_id, name, system, playtime_seconds FROM retroarch_games "
+                     "WHERE game_id = ? OR content_path = ? LIMIT 1");
+          rq.addBindValue(id);
+          rq.addBindValue(result.session.value("path").toString());
+          if (rq.exec() && rq.next()) {
+            if (const QString resolvedId = rq.value(0).toString(); !resolvedId.isEmpty()) {
+              id = resolvedId;
+              result.metadata.insert("appId", resolvedId);
+              result.session.insert("appId", resolvedId);
+            }
+            if (const QString title = rq.value(1).toString(); !title.isEmpty()) {
+              result.metadata.insert("title", title);
+              result.session.insert("name", title);
+            }
+            if (const QString sys = rq.value(2).toString(); !sys.isEmpty()) {
+              result.metadata.insert("system", sys);
+            }
+            if (const qint64 secs = rq.value(3).toLongLong(); secs > 0) {
+              result.metadata.insert("playtimeSeconds", secs);
+            }
           }
         }
         loadCatalogDetails(source, id, runner, result.session.value("path").toString());
@@ -431,7 +469,10 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
     const int monitor = client.value("monitor").toInt(-1);
     for (const auto& value : monitors) if (value.toObject().value("id").toInt(-2) == monitor) result.output = value.toObject().value("name").toString();
     result.window.output = result.output;
-    if (!result.session.isEmpty() && result.session.value("name").toString().isEmpty()) result.session.insert("name", client.value("title").toString());
+    if (!result.session.isEmpty() && result.session.value("name").toString().isEmpty()) {
+      result.session.insert("name", client.value("title").toString());
+      result.session.insert("nameFromWindowTitle", true);
+    }
     break;
   }
   if (!result.session.isEmpty() && !windowSession) {
@@ -729,22 +770,28 @@ void ResidentGuide::refresh() {
       auto* watcher = new QFutureWatcher<Snapshot>(this);
       connect(watcher, &QFutureWatcher<Snapshot>::finished, this, [this, watcher] {
         const auto result = watcher->result(); watcher->deleteLater(); m_refreshing = false; m_ready = true; m_locked = result.locked; m_gameFocused = result.focused;
-        m_guide.setSnapshot(result.session, result.metadata, result.output, result.window);
-        if (m_highlights) m_highlights->follow(HighlightService::gameFrom(result.session, result.metadata, result.output));
-        if (m_ask) m_ask->follow(AskService::gameFrom(result.session, result.metadata));
+        if (!m_guide.showing()) {
+          m_guide.setSnapshot(result.session, result.metadata, result.output, result.window);
+          if (m_highlights) m_highlights->follow(HighlightService::gameFrom(result.session, result.metadata, result.output));
+          if (m_ask) m_ask->follow(AskService::gameFrom(result.session, result.metadata));
+        }
         if (m_guide.hasGame()) m_refresh.start(); else m_refresh.stop();
         emit snapshotReady();
         if (m_refreshPending) { m_refreshPending = false; m_debounce.start(); }
         // This is the only provisioning path. Never mutate a plugin directory mid-game.
-        const bool provision = !m_provisioned && !m_provisioning && m_provisionRetry->attempts < 3 && result.session.isEmpty() &&
+        const bool provision = !m_provisioned && !m_provisioning && m_provisionRetry->attempts < 3 &&
+                               m_provisionRetry->reloadAttempts < 3 && result.session.isEmpty() &&
                                !m_environment.value("HYPRLAND_INSTANCE_SIGNATURE").isEmpty();
         if (provision) {
           m_provisioning = true;
           GuidePlugin::ensureAsync(GuidePlugin::defaultPaths(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
             QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation), QCoreApplication::applicationDirPath()), this, [this](bool ok) {
               m_provisioned = ok;
-              if (ok || m_provisionRetry->attempts >= 3) m_provisioning = false;
-              else QTimer::singleShot(5000, this, [this] { m_provisioning = false; refresh(); });
+              if (ok || m_provisionRetry->attempts >= 3 || m_provisionRetry->reloadAttempts >= 3) {
+                m_provisioning = false;
+              } else {
+                QTimer::singleShot(5000, this, [this] { m_provisioning = false; refresh(); });
+              }
             }, m_provisionRetry, m_environment, [environment = m_environment, published = m_published,
                 liveSessions = m_liveSessions,
                 generation = m_desktopGeneration, observed = m_desktopGeneration->load()] {
@@ -776,18 +823,40 @@ bool ResidentGuide::isLauncherPid(qint64 pid) {
   return ProcFs::isLauncherProcess(process);
 }
 
+bool ResidentGuide::isWrapperPid(qint64 pid) {
+  if (pid <= 1) return false;
+  const QString base = QStringLiteral("/proc/%1").arg(pid);
+  if (QFileInfo(base).ownerId() != static_cast<uint>(::geteuid())) return false;
+  auto matchesGamescope = [](QByteArrayView name) {
+    constexpr QByteArrayView kDeleted(" (deleted)");
+    if (name.endsWith(kDeleted)) name = name.first(name.size() - kDeleted.size());
+    const qsizetype slash = name.lastIndexOf('/');
+    if (slash >= 0) name = name.mid(slash + 1);
+    return name == "gamescope" || name == "gamescope-wl";
+  };
+  char target[4096];
+  const ssize_t len =
+      ::readlink((base + QStringLiteral("/exe")).toUtf8().constData(), target, sizeof(target) - 1);
+  if (len > 0 && matchesGamescope(QByteArrayView(target, len))) return true;
+  QFile comm(base + QStringLiteral("/comm"));
+  if (comm.open(QIODevice::ReadOnly) && matchesGamescope(comm.readAll().trimmed())) return true;
+  return false;
+}
+
 QVariantMap ResidentGuide::processSession(const QVariantList& candidates, const QJsonArray& clients,
                                           qint64 focusedPid, const WindowProcessLookup& lookup,
                                           const ProcessCheck& alive,
                                           const std::function<bool(qint64)>& launcher,
-                                          const QHash<qint64, qint64>& parents) {
+                                          const QHash<qint64, qint64>& parents,
+                                          const std::function<bool(qint64)>& wrapper) {
   const auto live = [&alive](const QVariantMap& session) {
     return alive(session.value("pid").toLongLong(), session.value("procStart").toLongLong());
   };
-  // A wrapper such as Gamescope owns the window and the game the recorder found runs a few
-  // processes below it.
-  const auto under = [&parents](qint64 windowPid, qint64 sessionPid) {
+  // Only a positively identified display wrapper (Gamescope) may stand in as the game's
+  // window owner; never adopt a parent terminal or shell that launched an emulator.
+  const auto under = [&parents, &wrapper](qint64 windowPid, qint64 sessionPid) {
     if (windowPid <= 1 || sessionPid == windowPid) return false;
+    if (wrapper && !wrapper(windowPid)) return false;
     for (int depth = 0; depth < 4 && sessionPid > 1; ++depth) {
       sessionPid = parents.value(sessionPid);
       if (sessionPid == windowPid) return true;

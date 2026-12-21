@@ -51,20 +51,28 @@ bool runningSessiondHasDeletedBinary() {
     if (entry.toLongLong(&ok) <= 0 || !ok) continue;
     const QString base = QStringLiteral("/proc/") + entry;
     if (QFileInfo(base).ownerId() != uid) continue;
-    QFile comm(base + QStringLiteral("/comm"));
-    if (!comm.open(QIODevice::ReadOnly)) continue;
-    if (comm.readAll().trimmed() != "omakade-sessiond") continue;
+    // Match /proc/<pid>/exe directly: Linux truncates /proc/<pid>/comm to 15 chars
+    // ("omakade-session"), so comparing comm against "omakade-sessiond" can never match.
     char target[4096];
     const ssize_t len =
         ::readlink((base + QStringLiteral("/exe")).toUtf8().constData(), target, sizeof(target) - 1);
     if (len > 0) {
       target[len] = '\0';
-      if (QByteArrayView(target, len).endsWith(" (deleted)")) return true;
+      if (GuideClient::isDeletedDaemonExeTarget(QByteArrayView(target, len))) return true;
     }
   }
   return false;
 }
 } // namespace
+
+bool GuideClient::isDeletedDaemonExeTarget(QByteArrayView target) {
+  constexpr QByteArrayView kSuffix(" (deleted)");
+  if (!target.endsWith(kSuffix)) return false;
+  const QByteArrayView path = target.first(target.size() - kSuffix.size());
+  const qsizetype slash = path.lastIndexOf('/');
+  const QByteArrayView base = slash >= 0 ? path.mid(slash + 1) : path;
+  return base == "omakade-sessiond";
+}
 
 // The package does not start the service for every account. Enable it once for the user
 // who runs Omakade, on Omarchy or not, so it starts with their desktop from then on. The

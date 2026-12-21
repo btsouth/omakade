@@ -36,7 +36,11 @@ bool setBarWidgetEnabled(const Paths& paths, bool enabled);
 // Links the packaged plugin when nothing occupies its folder (a user's own copy or link is
 // never replaced) and enables it once. Without Omarchy's shell running it enables nothing
 // and tries again on the next launch. Blocks for at most a few seconds. Returns usable().
-struct RetryState { bool rescanned = false; int attempts = 0; };
+struct RetryState {
+  bool rescanned = false;
+  int attempts = 0;
+  int reloadAttempts = 0;
+};
 bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry = {},
             const QProcessEnvironment& environment = QProcessEnvironment::systemEnvironment(),
             const std::function<bool()>& calm = {});

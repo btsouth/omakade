@@ -1,3 +1,4 @@
+#include "guide/GuideClient.h"
 #include "guide/GuideInput.h"
 #include "guide/GuideActions.h"
 #include "guide/GuidePlugin.h"
@@ -1086,6 +1087,32 @@ void InGameGuideTests::pluginReloadsWhenItsFilesChange() {
   QVERIFY(!GuidePlugin::ensure(enabled.paths, nullptr, QProcessEnvironment::systemEnvironment(), [] { return false; }));
   QVERIFY(GuidePlugin::ensure(enabled.paths, nullptr, QProcessEnvironment::systemEnvironment(), [] { return true; }));
   QVERIFY(GuidePlugin::ensure(enabled.paths, nullptr, QProcessEnvironment::systemEnvironment(), [] { return false; }));
+
+  // Failed shell restarts cap reloadAttempts at 3 so an upgrade never loops restarting the bar,
+  // while locked-session refusals do not burn reloadAttempts.
+  PluginFixture failing; failing.fakeShell("ok", true);
+  QVERIFY(GuidePlugin::ensure(failing.paths));
+  QFile qml3(failing.paths.bundledDir + "/Guide.qml");
+  QVERIFY(qml3.open(QIODevice::WriteOnly)); qml3.write("// upgraded v3\n"); qml3.close();
+  {
+    QFile lockedScript(failing.paths.restartProgram);
+    QVERIFY(lockedScript.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    lockedScript.write("#!/bin/sh\necho 'Refusing to restart Omarchy shell while the session is locked.' >&2\nexit 1\n");
+  }
+  QFile::setPermissions(failing.paths.restartProgram,
+                        QFile::permissions(failing.paths.restartProgram) | QFile::ExeOwner);
+  auto retry = std::make_shared<GuidePlugin::RetryState>();
+  QVERIFY(!GuidePlugin::ensure(failing.paths, retry));
+  QCOMPARE(retry->reloadAttempts, 0);
+  {
+    QFile badScript(failing.paths.restartProgram);
+    QVERIFY(badScript.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    badScript.write("#!/bin/sh\nexit 1\n");
+  }
+  QFile::setPermissions(failing.paths.restartProgram,
+                        QFile::permissions(failing.paths.restartProgram) | QFile::ExeOwner);
+  for (int i = 0; i < 5; ++i) QVERIFY(!GuidePlugin::ensure(failing.paths, retry));
+  QCOMPARE(retry->reloadAttempts, 3);
 }
 
 void InGameGuideTests::pluginKeepsUserCopyAndWaitsForShell() {
@@ -1539,9 +1566,35 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
       {"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}};
   guide.setSnapshot(gw2Session, gw2Meta, QStringLiteral("DP-2"), {});
   QVERIFY(!guide.m_pauseWhileOpen);
+  // A transient snapshot that loses metadata must never flip an online game back to auto-pause.
+  guide.setSnapshot(gw2Session, {{"title", "Guild Wars 2"}}, QStringLiteral("DP-2"), {});
+  QVERIFY(!guide.m_pauseWhileOpen);
   const auto payloadObj = GuidePayload::build(gw2Session, gw2Meta, QStringLiteral("DP-2"), QStringLiteral("xbox"),
                                               guide.m_pauseWhileOpen, false, {}, false);
   QVERIFY(payloadObj.value("data").toObject().value("game").toObject().value("canPause").toBool());
+
+  // CLI summon payload(false) keeps personal notes, achievement items, and Ask text off argv,
+  // while socket payload(true) delivers all of them.
+  guide.m_note = QStringLiteral("Private personal boss note");
+  guide.m_achievements = QJsonArray{QJsonObject{{"title", "A1"}, {"unlocked", true}}};
+  guide.m_achievementsTotal = 10;
+  guide.m_achievementsUnlocked = 1;
+  guide.m_ask = QJsonObject{{"agent", "Claude Code"}, {"state", "answer"}, {"text", "Go north."}};
+  const QJsonObject cliPayload = guide.payload(false).value("data").toObject();
+  QVERIFY(!cliPayload.value("game").toObject().contains("note"));
+  QVERIFY(!cliPayload.value("game").toObject().value("achievements").toObject().contains("items"));
+  QCOMPARE(cliPayload.value("game").toObject().value("achievements").toObject().value("total").toInt(), 10);
+  QVERIFY(!cliPayload.value("ask").toObject().contains("text"));
+  const QJsonObject fullPayload = guide.payload(true).value("data").toObject();
+  QCOMPARE(fullPayload.value("game").toObject().value("note").toString(), QStringLiteral("Private personal boss note"));
+  QCOMPARE(fullPayload.value("game").toObject().value("achievements").toObject().value("items").toArray().size(), 1);
+  QCOMPARE(fullPayload.value("ask").toObject().value("text").toString(), QStringLiteral("Go north."));
+
+  // Verify deleted-daemon detection matches /proc/<pid>/exe directly (not 15-char truncated comm).
+  QVERIFY(GuideClient::isDeletedDaemonExeTarget("/usr/bin/omakade-sessiond (deleted)"));
+  QVERIFY(!GuideClient::isDeletedDaemonExeTarget("/usr/bin/omakade-sessiond"));
+  QVERIFY(!GuideClient::isDeletedDaemonExeTarget("/usr/bin/omakade-session (deleted)"));
+  QVERIFY(!GuideClient::isDeletedDaemonExeTarget("/usr/bin/other-daemon (deleted)"));
 
   // User flips Pause while open off on a singleplayer game while guide is open; preference persists.
   const QVariantMap spSession{{"source", "Steam"}, {"path", "1091500"}, {"pid", 1002}, {"procStart", 600}};
@@ -1580,6 +1633,9 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
     QSqlDatabase::removeDatabase(conn);
   }
   QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Steam"), {}, QStringLiteral("42"), noteDbPath),
+           QString());
+  // Ambiguous multi-runner lookup when runner is unknown must return empty rather than guessing.
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Heroic"), {}, QStringLiteral("42"), noteDbPath),
            QString());
   QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Heroic"), QStringLiteral("legendary"),
                                     QStringLiteral("42"), noteDbPath),
