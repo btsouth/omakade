@@ -1216,6 +1216,59 @@ void BackupRecoveryTests::releasedDatabaseMigration() {
     db.close();
   }
   QSqlDatabase::removeDatabase(checkConn);
+
+  // Verify AppSettings::setAsk(false) asynchronously purges ask_history even when sessiond is not running.
+  {
+    const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+    const QByteArray prevRuntime = qgetenv("XDG_RUNTIME_DIR");
+    QTemporaryDir askTemp;
+    QVERIFY(askTemp.isValid());
+    qputenv("XDG_DATA_HOME", askTemp.path().toUtf8());
+    qputenv("XDG_RUNTIME_DIR", askTemp.path().toUtf8());
+    const auto restoreEnv = qScopeGuard([prevData, prevRuntime] {
+      if (prevData.isNull()) qunsetenv("XDG_DATA_HOME");
+      else qputenv("XDG_DATA_HOME", prevData);
+      if (prevRuntime.isNull()) qunsetenv("XDG_RUNTIME_DIR");
+      else qputenv("XDG_RUNTIME_DIR", prevRuntime);
+    });
+    const QString askDbPath = SessionDatabase::defaultDatabasePath();
+    const QString seedConn = QStringLiteral("appsettings-ask-purge-seed");
+    {
+      QSqlDatabase db;
+      QVERIFY(SessionDatabase::open(db, askDbPath, seedConn));
+      QSqlQuery q(db);
+      QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS ask_history ("
+                     "id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, "
+                     "runner TEXT NOT NULL DEFAULT '', app_id TEXT NOT NULL, "
+                     "title TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, "
+                     "answer TEXT NOT NULL, mode TEXT NOT NULL, created_at INTEGER NOT NULL)"));
+      QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                     "VALUES('Steam', '', '1284210', 'GW2', 'Q', 'A', 'next', 100)"));
+      db.close();
+    }
+    QSqlDatabase::removeDatabase(seedConn);
+
+    AppSettings askSettings(askTemp.filePath(QStringLiteral("ask-settings.toml")));
+    askSettings.setAsk(true);
+    askSettings.setAsk(false);
+
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+      int remaining = -1;
+      const QString pollConn = QStringLiteral("appsettings-ask-purge-poll");
+      {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), pollConn);
+        db.setDatabaseName(askDbPath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=500"));
+        if (db.open()) {
+          QSqlQuery q(db);
+          if (q.exec("SELECT COUNT(*) FROM ask_history") && q.next()) remaining = q.value(0).toInt();
+          db.close();
+        }
+      }
+      QSqlDatabase::removeDatabase(pollConn);
+      return remaining == 0;
+    }()), 5000);
+  }
 }
 
 int main(int argc, char** argv) {

@@ -203,7 +203,9 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
           .toString()
           .trimmed());
   game.appId = nonNull(metadata.value(QStringLiteral("appId")).toString().trimmed());
-  if (game.appId.isEmpty()) game.appId = nonNull(session.value(QStringLiteral("path")).toString().trimmed());
+  game.sessionPath = nonNull(session.value(QStringLiteral("path")).toString().trimmed());
+  game.winePrefix = nonNull(session.value(QStringLiteral("winePrefix")).toString().trimmed());
+  if (game.appId.isEmpty()) game.appId = game.sessionPath;
   game.title = nonNull(metadata.value(QStringLiteral("title")).toString().trimmed());
   if (game.title.isEmpty() && !session.value(QStringLiteral("nameFromWindowTitle")).toBool()) {
     game.title = nonNull(session.value(QStringLiteral("name")).toString().trimmed());
@@ -282,6 +284,8 @@ void AskService::follow(const Game& game) {
     if (!game.source.isEmpty()) m_game.source = game.source;
     if (!game.runner.isEmpty()) m_game.runner = game.runner;
     if (!game.appId.isEmpty()) m_game.appId = game.appId;
+    if (!game.sessionPath.isEmpty()) m_game.sessionPath = game.sessionPath;
+    if (!game.winePrefix.isEmpty()) m_game.winePrefix = game.winePrefix;
     if (!game.title.isEmpty()) m_game.title = game.title;
     if (!game.platform.isEmpty()) m_game.platform = game.platform;
     m_game.totalPlaytimeMinutes = game.totalPlaytimeMinutes;
@@ -297,6 +301,21 @@ void AskService::follow(const Game& game) {
     changed = true;
   }
   if (gameSwitched && available()) emit gameChanged(m_game, m_historyGen);
+  if (changed) emit statusChanged();
+}
+
+void AskService::clearActiveGame() {
+  const bool before = available();
+  const auto agent = m_agent;
+  const bool hadGame = m_game.pid > 0 || !m_turns.isEmpty() || !m_text.isEmpty() ||
+                       !m_pendingQuestion.isEmpty();
+  reload();
+  bool changed = before != available() || agent != m_agent;
+  if (hadGame) {
+    reset();
+    m_game = {};
+    changed = true;
+  }
   if (changed) emit statusChanged();
 }
 
@@ -525,7 +544,10 @@ void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackErr
 void AskService::clearConversation() {
   const Game current = m_game;
   reset();
-  if (!current.source.isEmpty() && !current.appId.isEmpty()) emit conversationCleared(current);
+  if (!current.source.isEmpty() &&
+      (!current.appId.isEmpty() || !current.sessionPath.isEmpty() || !current.winePrefix.isEmpty())) {
+    emit conversationCleared(current);
+  }
   emit statusChanged();
 }
 

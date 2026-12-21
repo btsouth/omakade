@@ -20,6 +20,7 @@
 #include <QSqlQuery>
 #include <QStandardPaths>
 #include <QRegularExpression>
+#include <QThread>
 #include <QUuid>
 #include <QtConcurrent>
 #include <memory>
@@ -32,6 +33,43 @@
 namespace {
 QString nonNullText(const QString& value) {
   return value.isNull() ? QStringLiteral("") : value;
+}
+
+bool openSessionDatabaseWithRetry(QSqlDatabase& db, const QString& path, const QString& connBase,
+                                  QString* actualConn, const char* context) {
+  constexpr int kDelaysMs[] = {25, 50, 100, 200};
+  for (int attempt = 0; attempt <= 4; ++attempt) {
+    const QString conn = connBase + QStringLiteral("-%1").arg(attempt);
+    if (SessionDatabase::open(db, path, conn)) {
+      if (actualConn) *actualConn = conn;
+      return true;
+    }
+    db = QSqlDatabase();
+    QSqlDatabase::removeDatabase(conn);
+    if (attempt < 4) QThread::msleep(static_cast<unsigned long>(kDelaysMs[attempt]));
+  }
+  qWarning("Guide: failed to open session database for %s after retries", context);
+  return false;
+}
+
+struct AskHistoryKey {
+  QString source;
+  QString runner;
+  QString appId;
+};
+
+AskHistoryKey canonicalAskHistoryKey(QSqlDatabase& db, const AskService::Game& game) {
+  const QString rawSource = nonNullText(game.source);
+  const QString rawRunner = nonNullText(game.runner);
+  const QString rawAppId = nonNullText(game.appId);
+  const auto resolved = InGameGuide::resolveLibraryNoteIdentity(
+      db, rawSource, rawRunner, rawAppId, nonNullText(game.sessionPath),
+      nonNullText(game.winePrefix));
+  if (resolved.status == InGameGuide::LibraryNoteResolveResult::Status::Found) {
+    return {nonNullText(resolved.key.source), nonNullText(resolved.key.runner),
+            nonNullText(resolved.key.appId)};
+  }
+  return {rawSource, rawRunner, rawAppId};
 }
 
 bool homeButtonOpensGuide() {
@@ -631,10 +669,10 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
 
   connect(m_ask.get(), &AskService::gameChanged, this,
           [this](const AskService::Game& game, quint64 generation) {
-            if (game.source.isEmpty() || game.appId.isEmpty()) return;
-            const QString source = nonNullText(game.source);
-            const QString runner = nonNullText(game.runner);
-            const QString appId = nonNullText(game.appId);
+            if (game.source.isEmpty() ||
+                (game.appId.isEmpty() && game.sessionPath.isEmpty() && game.winePrefix.isEmpty())) {
+              return;
+            }
             auto* watcher = new QFutureWatcher<QList<AskAgent::Turn>>(this);
             connect(watcher, &QFutureWatcher<QList<AskAgent::Turn>>::finished, this,
                     [this, watcher, game, generation] {
@@ -644,23 +682,32 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                         m_ask->setConversationHistory(game, turns, generation);
                       }
                     });
-            watcher->setFuture(QtConcurrent::run(&m_askHistoryPool, [source, runner, appId] {
+            watcher->setFuture(QtConcurrent::run(&m_askHistoryPool, [game] {
               QList<AskAgent::Turn> turns;
-              const QString conn = QStringLiteral("omakade-ask-load-") +
-                                   QUuid::createUuid().toString(QUuid::WithoutBraces);
-              const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+              const QString connBase = QStringLiteral("omakade-ask-load-") +
+                                       QUuid::createUuid().toString(QUuid::WithoutBraces);
+              QString conn;
+              const auto cleanup = qScopeGuard([&conn] {
+                if (!conn.isEmpty()) QSqlDatabase::removeDatabase(conn);
+              });
               {
                 QSqlDatabase db;
-                if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) {
+                if (!openSessionDatabaseWithRetry(db, SessionDatabase::defaultDatabasePath(),
+                                                  connBase, &conn, "ask-load")) {
+                  return turns;
+                }
+                const auto key = canonicalAskHistoryKey(db, game);
+                if (key.source.isEmpty() || key.appId.isEmpty()) {
+                  db.close();
                   return turns;
                 }
                 QSqlQuery q(db);
                 q.prepare(QStringLiteral(
                     "SELECT question, answer FROM ask_history "
                     "WHERE source = ? AND runner = ? AND app_id = ? ORDER BY id DESC LIMIT 6"));
-                q.addBindValue(source);
-                q.addBindValue(runner);
-                q.addBindValue(appId);
+                q.addBindValue(key.source);
+                q.addBindValue(key.runner);
+                q.addBindValue(key.appId);
                 if (q.exec()) {
                   QList<QPair<QString, QString>> rows;
                   while (q.next()) rows.append({q.value(0).toString(), q.value(1).toString()});
@@ -675,28 +722,65 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
             }));
           });
   connect(m_ask.get(), &AskService::conversationCleared, this, [this](const AskService::Game& game) {
-    if (game.source.isEmpty() || game.appId.isEmpty()) return;
-    const QString source = nonNullText(game.source);
-    const QString runner = nonNullText(game.runner);
-    const QString appId = nonNullText(game.appId);
-    (void)QtConcurrent::run(&m_askHistoryPool, [source, runner, appId] {
-      const QString conn = QStringLiteral("omakade-ask-clear-") +
-                           QUuid::createUuid().toString(QUuid::WithoutBraces);
-      const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+    if (game.source.isEmpty() ||
+        (game.appId.isEmpty() && game.sessionPath.isEmpty() && game.winePrefix.isEmpty())) {
+      return;
+    }
+    const QString rawSource = nonNullText(game.source);
+    const QString rawRunner = nonNullText(game.runner);
+    const QString rawAppId = nonNullText(game.appId);
+    (void)QtConcurrent::run(&m_askHistoryPool, [game, rawSource, rawRunner, rawAppId] {
+      const QString connBase = QStringLiteral("omakade-ask-clear-") +
+                               QUuid::createUuid().toString(QUuid::WithoutBraces);
+      QString conn;
+      const auto cleanup = qScopeGuard([&conn] {
+        if (!conn.isEmpty()) QSqlDatabase::removeDatabase(conn);
+      });
       {
         QSqlDatabase db;
-        if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) return;
+        if (!openSessionDatabaseWithRetry(db, SessionDatabase::defaultDatabasePath(), connBase,
+                                          &conn, "ask-clear")) {
+          return;
+        }
+        const auto key = canonicalAskHistoryKey(db, game);
         QSqlQuery q(db);
         if (q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
           QSqlQuery check(db);
           if (check.exec(QStringLiteral(
                   "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
               check.next()) {
-            q.prepare(QStringLiteral(
-                "DELETE FROM ask_history WHERE source = ? AND runner = ? AND app_id = ?"));
-            q.addBindValue(source);
-            q.addBindValue(runner);
-            q.addBindValue(appId);
+            // Delete canonical library identity, raw session identity, and any legacy
+            // external-recorder path identity (never a shared wine prefix) so pre-upgrade
+            // or cross-launch rows cannot survive Clear.
+            const QString rawPath = nonNullText(game.sessionPath);
+            const QString rawPrefix = nonNullText(game.winePrefix);
+            const bool includeRawPath = !rawPath.isEmpty() && rawPath != rawPrefix;
+            if (includeRawPath) {
+              q.prepare(QStringLiteral(
+                  "DELETE FROM ask_history "
+                  "WHERE (source = ? AND runner = ? AND app_id = ?) "
+                  "OR (source = ? AND runner = ? AND app_id = ?) "
+                  "OR (source = ? AND runner = '' AND app_id = ?)"));
+              q.addBindValue(key.source);
+              q.addBindValue(key.runner);
+              q.addBindValue(key.appId);
+              q.addBindValue(rawSource);
+              q.addBindValue(rawRunner);
+              q.addBindValue(rawAppId);
+              q.addBindValue(rawSource);
+              q.addBindValue(rawPath);
+            } else {
+              q.prepare(QStringLiteral(
+                  "DELETE FROM ask_history "
+                  "WHERE (source = ? AND runner = ? AND app_id = ?) "
+                  "OR (source = ? AND runner = ? AND app_id = ?)"));
+              q.addBindValue(key.source);
+              q.addBindValue(key.runner);
+              q.addBindValue(key.appId);
+              q.addBindValue(rawSource);
+              q.addBindValue(rawRunner);
+              q.addBindValue(rawAppId);
+            }
             if (!q.exec()) {
               qWarning("Guide: failed to clear ask_history for game");
               q.exec(QStringLiteral("ROLLBACK"));
@@ -705,6 +789,8 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
             }
           }
           q.exec(QStringLiteral("COMMIT"));
+        } else {
+          qWarning("Guide: failed to begin transaction for ask-clear");
         }
         db.close();
       }
@@ -714,10 +800,11 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
   connect(m_ask.get(), &AskService::answerRecorded, this,
           [this](const AskService::Game& game, const QString& question, const QString& answer,
                  const QString& mode) {
-            if (game.source.isEmpty() || game.appId.isEmpty() || answer.trimmed().isEmpty()) return;
-            const QString source = nonNullText(game.source);
-            const QString runner = nonNullText(game.runner);
-            const QString appId = nonNullText(game.appId);
+            if (game.source.isEmpty() ||
+                (game.appId.isEmpty() && game.sessionPath.isEmpty() && game.winePrefix.isEmpty()) ||
+                answer.trimmed().isEmpty()) {
+              return;
+            }
             const QString title = nonNullText(game.title);
             const QString cleanQ = nonNullText(question).left(400);
             const QString cleanA = nonNullText(answer).left(2000);
@@ -725,15 +812,27 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
             const QString cfgPath = m_ask ? m_ask->configPath() : QString{};
             (void)QtConcurrent::run(
                 &m_askHistoryPool,
-                [source, runner, appId, title, cleanQ, cleanA, cleanMode, cfgPath] {
-              const QString conn = QStringLiteral("omakade-ask-log-") +
-                                   QUuid::createUuid().toString(QUuid::WithoutBraces);
-              const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+                [game, title, cleanQ, cleanA, cleanMode, cfgPath] {
+              const QString connBase = QStringLiteral("omakade-ask-log-") +
+                                       QUuid::createUuid().toString(QUuid::WithoutBraces);
+              QString conn;
+              const auto cleanup = qScopeGuard([&conn] {
+                if (!conn.isEmpty()) QSqlDatabase::removeDatabase(conn);
+              });
               {
                 QSqlDatabase db;
-                if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) return;
+                if (!openSessionDatabaseWithRetry(db, SessionDatabase::defaultDatabasePath(),
+                                                  connBase, &conn, "ask-log")) {
+                  return;
+                }
+                const auto key = canonicalAskHistoryKey(db, game);
+                if (key.source.isEmpty() || key.appId.isEmpty()) {
+                  db.close();
+                  return;
+                }
                 QSqlQuery q(db);
                 if (!q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+                  qWarning("Guide: failed to begin transaction for ask-log");
                   db.close();
                   return;
                 }
@@ -771,9 +870,9 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                 q.prepare(QStringLiteral(
                     "INSERT INTO ask_history(source, runner, app_id, title, question, answer, "
                     "mode, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)"));
-                q.addBindValue(source);
-                q.addBindValue(runner);
-                q.addBindValue(appId);
+                q.addBindValue(key.source);
+                q.addBindValue(key.runner);
+                q.addBindValue(key.appId);
                 q.addBindValue(title);
                 q.addBindValue(cleanQ);
                 q.addBindValue(cleanA);
@@ -788,12 +887,12 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                     "DELETE FROM ask_history WHERE source = ? AND runner = ? AND app_id = ? "
                     "AND id NOT IN (SELECT id FROM ask_history "
                     "WHERE source = ? AND runner = ? AND app_id = ? ORDER BY id DESC LIMIT 20)"));
-                q.addBindValue(source);
-                q.addBindValue(runner);
-                q.addBindValue(appId);
-                q.addBindValue(source);
-                q.addBindValue(runner);
-                q.addBindValue(appId);
+                q.addBindValue(key.source);
+                q.addBindValue(key.runner);
+                q.addBindValue(key.appId);
+                q.addBindValue(key.source);
+                q.addBindValue(key.runner);
+                q.addBindValue(key.appId);
                 if (!q.exec() || !q.exec(QStringLiteral("COMMIT"))) {
                   abortTx();
                   return;
@@ -828,7 +927,9 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
             snippet.replace(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f]+")),
                             QStringLiteral(" "));
             snippet = snippet.simplified().left(2000);
-            if (source.isEmpty() || rawAppId.isEmpty() || snippet.isEmpty() ||
+            if (source.isEmpty() ||
+                (rawAppId.isEmpty() && sessionPath.isEmpty() && winePrefix.isEmpty()) ||
+                snippet.isEmpty() ||
                 PersonalDataRules::hasDisallowedNoteControlCharacters(snippet)) {
               m_guide.notice(QStringLiteral("Could not save note"));
               return;
@@ -854,14 +955,18 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
             });
             watcher->setFuture(
                 QtConcurrent::run([source, runner, rawAppId, sessionPath, winePrefix, snippet] {
-              const QString conn = QStringLiteral("omakade-ask-note-") +
-                                   QUuid::createUuid().toString(QUuid::WithoutBraces);
-              const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+              const QString connBase = QStringLiteral("omakade-ask-note-") +
+                                       QUuid::createUuid().toString(QUuid::WithoutBraces);
+              QString conn;
+              const auto cleanup = qScopeGuard([&conn] {
+                if (!conn.isEmpty()) QSqlDatabase::removeDatabase(conn);
+              });
               SaveNoteOutcome outcome = SaveNoteOutcome::StorageError;
               bool committed = false;
               {
                 QSqlDatabase db;
-                if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) {
+                if (!openSessionDatabaseWithRetry(db, SessionDatabase::defaultDatabasePath(),
+                                                  connBase, &conn, "ask-save-note")) {
                   return SaveNoteOutcome::StorageError;
                 }
                 const auto resolved = InGameGuide::resolveLibraryNoteIdentity(
@@ -1056,12 +1161,15 @@ void ResidentGuide::enqueueAskHistoryPurge() {
   (void)QtConcurrent::run(&m_askHistoryPool, [] {
     const QString dbPath = SessionDatabase::defaultDatabasePath();
     if (!QFileInfo::exists(dbPath)) return;
-    const QString conn = QStringLiteral("omakade-ask-purge-") +
-                         QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+    const QString connBase = QStringLiteral("omakade-ask-purge-") +
+                             QUuid::createUuid().toString(QUuid::WithoutBraces);
+    QString conn;
+    const auto cleanup = qScopeGuard([&conn] {
+      if (!conn.isEmpty()) QSqlDatabase::removeDatabase(conn);
+    });
     {
       QSqlDatabase db;
-      if (!SessionDatabase::open(db, dbPath, conn)) return;
+      if (!openSessionDatabaseWithRetry(db, dbPath, connBase, &conn, "ask-purge")) return;
       QSqlQuery q(db);
       if (q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
         QSqlQuery check(db);
@@ -1076,6 +1184,8 @@ void ResidentGuide::enqueueAskHistoryPurge() {
           }
         }
         q.exec(QStringLiteral("COMMIT"));
+      } else {
+        qWarning("Guide: failed to begin transaction for ask-purge");
       }
       db.close();
     }
@@ -1143,8 +1253,9 @@ QJsonObject ResidentGuide::command(const QJsonObject& data) {
     if (m_highlights) m_highlights->refreshRecorder();
   }
   else if (action == "ask-disabled") {
+    const bool wasEnabled = m_ask && m_ask->isEnabled();
     if (m_ask) m_ask->forceReload();
-    enqueueAskHistoryPurge();
+    if (m_ask && !m_ask->isEnabled() && !wasEnabled) enqueueAskHistoryPurge();
   }
   else if (action == "clip") {
     if (!m_highlights) return {{"result", "unavailable"}, {"reason", "The in-game guide is not available"}};
@@ -1236,7 +1347,15 @@ void ResidentGuide::refresh() {
         if (!m_guide.showing()) {
           m_guide.setSnapshot(result.session, result.metadata, result.output, result.window);
           if (m_highlights) m_highlights->follow(HighlightService::gameFrom(result.session, result.metadata, result.output));
-          if (m_ask) m_ask->follow(AskService::gameFrom(result.session, result.metadata));
+          if (m_ask) {
+            const auto askGame = AskService::gameFrom(result.session, result.metadata);
+            if (!result.session.isEmpty() &&
+                (WindowSession::isWindowSession(result.session) || askGame.pid <= 0)) {
+              m_ask->clearActiveGame();
+            } else {
+              m_ask->follow(askGame);
+            }
+          }
         }
         if (m_guide.hasGame()) m_refresh.start(); else m_refresh.stop();
         emit snapshotReady();

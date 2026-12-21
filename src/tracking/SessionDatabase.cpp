@@ -58,10 +58,14 @@ bool open(QSqlDatabase& database, const QString& path, const QString& connection
   if (!openTunedDatabase(database)) {
     return false;
   }
-  if (!database.transaction())
+  // Use BEGIN IMMEDIATE rather than a deferred transaction so concurrent opens honor SQLite's
+  // busy_timeout instead of immediately failing on the read-to-write lock upgrade in ensureSchema.
+  QSqlQuery tx(database);
+  if (!tx.exec(QStringLiteral("BEGIN IMMEDIATE")))
     return false;
-  if (!ensureSchema(database) || !database.commit()) {
-    database.rollback();
+  if (!ensureSchema(database) || !tx.exec(QStringLiteral("COMMIT"))) {
+    QSqlQuery rb(database);
+    rb.exec(QStringLiteral("ROLLBACK"));
     return false;
   }
   return true;

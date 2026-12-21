@@ -1758,6 +1758,85 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
   QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Heroic"), QStringLiteral("gog"),
                                     QStringLiteral("42"), noteDbPath),
            QStringLiteral("GOG runner note"));
+
+  // Window-only (PID-less) sessions must never expose another game's Ask state in payload().
+  {
+    const QVariantMap cloudSession{{"source", "Xbox Cloud Gaming"},
+                                   {"kind", "window"},
+                                   {"address", "0xabc123"},
+                                   {"name", "Halo Infinite"}};
+    guide.setSnapshot(cloudSession, {{"title", "Halo Infinite"}}, QStringLiteral("DP-2"), {});
+    guide.setAsk({{"agent", "Codex"}, {"state", "answer"}, {"text", "Leaked answer"}});
+    QVERIFY(!guide.payload(true).value("data").toObject().contains("ask"));
+  }
+
+  // guide-files.py bar-menu must handle prefix-only Lutris/Faugus recency and malformed DB rows
+  // (non-object JSON, 1e999 overflow, text timestamps) cleanly without tracebacks.
+  {
+    const QString script = QStringLiteral(OMAKADE_SOURCE_DIR "/omarchy-plugin/guide-files.py");
+    QVERIFY(QFileInfo::exists(script));
+    const QString barDbPath = configHome.filePath(QStringLiteral("bar-menu-hardening.sqlite3"));
+    const QString conn = QStringLiteral("omakade-bar-menu-test");
+    {
+      auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+      db.setDatabaseName(barDbPath);
+      QVERIFY(db.open());
+      QSqlQuery q(db);
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE play_sessions (id INTEGER PRIMARY KEY, game_path TEXT, source TEXT, "
+          "started_at, ended_at)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO play_sessions VALUES(1, '/pfx/lutris-only', 'Lutris', 1700000200, 1700000300)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO play_sessions VALUES(2, '/pfx/faugus-only', 'Faugus', 1700000100, 1700000150)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO play_sessions VALUES(3, '/bad/path', 'Steam', 'not-a-number', 'bad')")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE lutris_games (id TEXT PRIMARY KEY, name TEXT, last_played, directory TEXT, "
+          "wine_prefix TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO lutris_games VALUES('lut-pfx', 'Prefix Lutris', 'corrupt', '', '/pfx/lutris-only', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE faugus_games (game_id TEXT PRIMARY KEY, name TEXT, last_played, "
+          "executable_path TEXT, wine_prefix TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO faugus_games VALUES('faug-pfx', 'Prefix Faugus', 0, '', '/pfx/faugus-only', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE manual_games (id TEXT PRIMARY KEY, entry TEXT, favorite INTEGER, hidden INTEGER, active INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO manual_games VALUES('m1', '[1,2,3]', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE epic_games (game_id TEXT PRIMARY KEY, record TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO epic_games VALUES('e1', '[]', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO epic_games VALUES('e2', '\"str\"', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO epic_games VALUES('e3', 'null', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO epic_games VALUES('e4', '{\"title\":\"Overflow Epic\",\"lastPlayed\":1e999}', 0, 0, 1)")));
+      db.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+
+    QProcess proc;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("XDG_DATA_HOME"), configHome.path());
+    QVERIFY(QDir().mkpath(configHome.filePath(QStringLiteral("omakade"))));
+    QFile::remove(configHome.filePath(QStringLiteral("omakade/library.sqlite3")));
+    QVERIFY(QFile::copy(barDbPath, configHome.filePath(QStringLiteral("omakade/library.sqlite3"))));
+    proc.setProcessEnvironment(env);
+    proc.start(QStringLiteral("python3"), {script, QStringLiteral("bar-menu"), QStringLiteral("5")});
+    QVERIFY(proc.waitForFinished(5000));
+    QCOMPARE(proc.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(proc.exitCode(), 0);
+    const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
+    QVERIFY2(doc.isObject(), proc.readAllStandardError().constData());
+    const QJsonObject menu = doc.object();
+    QCOMPARE(menu.value(QStringLiteral("recentLabel")).toString(), QStringLiteral("RECENT GAMES"));
+    const QJsonArray recent = menu.value(QStringLiteral("recentGames")).toArray();
+    QCOMPARE(recent.size(), 2);
+    QCOMPARE(recent.at(0).toObject().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Prefix Lutris"));
+    QCOMPARE(recent.at(1).toObject().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Prefix Faugus"));
+  }
 }
 
 QTEST_GUILESS_MAIN(InGameGuideTests)

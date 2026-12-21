@@ -854,12 +854,38 @@ void AskTests::followUpAndConversationClearing() {
   // Empty follow-up question is rejected.
   QVERIFY(!service.ask(QStringLiteral("followup"), {}, QStringLiteral("   ")));
 
-  // gameFrom normalizes absent runner/title to non-null empty strings (safe for SQL NOT NULL).
+  // gameFrom normalizes absent runner/title to non-null empty strings (safe for SQL NOT NULL)
+  // and preserves sessionPath/winePrefix for canonical library resolution.
   const auto steamGame = AskService::gameFrom(
-      {{"pid", 555}, {"procStart", 9}, {"source", "Steam"}, {"path", "1284210"}}, {});
+      {{"pid", 555}, {"procStart", 9}, {"source", "Steam"}, {"path", "/steam/gw2"},
+       {"winePrefix", "/pfx/gw2"}},
+      {{"appId", "1284210"}});
   QVERIFY(!steamGame.runner.isNull());
   QCOMPARE(steamGame.runner, QStringLiteral(""));
   QVERIFY(!steamGame.title.isNull());
+  QCOMPARE(steamGame.appId, QStringLiteral("1284210"));
+  QCOMPARE(steamGame.sessionPath, QStringLiteral("/steam/gw2"));
+  QCOMPARE(steamGame.winePrefix, QStringLiteral("/pfx/gw2"));
+
+  // Transient empty snapshot preserves conversation while process is alive, whereas switching to
+  // a window-only session (clearActiveGame) immediately invalidates Ask so another game's
+  // conversation is never exposed under Xbox Cloud Gaming or Game Vibes.
+  service.follow({});
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(), QStringLiteral("answer"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("turns")).toArray().size(), 4);
+  service.clearActiveGame();
+  QVERIFY(service.guideStatus().isEmpty());
+  QSignalSpy reenterSpy(&service, &AskService::gameChanged);
+  service.follow(g);
+  QCOMPARE(reenterSpy.count(), 1);
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(), QStringLiteral("ready"));
+  QVERIFY(!service.guideStatus().contains(QStringLiteral("turns")));
+
+  // Re-populate one turn so clearConversation test below exercises a real clear.
+  const QString clearShot = shot(service, QStringLiteral("ask-20261220-120000-000014.jpg"));
+  QVERIFY(service.ask(QStringLiteral("next"), clearShot));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
 
   // sameIdentity distinguishes different runners for the same appId/process.
   AskService::Game h1 = g;

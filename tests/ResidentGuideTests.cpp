@@ -1047,16 +1047,24 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
                    "name TEXT NOT NULL, install_path TEXT, wine_prefix TEXT, runner TEXT, observed_at INTEGER NOT NULL)"));
     QVERIFY(q.exec("INSERT INTO battlenet_games VALUES('bnet:wow', 'wow', 'World of Warcraft', '/bnet/wow', '/bnet/shared-pfx', 'proton', 100)"));
     QVERIFY(q.exec("INSERT INTO battlenet_games VALUES('bnet:fenris', 'fenris', 'Diablo IV', '/bnet/d4', '/bnet/shared-pfx', 'proton', 100)"));
+    QVERIFY(q.exec("CREATE TABLE pcsx2_games (path TEXT PRIMARY KEY, game_id TEXT, serial TEXT, "
+                   "name TEXT NOT NULL, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO pcsx2_games VALUES('/roms/sotc.chd', 'sotc-id', 'SCUS-97472', 'Shadow of the Colossus', 100)"));
     QVERIFY(SessionDatabase::beginSession(db, "1284210", "Steam",
                                           QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
     db.close();
   }
   QSqlDatabase::removeDatabase("resident-steam-ask");
 
+  const QString activeFile = root.path() + "/hypr-active.json";
+  const QString clientsFile = root.path() + "/hypr-clients.json";
+  const QString codexDelayFlag = root.path() + "/codex-delay";
   const auto active = QJsonDocument(QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"fullscreen", 1}})
                           .toJson(QJsonDocument::Compact);
   const auto clients = QJsonDocument(QJsonArray{QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"monitor", 0}}})
                            .toJson(QJsonDocument::Compact);
+  QVERIFY(write(activeFile, active));
+  QVERIFY(write(clientsFile, clients));
   const auto summonFile = root.path() + "/summon.json";
   const auto fallbackLog = root.path() + "/fallback.log";
   const auto failSummonFlag = root.path() + "/fail-summon";
@@ -1067,13 +1075,13 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
                 "echo WAYLAND_DISPLAY=wayland-test\n",
                 true));
   QVERIFY(write(bin + "/hyprctl",
-                "#!/bin/sh\n[ \"$HYPRLAND_INSTANCE_SIGNATURE\" = steam-ask-test ] || exit 1\n"
-                "if [ \"$1\" = eval ]; then echo ok; exit; fi\n"
-                "case \"$2\" in\n"
-                "activewindow) echo '" + active + "';;\n"
-                "clients) echo '" + clients + "';;\n"
-                "monitors) echo '[{\"id\":0,\"name\":\"TEST-1\"}]';;\n"
-                "esac\n",
+                QString("#!/bin/sh\n[ \"$HYPRLAND_INSTANCE_SIGNATURE\" = steam-ask-test ] || exit 1\n"
+                        "if [ \"$1\" = eval ]; then echo ok; exit; fi\n"
+                        "case \"$2\" in\n"
+                        "activewindow) cat '%1';;\n"
+                        "clients) cat '%2';;\n"
+                        "monitors) echo '[{\"id\":0,\"name\":\"TEST-1\"}]';;\n"
+                        "esac\n").arg(activeFile, clientsFile).toUtf8(),
                 true));
   QVERIFY(write(bin + "/omarchy-shell",
                 QString(R"(#!/bin/sh
@@ -1088,11 +1096,12 @@ echo ok
                 QString("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '%1'\n").arg(fallbackLog).toUtf8(),
                 true));
   QVERIFY(write(bin + "/codex",
-                "#!/bin/sh\n"
-                "if [ \"$1\" = --version ]; then echo 'codex-cli 0.179.0'; exit 0; fi\n"
-                "cat >/dev/null\n"
-                "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Check the north shrine.\"}}'\n"
-                "echo '{\"type\":\"turn.completed\"}'\n",
+                QString("#!/bin/sh\n"
+                        "if [ \"$1\" = --version ]; then echo 'codex-cli 0.179.0'; exit 0; fi\n"
+                        "cat >/dev/null\n"
+                        "if [ -f '%1' ]; then sleep 0.4; fi\n"
+                        "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Check the north shrine.\"}}'\n"
+                        "echo '{\"type\":\"turn.completed\"}'\n").arg(codexDelayFlag).toUtf8(),
                 true));
 
   auto env = QProcessEnvironment::systemEnvironment();
@@ -1156,13 +1165,14 @@ echo ok
   QFile sf(summonFile);
   QVERIFY(sf.open(QIODevice::ReadOnly));
   const QJsonObject backend = QJsonDocument::fromJson(sf.readAll()).object().value("backend").toObject();
+  QString guideToken = backend.value("token").toString();
   QLocalSocket guideSock;
   guideSock.connectToServer(backend.value("socket").toString());
   QVERIFY(guideSock.waitForConnected(2000));
   const auto sendGuide = [&](const QString& action, const QJsonValue& val) {
     guideSock.write(QJsonDocument(QJsonObject{
         {"version", GuidePayload::kVersion},
-        {"token", backend.value("token").toString()},
+        {"token", guideToken},
         {"action", action},
         {"value", val}}).toJson(QJsonDocument::Compact) + '\n');
     guideSock.flush();
@@ -1268,74 +1278,213 @@ echo ok
   }
   QSqlDatabase::removeDatabase("resident-steam-verify-2");
 
+  const auto queryCountReadOnly = [&](const QString& sql) -> int {
+    int count = -1;
+    const QString conn = QStringLiteral("resident-ro-") +
+                         QUuid::createUuid().toString(QUuid::WithoutBraces);
+    {
+      QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+      db.setDatabaseName(dbPath);
+      db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=500"));
+      if (db.open()) {
+        QSqlQuery q(db);
+        if (q.exec(sql) && q.next()) count = q.value(0).toInt();
+        db.close();
+      }
+    }
+    QSqlDatabase::removeDatabase(conn);
+    return count;
+  };
+
   // Trigger a real follow-up answer and verify insert + 20-row rolling cap + newest answer present.
   sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Where is the shrine?"}});
-  QTRY_VERIFY_WITH_TIMEOUT(([&] {
-    int gw2Count = 0;
-    bool hasNewAnswer = false;
-    bool hasOldest = true;
-    {
-      QSqlDatabase db;
-      if (SessionDatabase::open(db, dbPath, "resident-ask-insert-check")) {
-        QSqlQuery q(db);
-        if (q.exec("SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'") && q.next()) {
-          gw2Count = q.value(0).toInt();
-        }
-        if (q.exec("SELECT 1 FROM ask_history WHERE answer = 'Check the north shrine.' LIMIT 1") && q.next()) {
-          hasNewAnswer = true;
-        }
-        if (q.exec("SELECT COUNT(*) FROM ask_history WHERE question = 'Old Q1'") && q.next()) {
-          hasOldest = q.value(0).toInt() > 0;
-        }
-        db.close();
-      }
-    }
-    QSqlDatabase::removeDatabase("resident-ask-insert-check");
-    return hasNewAnswer && gw2Count == 20 && !hasOldest;
-  }()), 5000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral(
+          "SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'")) == 20 &&
+          queryCountReadOnly(QStringLiteral(
+              "SELECT COUNT(*) FROM ask_history WHERE answer = 'Check the north shrine.'")) == 1 &&
+          queryCountReadOnly(QStringLiteral(
+              "SELECT COUNT(*) FROM ask_history WHERE question = 'Old Q1'")) == 0,
+      5000);
+
+  // Spurious ask-disabled IPC while config.toml still has ask = true must NOT purge ask_history.
+  QCOMPARE(sendControl({{"action", "ask-disabled"}}).value("result").toString(),
+           QStringLiteral("handled"));
+  QCOMPARE(queryCountReadOnly(QStringLiteral(
+               "SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'")),
+           20);
 
   sendGuide(QStringLiteral("ask-clear"), {});
-  QTRY_VERIFY_WITH_TIMEOUT(([&] {
-    int count = -1;
-    {
-      QSqlDatabase db;
-      if (SessionDatabase::open(db, dbPath, "resident-ask-clear-check")) {
-        QSqlQuery q(db);
-        if (q.exec("SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'") && q.next()) {
-          count = q.value(0).toInt();
-        }
-        db.close();
-      }
-    }
-    QSqlDatabase::removeDatabase("resident-ask-clear-check");
-    return count == 0;
-  }()), 5000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral(
+          "SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'")) == 0,
+      5000);
 
-  // Turning Ask off via config + ask-disabled IPC purges all remaining ask_history rows.
-  sendGuide(QStringLiteral("closed"), {});
+  // Close Steam guide and verify canonicalized cross-launch-method Ask history for PCSX2:
+  // external recorder tuple (PCSX2, "", /roms/sotc.chd) writes under canonical
+  // (PCSX2, SCUS-97472, path:/roms/sotc.chd), and Clear from Omakade-launched session removes
+  // both canonical and any legacy raw rows.
+  const auto closeGuide = [&] {
+    sendGuide(QStringLiteral("closed"), {});
+    QTRY_VERIFY_WITH_TIMEOUT(!sendControl({{"action", "status"}}).value("opened").toBool(), 5000);
+  };
+
+  const auto publishAndSummon = [&](const QJsonArray& sessions, const QString& expectedSource,
+                                    QJsonObject* outSummon = nullptr) {
+    QFile::remove(summonFile);
+    sendControl({{"action", "publish"}, {"sessions", QJsonArray{}}, {"context", QJsonObject{}}});
+    sendControl({{"action", "prepare"}});
+    QTRY_VERIFY_WITH_TIMEOUT(!sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+    sendControl({{"action", "publish"}, {"sessions", sessions}, {"context", QJsonObject{}}});
+    sendControl({{"action", "prepare"}});
+    QTRY_VERIFY_WITH_TIMEOUT(sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+    QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
+             QStringLiteral("handled"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
+    QFile f(summonFile);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const auto summoned = QJsonDocument::fromJson(f.readAll()).object();
+    QCOMPARE(summoned.value("data").toObject().value("game").toObject().value("source").toString(),
+             expectedSource);
+    const auto bk = summoned.value("backend").toObject();
+    guideToken = bk.value("token").toString();
+    guideSock.abort();
+    guideSock.connectToServer(bk.value("socket").toString());
+    QVERIFY(guideSock.waitForConnected(2000));
+    sendGuide(QStringLiteral("opened"), {});
+    if (outSummon) *outSummon = summoned;
+  };
+
+  closeGuide();
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-pcsx2-seed"));
+    QSqlQuery q(db);
+    // Close the earlier open Steam play_sessions row so published sessions control active identity.
+    QVERIFY(q.exec("UPDATE play_sessions SET ended_at = started_at + 1 WHERE ended_at = 0"));
+    QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                   "VALUES('PCSX2', '', '/roms/sotc.chd', 'Shadow of the Colossus', 'Legacy Q', 'Legacy A', 'next', 90)"));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-pcsx2-seed");
+
+  publishAndSummon(QJsonArray{QJsonObject{
+      {"pid", game.processId()}, {"procStart", start}, {"source", "PCSX2"},
+      {"path", "/roms/sotc.chd"}, {"name", "Shadow of the Colossus"}}}, QStringLiteral("PCSX2"));
+  sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Where is colossus 3?"}});
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral(
+          "SELECT COUNT(*) FROM ask_history WHERE source = 'PCSX2' AND runner = 'SCUS-97472' "
+          "AND app_id = 'path:/roms/sotc.chd'")) == 1,
+      5000);
+  closeGuide();
+
+  // Switch to Omakade-launched PCSX2 identity (serial runner + path: appId) -> Clear wipes BOTH
+  // canonical and legacy raw rows.
+  publishAndSummon(QJsonArray{QJsonObject{
+      {"pid", game.processId()}, {"procStart", start}, {"source", "PCSX2"},
+      {"runner", "SCUS-97472"}, {"appId", "path:/roms/sotc.chd"},
+      {"path", "/roms/sotc.chd"}, {"name", "Shadow of the Colossus"}}}, QStringLiteral("PCSX2"));
+  sendGuide(QStringLiteral("ask-clear"), {});
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history WHERE source = 'PCSX2'")) == 0,
+      5000);
+
+  // Populate an active conversation, then switch to a window-only session (Xbox Cloud Gaming)
+  // while the native game PID is STILL alive -> Ask must be cleared and absent from payload.
+  sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Next weak point?"}});
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history WHERE source = 'PCSX2'")) == 1,
+      5000);
+  closeGuide();
+
+  const auto cloudActive = QJsonDocument(QJsonObject{
+                               {"pid", ::getpid()},
+                               {"address", "0x888"},
+                               {"class", "chrome-www.xbox.com__en-US_play-Default"},
+                               {"mapped", true},
+                               {"title", "Xbox Cloud Gaming"}})
+                               .toJson(QJsonDocument::Compact);
+  const auto cloudClients = QJsonDocument(QJsonArray{
+                                QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"monitor", 0}},
+                                QJsonObject{{"pid", ::getpid()},
+                                            {"address", "0x888"},
+                                            {"class", "chrome-www.xbox.com__en-US_play-Default"},
+                                            {"mapped", true},
+                                            {"title", "Xbox Cloud Gaming"},
+                                            {"monitor", 0}}})
+                                .toJson(QJsonDocument::Compact);
+  QVERIFY(write(activeFile, cloudActive));
+  QVERIFY(write(clientsFile, cloudClients));
+  QJsonObject cloudSummon;
+  publishAndSummon(QJsonArray{QJsonObject{
+      {"source", "Xbox Cloud Gaming"}, {"kind", "window"}, {"address", "0x888"},
+      {"name", "Halo Infinite"}}}, QStringLiteral("Xbox Cloud Gaming"), &cloudSummon);
+  QVERIFY(!cloudSummon.value("data").toObject().contains("ask"));
+  closeGuide();
+
+  // Restore native game window and verify queued-write consent re-check: flipping ask = false
+  // while a delayed Ask answer is in flight must leave 0 new rows in ask_history.
+  QVERIFY(write(activeFile, active));
+  QVERIFY(write(clientsFile, clients));
+  QVERIFY(write(codexDelayFlag, "1"));
+  publishAndSummon(QJsonArray{QJsonObject{
+      {"pid", game.processId()}, {"procStart", start}, {"source", "Steam"},
+      {"path", "1284210"}, {"name", "Guild Wars 2"}}}, QStringLiteral("Steam"));
+  sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Mid-flight disable?"}});
   QVERIFY(write(config + "/omakade/config.toml", "ask = false\n"));
   QCOMPARE(sendControl({{"action", "ask-disabled"}}).value("result").toString(),
            QStringLiteral("handled"));
-  QTRY_VERIFY_WITH_TIMEOUT(([&] {
-    int total = -1;
-    {
-      QSqlDatabase db;
-      if (SessionDatabase::open(db, dbPath, "resident-ask-purge-check")) {
-        QSqlQuery q(db);
-        if (q.exec("SELECT COUNT(*) FROM ask_history") && q.next()) total = q.value(0).toInt();
-        db.close();
-      }
-    }
-    QSqlDatabase::removeDatabase("resident-ask-purge-check");
-    return total == 0;
-  }()), 8000);
+  closeGuide();
+  QFile::remove(codexDelayFlag);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history")) == 0, 8000);
 
   // 3. When no game is running, guideOnly: true returns "no-game" (never "fallback").
+  // Also verify guideOnly stale-cache reconcile: while cached as no-game (empty active/clients),
+  // restore the live game in Hyprland without calling prepare and confirm guideOnly reconciles
+  // and summons the guide.
+  QVERIFY(write(activeFile, "{}"));
+  QVERIFY(write(clientsFile, "[]"));
+  sendControl({{"action", "publish"}, {"sessions", QJsonArray{}}, {"context", QJsonObject{}}});
+  sendControl({{"action", "prepare"}});
+  QTRY_VERIFY_WITH_TIMEOUT(!sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+  QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
+           QStringLiteral("no-game"));
+  QVERIFY(!QFileInfo::exists(fallbackLog));
+
+  // Re-expose the live game in Hyprland (via open play_sessions row) WITHOUT calling prepare or
+  // publish; guideOnly: true must reconcile the stale no-game cache and summon the guide immediately.
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-reconcile-seed"));
+    QVERIFY(SessionDatabase::beginSession(db, "1284210", "Steam",
+                                          QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-reconcile-seed");
+  QFile::remove(summonFile);
+  QVERIFY(write(activeFile, active));
+  QVERIFY(write(clientsFile, clients));
+  QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
+           QStringLiteral("handled"));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
+  {
+    QFile f(summonFile);
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    const auto bk = QJsonDocument::fromJson(f.readAll()).object().value("backend").toObject();
+    guideToken = bk.value("token").toString();
+    guideSock.abort();
+    guideSock.connectToServer(bk.value("socket").toString());
+    QVERIFY(guideSock.waitForConnected(2000));
+    sendGuide(QStringLiteral("opened"), {});
+    closeGuide();
+  }
+
+  // Stop the game and verify guideOnly returns "no-game" cleanly.
   game.kill();
   game.waitForFinished();
-  // Trigger a refresh immediately (matching a compositor closewindow event) instead of waiting 5s.
-  sendControl({{"action", "publish"}, {"sessions", QJsonArray{}},
-               {"context", QJsonObject{{"gameModeParked", false}, {"refresh", 1}}}});
+  sendControl({{"action", "prepare"}});
   QTRY_VERIFY_WITH_TIMEOUT(!sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
   QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
            QStringLiteral("no-game"));
@@ -1359,19 +1508,8 @@ echo ok
   daemon2.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
   QVERIFY(daemon2.waitForStarted());
   const auto cleanupDaemon2 = qScopeGuard([&] { daemon2.kill(); daemon2.waitForFinished(); });
-  QTRY_VERIFY_WITH_TIMEOUT(([&] {
-    int total = -1;
-    {
-      QSqlDatabase db;
-      if (SessionDatabase::open(db, dbPath, "resident-startup-purge-check")) {
-        QSqlQuery q(db);
-        if (q.exec("SELECT COUNT(*) FROM ask_history") && q.next()) total = q.value(0).toInt();
-        db.close();
-      }
-    }
-    QSqlDatabase::removeDatabase("resident-startup-purge-check");
-    return total == 0;
-  }()), 5000);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history")) == 0, 5000);
 }
 
 #include "ResidentGuideTests.moc"

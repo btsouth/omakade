@@ -41,6 +41,8 @@ public:
     QString source;
     QString runner;
     QString appId;
+    QString sessionPath;
+    QString winePrefix;
     QString title;
     QString platform;
     int totalPlaytimeMinutes = 0;
@@ -73,6 +75,10 @@ public:
   [[nodiscard]] QString configPath() const { return m_environment.configPath; }
   void forceReload();
   void follow(const Game& game);
+  // Explicitly invalidates the active game and conversation (e.g. when switching to a
+  // window-only session with no process identity, where follow({}) must preserve transient
+  // empty snapshots for a still-running native game).
+  void clearActiveGame();
   bool ask(const QString& mode, const QString& image = {}, const QString& question = {});
   void clearConversation();
   void setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns,

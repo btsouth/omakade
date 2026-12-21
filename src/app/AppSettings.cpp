@@ -26,6 +26,7 @@
 #include <QScopeGuard>
 #include <QSqlDatabase>
 #include <QSqlQuery>
+#include <QThread>
 #include <QUuid>
 #include <QUrl>
 #include <QRegularExpression>
@@ -1188,12 +1189,28 @@ void AppSettings::setAsk(bool value) {
     const QString dbPath = SessionDatabase::defaultDatabasePath();
     if (QFileInfo::exists(dbPath)) {
       (void)QtConcurrent::run([dbPath] {
-        const QString conn = QStringLiteral("omakade-ask-disable-purge-") +
-                             QUuid::createUuid().toString(QUuid::WithoutBraces);
-        const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+        const QString connBase = QStringLiteral("omakade-ask-disable-purge-") +
+                                 QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QString conn;
+        const auto cleanup = qScopeGuard([&conn] {
+          if (!conn.isEmpty()) QSqlDatabase::removeDatabase(conn);
+        });
         {
           QSqlDatabase db;
-          if (!SessionDatabase::open(db, dbPath, conn)) {
+          constexpr int kDelaysMs[] = {25, 50, 100, 200};
+          bool opened = false;
+          for (int attempt = 0; attempt <= 4; ++attempt) {
+            const QString tryConn = connBase + QStringLiteral("-%1").arg(attempt);
+            if (SessionDatabase::open(db, dbPath, tryConn)) {
+              conn = tryConn;
+              opened = true;
+              break;
+            }
+            db = QSqlDatabase();
+            QSqlDatabase::removeDatabase(tryConn);
+            if (attempt < 4) QThread::msleep(static_cast<unsigned long>(kDelaysMs[attempt]));
+          }
+          if (!opened) {
             qWarning("Ask: could not open library database to purge Ask history");
             return;
           }

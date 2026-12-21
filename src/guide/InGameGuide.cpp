@@ -765,17 +765,57 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
       return {};
     };
 
-    // Resolve through the same shared tiered resolver Save to Notes uses first, then fall back to
-    // the raw key for synthetic test fixtures that populate game_notes directly without catalog rows.
+    // Resolve through the same shared tiered resolver Save to Notes uses. Only fall back to the
+    // raw key when the source's catalog table does not exist (synthetic note-only test fixtures),
+    // so reader and writer strictly agree in production library.sqlite3.
     const auto resolved = resolveLibraryNoteIdentity(database, source, normRunner, appId,
                                                      sessionPath, winePrefix);
     if (resolved.status == LibraryNoteResolveResult::Status::Found) {
-      if (const QString n = lookupDirect(resolved.key.source, resolved.key.runner, resolved.key.appId);
-          !n.isEmpty()) {
-        return n;
-      }
+      return lookupDirect(resolved.key.source, resolved.key.runner, resolved.key.appId);
     }
-    return lookupDirect(source, normRunner, appId);
+    if (resolved.status == LibraryNoteResolveResult::Status::NotFound) {
+      static const QHash<QString, QString> kCatalogTable{
+          {QStringLiteral("Steam"), QStringLiteral("games")},
+          {QStringLiteral("Heroic"), QStringLiteral("heroic_games")},
+          {QStringLiteral("GOG"), QStringLiteral("heroic_games")},
+          {QStringLiteral("Lutris"), QStringLiteral("lutris_games")},
+          {QStringLiteral("Battle.net"), QStringLiteral("battlenet_games")},
+          {QStringLiteral("Faugus"), QStringLiteral("faugus_games")},
+          {QStringLiteral("PCSX2"), QStringLiteral("pcsx2_games")},
+          {QStringLiteral("RPCS3"), QStringLiteral("rpcs3_games")},
+          {QStringLiteral("Manual"), QStringLiteral("manual_games")},
+          {QStringLiteral("RetroArch"), QStringLiteral("retroarch_games")},
+          {QStringLiteral("Xodus Nexus"), QStringLiteral("xodus_games")},
+          {QStringLiteral("Dolphin"), QStringLiteral("dolphin_games")},
+          {QStringLiteral("Ryujinx"), QStringLiteral("ryujinx_games")},
+          {QStringLiteral("shadPS4"), QStringLiteral("shadps4_games")},
+          {QStringLiteral("melonDS"), QStringLiteral("melonds_games")},
+          {QStringLiteral("PPSSPP"), QStringLiteral("ppsspp_games")},
+          {QStringLiteral("Cemu"), QStringLiteral("cemu_games")},
+          {QStringLiteral("Xenia"), QStringLiteral("xenia_games")},
+          {QStringLiteral("Lichii"), QStringLiteral("lichii_games")},
+          {QStringLiteral("Epic Games"), QStringLiteral("epic_games")},
+          {QStringLiteral("Minecraft"), QStringLiteral("minecraft_games")},
+          {QStringLiteral("GeForce NOW"), QStringLiteral("geforcenow_games")},
+          {QStringLiteral("Xbox Cloud Gaming"), QStringLiteral("xboxcloud_games")},
+          {QStringLiteral("Bottles"), QStringLiteral("bottles_games")},
+          {QStringLiteral("Itch.io"), QStringLiteral("itch_games")},
+          {QStringLiteral("ScummVM"), QStringLiteral("scummvm_games")},
+          {QStringLiteral("Game Vibes"), QStringLiteral("game_vibes_games")},
+          {QStringLiteral("Ports"), QStringLiteral("native_port_games")},
+          {QStringLiteral("Kyty"), QStringLiteral("kyty_games")},
+      };
+      const QString catalogTable = kCatalogTable.value(source);
+      bool hasCatalog = false;
+      if (!catalogTable.isEmpty()) {
+        QSqlQuery cq(database);
+        cq.prepare(QStringLiteral("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?"));
+        cq.addBindValue(catalogTable);
+        hasCatalog = cq.exec() && cq.next();
+      }
+      if (!hasCatalog) return lookupDirect(source, normRunner, appId);
+    }
+    return {};
   }
 }
 
@@ -895,7 +935,8 @@ QJsonObject InGameGuide::payload(bool includeFull) const {
     if (!stats.isEmpty()) model.insert("performance", stats);
   }
   if (!m_session.isEmpty() && !m_highlights.isEmpty()) model.insert("highlights", m_highlights);
-  if (!m_session.isEmpty() && !m_ask.isEmpty()) {
+  if (!m_session.isEmpty() && !WindowSession::isWindowSession(m_session) &&
+      m_session.value(QStringLiteral("pid")).toLongLong() > 0 && !m_ask.isEmpty()) {
     QJsonObject askPayload = m_ask;
     if (!includeFull) {
       askPayload.remove("text");

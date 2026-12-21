@@ -840,7 +840,7 @@ def bar_status():
                         result['running'] = True
                         result['title'] = _clean_text(first.get('name') or Path(str(first.get('path', ''))).name or 'Playing')
                         result['source'] = _clean_text(first.get('source') or '', 40)
-                        result['elapsedSeconds'] = max(0, int(first.get('elapsedSeconds') or 0))
+                        result['elapsedSeconds'] = _safe_epoch(first.get('elapsedSeconds'))
         except (OSError, ValueError, TypeError):
             pass
     try:
@@ -854,6 +854,23 @@ def bar_status():
     if result['running'] and _highlights_enabled():
         result['highlightsAvailable'] = True
     return result
+
+
+def _safe_epoch(val):
+    if val is None or isinstance(val, bool):
+        return 0
+    if isinstance(val, int):
+        return val if val > 0 else 0
+    try:
+        num = float(val)
+    except (ValueError, TypeError, OverflowError):
+        return 0
+    if not math.isfinite(num) or num <= 0:
+        return 0
+    try:
+        return int(num)
+    except (ValueError, OverflowError):
+        return 0
 
 
 def bar_recent_games(db_path=None, limit=5):
@@ -889,7 +906,7 @@ def bar_recent_games(db_path=None, limit=5):
             for src, run, aid, ts in cur.execute(
                 'SELECT source, runner, app_id, last_launched FROM launch_activity'
             ):
-                activity[(str(src or ''), str(run or ''), str(aid or ''))] = int(ts or 0)
+                activity[(str(src or ''), str(run or ''), str(aid or ''))] = _safe_epoch(ts)
 
         user_flags = {}
         if 'user_game_flags' in tables:
@@ -909,7 +926,7 @@ def bar_recent_games(db_path=None, limit=5):
                 ):
                     if not gpath:
                         continue
-                    tval = int(ts or 0)
+                    tval = _safe_epoch(ts)
                     psrc_low = str(psrc or '').strip().lower()
                     k = (psrc_low, str(gpath))
                     if tval > play_sessions.get(k, 0):
@@ -941,7 +958,7 @@ def bar_recent_games(db_path=None, limit=5):
             if dedupe in seen:
                 return
             seen.add(dedupe)
-            ts = max(int(last_played or 0), activity.get(flag_key, 0))
+            ts = max(_safe_epoch(last_played), activity.get(flag_key, 0))
             s_low = s_clean.lower()
             for sk in (a_clean,) + tuple(session_keys):
                 if not sk:
@@ -996,12 +1013,21 @@ def bar_recent_games(db_path=None, limit=5):
             lcols = cols('lutris_games')
             lp_col = 'last_played' if 'last_played' in lcols else '0'
             dir_col = 'directory' if 'directory' in lcols else "''"
-            for lid, name, lp, directory, fav, hid in cur.execute(
-                f'SELECT id, name, {lp_col}, {dir_col}, favorite, hidden FROM lutris_games '
+            pfx_col = 'wine_prefix' if 'wine_prefix' in lcols else "''"
+            lutris_rows = list(cur.execute(
+                f'SELECT id, name, {lp_col}, {dir_col}, {pfx_col}, favorite, hidden FROM lutris_games '
                 'WHERE observed_at > 0'
-            ):
+            ))
+            pfx_counts = {}
+            for _, _, _, _, pfx, _, _ in lutris_rows:
+                if pfx:
+                    pfx_counts[str(pfx)] = pfx_counts.get(str(pfx), 0) + 1
+            for lid, name, lp, directory, pfx, fav, hid in lutris_rows:
+                keys = [directory] if directory else []
+                if pfx and (not directory or pfx_counts.get(str(pfx), 0) == 1):
+                    keys.append(pfx)
                 # LutrisGameModel exposes an empty Runner role; PlayRequest matches runner == "".
-                add('Lutris', '', lid, name, lp, fav, 'Lutris', hid, (directory,))
+                add('Lutris', '', lid, name, lp, fav, 'Lutris', hid, tuple(keys))
 
         if 'xodus_games' in tables:
             xcols = cols('xodus_games')
@@ -1033,6 +1059,8 @@ def bar_recent_games(db_path=None, limit=5):
                 try:
                     entry = json.loads(raw_entry or '{}')
                 except ValueError:
+                    continue
+                if not isinstance(entry, dict):
                     continue
                 add('Manual', '', mid, entry.get('title', ''), 0, fav, 'Manual', hid, (entry.get('executable', ''),))
 
@@ -1093,11 +1121,20 @@ def bar_recent_games(db_path=None, limit=5):
             lp_col = 'last_played' if 'last_played' in tcols else '0'
             sys_col = 'system' if 'system' in tcols else "''"
             p_col = 'executable_path' if 'executable_path' in tcols else ('path' if 'path' in tcols else "''")
-            for gid, p_val, name, sys_name, lp, fav, hid in cur.execute(
-                f'SELECT game_id, {p_col}, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
+            pfx_col = 'wine_prefix' if 'wine_prefix' in tcols else "''"
+            s_rows = list(cur.execute(
+                f'SELECT game_id, {p_col}, {pfx_col}, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
                 'WHERE observed_at > 0'
-            ):
-                add(source, '', gid, name, lp, fav, sys_name or source, hid, (p_val,))
+            ))
+            pfx_counts = {}
+            for _, _, pfx, _, _, _, _, _ in s_rows:
+                if pfx:
+                    pfx_counts[str(pfx)] = pfx_counts.get(str(pfx), 0) + 1
+            for gid, p_val, pfx, name, sys_name, lp, fav, hid in s_rows:
+                keys = [p_val] if p_val else []
+                if pfx and (not p_val or pfx_counts.get(str(pfx), 0) == 1):
+                    keys.append(pfx)
+                add(source, '', gid, name, lp, fav, sys_name or source, hid, tuple(keys))
 
         launcher_tables = (
             ('epic_games', 'Epic Games'),
@@ -1121,10 +1158,9 @@ def bar_recent_games(db_path=None, limit=5):
                     rec = json.loads(raw_rec or '{}')
                 except ValueError:
                     continue
-                try:
-                    rec_lp = int(rec.get('lastPlayed') or rec.get('last_played') or 0)
-                except (ValueError, TypeError):
-                    rec_lp = 0
+                if not isinstance(rec, dict):
+                    continue
+                rec_lp = _safe_epoch(rec.get('lastPlayed') or rec.get('last_played'))
                 add(source, '', gid, rec.get('title', ''), rec_lp, fav, source, hid,
                     (rec.get('path', ''), rec.get('directory', '')))
 
