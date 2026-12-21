@@ -16,7 +16,7 @@
   },
   "barWidget": {
     "displayName": "Omakade",
-    "description": "Active game and recording status indicator",
+    "description": "Quick-launch menu and active game indicator",
     "category": "Gaming",
     "allowMultiple": false
   }

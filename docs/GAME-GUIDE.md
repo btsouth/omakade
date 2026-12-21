@@ -25,9 +25,12 @@ absent.
 
 The `omakade.guide` plugin also ships an opt-in bar widget (`BarWidget.qml`).
 Turn it on in **Settings > Controls > Omarchy bar widget** to add Omakade to
-`~/.config/omarchy/shell.json`. While a game is running, Game Mode is parked,
-or a clip is recording, the bar shows a compact status pill; clicking it opens
-the guide or resumes Game Mode. Turning the toggle off removes the entry cleanly.
+`~/.config/omarchy/shell.json`. When idle, it shows a compact gamepad icon without
+spawning background processes. While a game is running or a clip is recording, it
+expands to show the active game or recording status. Clicking it opens a native
+Omarchy popup menu with **Now Playing** controls (Open Guide, Save Clip), quick
+launch for your recent installed games, **Game Mode**, and **Open Omakade**.
+Turning the toggle off removes the entry cleanly.
 
 In Game Mode the panel adds **Desktop**, which parks the session as Home did
 before the guide: the game is hidden and muted and keeps running. Home on the

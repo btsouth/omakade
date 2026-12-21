@@ -1466,6 +1466,14 @@ bool UnifiedGameModel::setGameNote(int row, const QString& rawNote) {
   return true;
 }
 
+void UnifiedGameModel::reloadNotes() {
+  if (!m_database.isOpen()) return;
+  loadNotes();
+  if (rowCount() > 0) {
+    emit dataChanged(index(0), index(rowCount() - 1), {GameRoles::Note});
+  }
+}
+
 void UnifiedGameModel::requestDiskUsage(int row) {
   const SourceRow source = mapRow(row);
   if (source.model == nullptr) return;

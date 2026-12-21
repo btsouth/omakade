@@ -161,8 +161,12 @@ Ask is off by default. When turned on in Settings, **What now?** in the in-game 
 your default Omarchy AI agent (Claude Code or Codex) the game's title, platform when known,
 recent unlocked achievements (never locked achievements), playtime, and one resized JPEG
 screenshot (up to 1600 px) cropped to the verified active game window's rectangle. Personal
-game notes and raw window titles are never sent to Ask. Before and immediately after capture,
-Omakade verifies the game window's address, owning PID, mapped/visible state, display
+game notes and raw window titles are never sent to Ask. Inside the **Ask** view, you can
+also type text-only follow-up questions (which send the last 6 conversation turns as untrusted
+context without capturing a new screenshot unless you explicitly choose **New shot**), use
+**Look it up** on Claude Code, or explicitly click **Save to Notes** to append an answer to
+that game's local personal note in `game_notes`. Before and immediately after screenshot
+capture, Omakade verifies the game window's address, owning PID, mapped/visible state, display
 membership, full containment within that display's logical bounds, and absence of covering
 mapped windows on any visible workspace (excluding the guide overlay, neighboring windows,
 and other displays; brief Wayland compositor layer surfaces such as desktop notifications
@@ -183,7 +187,18 @@ for a follow-up answer. Screenshots are stored exclusively in owner-only, non-sy
 `$XDG_RUNTIME_DIR/omakade/ask/shots` (never `/tmp`) and deleted automatically when the answer
 finishes (for Codex immediately; for Claude immediately after **Look it up** or after a
 5-minute TTL), as well as on failure, timeout, policy violation, game switch, game exit, or
-startup. Answers are not written to disk.
+startup. Completed Ask Q&A exchanges are stored locally in a rolling per-game log (newest 20
+entries per game in the `ask_history` table of the owner-only library database) and are
+excluded from portable backups unless you explicitly click **Save to Notes**.
+
+## Omarchy bar widget
+
+The opt-in Omarchy shell bar widget is off by default. While idle, it displays a compact
+gamepad icon without spawning background processes. When a game or clip recording
+is active, it reads local runtime state files (`live-sessions.json` and the recorder state
+file) to show the active game or recording pill. Clicking the widget opens a menu that reads
+local library metadata (`library.sqlite3`, read-only) on demand to list recent installed
+games for quick launch.
 
 ## Optional RomM library
 

@@ -5,13 +5,24 @@ in-game guide and choose **What now?**, or press X on Xbox/Steam Deck
 (Square on PlayStation, Y on Nintendo, X on keyboard). Omakade captures one
 resized JPEG frame (up to 1600 px) of the verified game window, sends it with
 the game's title, platform when known, recent unlocked achievements, and
-playtime to your default Omarchy AI agent, and displays the answer directly
-on the guide card. Locked achievements, personal game notes, and raw window
+playtime to your default Omarchy AI agent, and opens the **Ask** view right
+inside the guide card. Locked achievements, personal game notes, and raw window
 titles are never sent.
 
-With Claude Code, **Look it up** asks a follow-up question with web search
-so the agent can verify its first answer against a guide and name the site it
-used.
+Inside the **Ask** view you can:
+
+- **Ask a follow-up:** Type a follow-up question in the input box and press
+  Enter. Follow-ups are text-only (no extra screenshot is taken) and pass the
+  last 6 turns of the current game's conversation as untrusted context, keeping
+  each agent call stateless and sandboxed.
+- **New shot:** Capture a fresh verified screenshot of the game window,
+  optionally paired with whatever question you typed in the input box.
+- **Look it up (Claude Code):** Ask a follow-up with web search enabled so the
+  agent can verify its answer against a guide and name the site it used.
+- **Save to Notes:** Explicitly append the latest Ask answer to that game's
+  local personal note (`game_notes`) with a date stamp so you can review it in
+  Game Details or the guide's **Notes** view later.
+- **Clear:** Clear the active conversation thread for the current session.
 
 Ask is **off by default**. Turn it on in **Settings > Controls > In-game Ask**.
 
@@ -46,5 +57,6 @@ sockets (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`,
   for Codex; immediately after **Look it up** or after a 5-minute TTL for
   Claude Code), as well as on failure, timeout, policy violation, game change,
   game exit, or daemon startup.
-- Answers are kept only in memory for the current running game session and
-  are never written to disk or included in backups.
+- Completed Q&A exchanges are saved locally in a rolling per-game log (newest
+  20 entries per game in `ask_history` inside the owner-only library database)
+  and are excluded from portable backups unless you click **Save to Notes**.

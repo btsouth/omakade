@@ -85,6 +85,7 @@ public:
   Q_INVOKABLE bool setTags(int row, const QString& tags);
   Q_INVOKABLE QString gameNote(int row) const;
   Q_INVOKABLE bool setGameNote(int row, const QString& note);
+  void reloadNotes();
   Q_INVOKABLE void requestDiskUsage(int row);
   Q_INVOKABLE void requestAllDiskUsage();
   Q_INVOKABLE bool openInstallFolder(const QString& path) const;

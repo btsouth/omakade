@@ -19,9 +19,11 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 home = Path.home()
@@ -790,8 +792,38 @@ def system_brightness(output, value):
         return 1
 
 
+def _clean_text(value, limit=80):
+    text = re.sub(r'[\x00-\x1f\x7f]+', ' ', str(value or '')).strip()
+    text = re.sub(r'\s+', ' ', text)
+    return text[:limit]
+
+
+def _make_play_key(source, runner, app_id):
+    s = str(source or '').strip()
+    r = str(runner or '').strip()
+    a = str(app_id or '').strip()
+    if not s or not a or ':' in s or ':' in r:
+        return ''
+    key = f'{s}:{r}:{a}'
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in key):
+        return ''
+    return key
+
+
+def _highlights_enabled():
+    cfg = config / 'omakade' / 'config.toml'
+    try:
+        st = cfg.lstat()
+        if cfg.is_symlink() or not cfg.is_file() or st.st_uid != os.getuid() or st.st_size > 256 * 1024:
+            return False
+        text = cfg.read_text(errors='ignore')
+        return bool(re.search(r'(?m)^\s*highlights\s*=\s*true\s*$', text))
+    except OSError:
+        return False
+
+
 def bar_status():
-    result = dict(running=False, title='', source='', recording=False)
+    result = dict(running=False, title='', source='', elapsedSeconds=0, recording=False, highlightsAvailable=False)
     runtime = os.environ.get('XDG_RUNTIME_DIR')
     if runtime:
         snap = Path(runtime) / 'omakade' / 'live-sessions.json'
@@ -806,8 +838,9 @@ def bar_status():
                     if sessions:
                         first = sessions[0]
                         result['running'] = True
-                        result['title'] = str(first.get('name') or Path(str(first.get('path', ''))).stem or 'Playing')
-                        result['source'] = str(first.get('source') or '')
+                        result['title'] = _clean_text(first.get('name') or Path(str(first.get('path', ''))).stem or 'Playing')
+                        result['source'] = _clean_text(first.get('source') or '', 40)
+                        result['elapsedSeconds'] = max(0, int(first.get('elapsedSeconds') or 0))
         except (OSError, ValueError, TypeError):
             pass
     try:
@@ -818,7 +851,200 @@ def bar_status():
                 result['title'] = 'Recording'
     except OSError:
         pass
+    if result['running'] and _highlights_enabled():
+        result['highlightsAvailable'] = True
     return result
+
+
+def bar_recent_games(db_path=None, limit=5):
+    if db_path is None:
+        data_root = Path(os.environ.get('XDG_DATA_HOME', home / '.local/share'))
+        db_path = data_root / 'omakade' / 'library.sqlite3'
+    else:
+        db_path = Path(db_path)
+    try:
+        st = db_path.lstat()
+        if db_path.is_symlink() or not db_path.is_file() or st.st_uid != os.getuid():
+            return [], 'RECENT GAMES'
+    except OSError:
+        return [], 'RECENT GAMES'
+
+    uri = 'file:' + urllib.parse.quote(str(db_path)) + '?mode=ro'
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=0.25)
+    except sqlite3.Error:
+        return [], 'RECENT GAMES'
+
+    try:
+        cur = con.cursor()
+        tables = {row[0] for row in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+        def cols(table):
+            if table not in tables:
+                return set()
+            return {row[1] for row in cur.execute(f'PRAGMA table_info("{table}")')}
+
+        activity = {}
+        if 'launch_activity' in tables:
+            for src, run, aid, ts in cur.execute(
+                'SELECT source, runner, app_id, last_launched FROM launch_activity'
+            ):
+                activity[(str(src or ''), str(run or ''), str(aid or ''))] = int(ts or 0)
+
+        candidates = []
+        seen = set()
+
+        def add(source, runner, app_id, title, last_played, favorite=0, subtitle=''):
+            play_key = _make_play_key(source, runner, app_id)
+            clean_title = _clean_text(title)
+            if not play_key or not clean_title:
+                return
+            dedupe = (source.lower(), runner, app_id)
+            if dedupe in seen:
+                return
+            seen.add(dedupe)
+            ts = max(int(last_played or 0), activity.get((source, runner, app_id), 0))
+            candidates.append(dict(
+                title=clean_title,
+                source=_clean_text(source, 40),
+                subtitle=_clean_text(subtitle or source, 40),
+                playKey=play_key,
+                lastPlayed=ts,
+                favorite=1 if favorite else 0,
+            ))
+
+        if 'games' in tables and 'installations' in tables:
+            for aid, title, fav, lp in cur.execute(
+                'SELECT g.app_id, g.title, g.favorite, i.last_played '
+                'FROM games g JOIN installations i USING(app_id) WHERE g.hidden = 0'
+            ):
+                add('Steam', '', aid, title, lp, fav, 'Steam')
+
+        if 'heroic_games' in tables:
+            hcols = cols('heroic_games')
+            inst_clause = ' AND installed = 1' if 'installed' in hcols else ''
+            for aid, runner, name, fav in cur.execute(
+                f'SELECT app_id, runner, name, favorite FROM heroic_games '
+                f'WHERE observed_at > 0 AND hidden = 0{inst_clause}'
+            ):
+                src = 'GOG' if runner == 'gog-direct' else 'Heroic'
+                add(src, runner, aid, name, 0, fav, src)
+
+        if 'retroarch_games' in tables:
+            for gid, name, sys_name, lp, fav in cur.execute(
+                'SELECT game_id, name, system, last_played, favorite FROM retroarch_games '
+                'WHERE observed_at > 0 AND hidden = 0'
+            ):
+                add('RetroArch', '', gid, name, lp, fav, sys_name or 'RetroArch')
+
+        if 'lutris_games' in tables:
+            lcols = cols('lutris_games')
+            lp_col = 'last_played' if 'last_played' in lcols else '0'
+            for lid, runner, name, lp, fav in cur.execute(
+                f'SELECT id, runner, name, {lp_col}, favorite FROM lutris_games '
+                'WHERE observed_at > 0 AND hidden = 0'
+            ):
+                add('Lutris', runner or '', lid, name, lp, fav, 'Lutris')
+
+        if 'xodus_games' in tables:
+            for gid, name, fav in cur.execute(
+                'SELECT game_id, name, favorite FROM xodus_games WHERE observed_at > 0 AND hidden = 0'
+            ):
+                add('Xodus Nexus', '', gid, name, 0, fav, 'Xodus Nexus')
+
+        if 'battlenet_games' in tables:
+            bcols = cols('battlenet_games')
+            lp_col = 'last_played' if 'last_played' in bcols else '0'
+            for gid, name, lp, fav in cur.execute(
+                f'SELECT game_id, name, {lp_col}, favorite FROM battlenet_games '
+                'WHERE observed_at > 0 AND hidden = 0'
+            ):
+                add('Battle.net', '', gid, name, lp, fav, 'Battle.net')
+
+        if 'manual_games' in tables:
+            for mid, raw_entry in cur.execute('SELECT id, entry FROM manual_games'):
+                try:
+                    entry = json.loads(raw_entry or '{}')
+                except ValueError:
+                    continue
+                if entry.get('hidden'):
+                    continue
+                add('Manual', '', mid, entry.get('title', ''), 0, entry.get('favorite', 0), 'Manual')
+
+        standalone = (
+            ('dolphin_games', 'Dolphin'),
+            ('pcsx2_games', 'PCSX2'),
+            ('rpcs3_games', 'RPCS3'),
+            ('ppsspp_games', 'PPSSPP'),
+            ('ryujinx_games', 'Ryujinx'),
+            ('cemu_games', 'Cemu'),
+            ('shadps4_games', 'shadPS4'),
+            ('melonds_games', 'melonDS'),
+            ('xenia_games', 'Xenia'),
+            ('lichii_games', 'Lichii'),
+            ('faugus_games', 'Faugus'),
+        )
+        for table, source in standalone:
+            if table not in tables:
+                continue
+            tcols = cols(table)
+            lp_col = 'last_played' if 'last_played' in tcols else '0'
+            sys_col = 'system' if 'system' in tcols else "''"
+            for gid, name, sys_name, lp, fav in cur.execute(
+                f'SELECT game_id, name, {sys_col}, {lp_col}, favorite FROM "{table}" '
+                'WHERE observed_at > 0 AND hidden = 0'
+            ):
+                add(source, '', gid, name, lp, fav, sys_name or source)
+
+        launcher_tables = (
+            ('epic_games', 'Epic Games'),
+            ('minecraft_games', 'Minecraft'),
+            ('geforcenow_games', 'GeForce NOW'),
+            ('xboxcloud_games', 'Xbox Cloud Gaming'),
+            ('bottles_games', 'Bottles'),
+            ('itch_games', 'Itch.io'),
+            ('scummvm_games', 'ScummVM'),
+            ('game_vibes_games', 'Game Vibes'),
+            ('native_port_games', 'Ports'),
+            ('kyty_games', 'Kyty'),
+        )
+        for table, source in launcher_tables:
+            if table not in tables:
+                continue
+            for gid, raw_rec, fav in cur.execute(
+                f'SELECT game_id, record, favorite FROM "{table}" WHERE observed_at > 0 AND hidden = 0'
+            ):
+                try:
+                    rec = json.loads(raw_rec or '{}')
+                except ValueError:
+                    continue
+                add(source, '', gid, rec.get('title', ''), 0, fav, source)
+
+        played = [c for c in candidates if c['lastPlayed'] > 0]
+        if played:
+            played.sort(key=lambda c: (-c['lastPlayed'], c['title'].lower()))
+            chosen = played[:max(1, int(limit))]
+            label = 'RECENT GAMES'
+        else:
+            candidates.sort(key=lambda c: (-c['favorite'], c['title'].lower()))
+            chosen = candidates[:max(1, int(limit))]
+            label = 'QUICK LAUNCH'
+        return [
+            dict(title=c['title'], source=c['source'], subtitle=c['subtitle'], playKey=c['playKey'])
+            for c in chosen
+        ], label
+    except sqlite3.Error:
+        return [], 'RECENT GAMES'
+    finally:
+        con.close()
+
+
+def bar_menu(db_path=None, limit=5):
+    info = bar_status()
+    games, label = bar_recent_games(db_path=db_path, limit=limit)
+    info['recentGames'] = games
+    info['recentLabel'] = label
+    return info
 
 
 def watch_status(interval):
@@ -865,6 +1091,9 @@ if __name__ == '__main__':
         sys.exit(system_brightness(sys.argv[2], sys.argv[3]) if len(sys.argv) > 3 else 1)
     elif command == 'bar-status':
         print(json.dumps(bar_status()))
+        sys.exit(0)
+    elif command == 'bar-menu':
+        print(json.dumps(bar_menu(), separators=(',', ':')))
         sys.exit(0)
     elif command == 'watch':
         interval = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0

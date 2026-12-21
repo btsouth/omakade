@@ -39,6 +39,7 @@ public:
     qint64 pid = 0;
     qint64 procStart = -1;
     QString source;
+    QString runner;
     QString appId;
     QString title;
     QString platform;
@@ -66,11 +67,14 @@ public:
 
   [[nodiscard]] QString shotFolder() const;
   void follow(const Game& game);
-  bool ask(const QString& mode, const QString& image = {});
+  bool ask(const QString& mode, const QString& image = {}, const QString& question = {});
+  void clearConversation();
   [[nodiscard]] QJsonObject guideStatus() const;
 
 signals:
   void statusChanged();
+  void answerRecorded(const AskService::Game& game, const QString& question,
+                      const QString& answer, const QString& mode);
 
 private:
   void reload();
@@ -91,7 +95,8 @@ private:
   Game m_game;
   QString m_state = QStringLiteral("ready");
   AskAgent::Mode m_mode = AskAgent::Mode::Next;
-  QString m_text, m_image;
+  QString m_text, m_image, m_pendingQuestion;
+  QList<AskAgent::Turn> m_turns;
   qint64 m_started = 0, m_at = 0;
   QPointer<QProcess> m_process;
   QByteArray m_output, m_errors;

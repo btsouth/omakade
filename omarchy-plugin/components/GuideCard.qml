@@ -44,6 +44,12 @@ Column {
     width: parent.width
   }
 
+  AskView {
+    visible: card.g.view === "ask"
+    g: card.g
+    width: parent.width
+  }
+
   SystemView {
     visible: card.g.view === "system"
     g: card.g

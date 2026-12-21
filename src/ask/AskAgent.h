@@ -26,7 +26,13 @@ struct Agent {
 [[nodiscard]] bool enabled(const QString& configContents);
 [[nodiscard]] bool enabledIn(const QString& configPath);
 
-enum class Mode { Next, Lookup };
+enum class Mode { Next, FollowUp, Lookup };
+
+struct Turn {
+  QString role; // "user" or "assistant"
+  QString text;
+  bool operator==(const Turn&) const = default;
+};
 
 struct Question {
   QString title;
@@ -35,6 +41,8 @@ struct Question {
   QString imagePath;
   QString earlier;
   QString context;
+  QString userQuestion;
+  QList<Turn> history;
 };
 
 [[nodiscard]] QString prompt(const Question& question);

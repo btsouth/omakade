@@ -617,9 +617,144 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
   connect(m_ask.get(), &AskService::statusChanged, this, [this] {
     m_guide.setAsk(m_ask->guideStatus());
   });
-  connect(&m_guide, &InGameGuide::askRequested, this, [this](const QString& mode, const QString& image) {
-    if (m_ask) m_ask->ask(mode, image);
+  connect(m_ask.get(), &AskService::answerRecorded, this,
+          [](const AskService::Game& game, const QString& question, const QString& answer,
+             const QString& mode) {
+            if (game.source.isEmpty() || game.appId.isEmpty() || answer.trimmed().isEmpty()) return;
+            (void)QtConcurrent::run([game, question, answer, mode] {
+              const QString conn = QStringLiteral("omakade-ask-log-") +
+                                   QUuid::createUuid().toString(QUuid::WithoutBraces);
+              const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+              {
+                QSqlDatabase db;
+                if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) return;
+                QSqlQuery q(db);
+                if (!q.exec(QStringLiteral(
+                        "CREATE TABLE IF NOT EXISTS ask_history ("
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, "
+                        "title TEXT NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL, "
+                        "mode TEXT NOT NULL, created_at INTEGER NOT NULL)"))) {
+                  db.close();
+                  return;
+                }
+                q.prepare(QStringLiteral(
+                    "INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?)"));
+                q.addBindValue(game.source);
+                q.addBindValue(game.runner);
+                q.addBindValue(game.appId);
+                q.addBindValue(game.title);
+                q.addBindValue(question.left(400));
+                q.addBindValue(answer.left(2000));
+                q.addBindValue(mode);
+                q.addBindValue(QDateTime::currentSecsSinceEpoch());
+                if (!q.exec()) {
+                  db.close();
+                  return;
+                }
+                // Keep a bounded rolling local log (newest 20 exchanges per game).
+                q.prepare(QStringLiteral(
+                    "DELETE FROM ask_history WHERE source = ? AND runner = ? AND app_id = ? "
+                    "AND id NOT IN (SELECT id FROM ask_history "
+                    "WHERE source = ? AND runner = ? AND app_id = ? ORDER BY id DESC LIMIT 20)"));
+                q.addBindValue(game.source);
+                q.addBindValue(game.runner);
+                q.addBindValue(game.appId);
+                q.addBindValue(game.source);
+                q.addBindValue(game.runner);
+                q.addBindValue(game.appId);
+                q.exec();
+                db.close();
+              }
+            });
+          });
+  connect(&m_guide, &InGameGuide::askRequested, this,
+          [this](const QString& mode, const QString& image, const QString& question) {
+            if (m_ask) m_ask->ask(mode, image, question);
+          });
+  connect(&m_guide, &InGameGuide::askClearRequested, this, [this] {
+    if (m_ask) m_ask->clearConversation();
   });
+  connect(&m_guide, &InGameGuide::askSaveNoteRequested, this,
+          [this](const QString& text, const QVariantMap& session, const QVariantMap& metadata) {
+            const QString source = session.value(QStringLiteral("source")).toString().trimmed();
+            const QString runner =
+                metadata.value(QStringLiteral("runner"), session.value(QStringLiteral("runner")))
+                    .toString()
+                    .trimmed();
+            const QString appId = metadata.value(QStringLiteral("appId")).toString().trimmed().isEmpty()
+                                      ? session.value(QStringLiteral("path")).toString().trimmed()
+                                      : metadata.value(QStringLiteral("appId")).toString().trimmed();
+            QString snippet = text;
+            snippet.replace(QRegularExpression(QStringLiteral("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]+")),
+                            QStringLiteral(" "));
+            snippet = snippet.simplified().left(1200);
+            if (source.isEmpty() || appId.isEmpty() || snippet.isEmpty()) {
+              m_guide.notice(QStringLiteral("Could not save note"));
+              return;
+            }
+            auto* watcher = new QFutureWatcher<bool>(this);
+            connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher] {
+              const bool ok = watcher->result();
+              watcher->deleteLater();
+              if (ok) {
+                m_guide.invalidateAchievements();
+                m_guide.notice(QStringLiteral("Saved to Notes"));
+              } else {
+                m_guide.notice(QStringLiteral("Could not save note"),
+                               QStringLiteral("Note limit reached or storage unavailable"));
+              }
+            });
+            watcher->setFuture(QtConcurrent::run([source, runner, appId, snippet] {
+              const QString conn = QStringLiteral("omakade-ask-note-") +
+                                   QUuid::createUuid().toString(QUuid::WithoutBraces);
+              const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+              bool saved = false;
+              {
+                QSqlDatabase db;
+                if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) return false;
+                QSqlQuery q(db);
+                if (!q.exec(QStringLiteral(
+                        "CREATE TABLE IF NOT EXISTS game_notes ("
+                        "source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, "
+                        "note TEXT NOT NULL, updated_at INTEGER NOT NULL, "
+                        "PRIMARY KEY(source, runner, app_id))"))) {
+                  db.close();
+                  return false;
+                }
+                QString existing;
+                q.prepare(QStringLiteral(
+                    "SELECT note FROM game_notes WHERE source = ? AND runner = ? AND app_id = ? LIMIT 1"));
+                q.addBindValue(source);
+                q.addBindValue(runner);
+                q.addBindValue(appId);
+                if (q.exec() && q.next()) existing = q.value(0).toString();
+                const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("MMM d"));
+                const QString line = QStringLiteral("[%1] %2").arg(stamp, snippet);
+                const QString combined =
+                    existing.trimmed().isEmpty() ? line : (existing.trimmed() + QStringLiteral("\n\n") + line);
+                // Keep within PersonalDataRules::kMaxGameNoteLength (4000 chars).
+                if (combined.size() > 4000) {
+                  db.close();
+                  return false;
+                }
+                q.prepare(QStringLiteral(
+                    "INSERT INTO game_notes(source, runner, app_id, note, updated_at) VALUES(?, ?, ?, ?, ?) "
+                    "ON CONFLICT(source, runner, app_id) DO UPDATE SET note = excluded.note, "
+                    "updated_at = excluded.updated_at"));
+                q.addBindValue(source);
+                q.addBindValue(runner);
+                q.addBindValue(appId);
+                q.addBindValue(combined);
+                q.addBindValue(QDateTime::currentSecsSinceEpoch());
+                saved = q.exec();
+                db.close();
+              }
+              if (saved) AppNotify::send("notes-changed");
+              return saved;
+            }));
+          });
   connect(&m_guide, &InGameGuide::screenshotSaved, this,
           [](const QString& path, const QVariantMap& session, const QVariantMap& metadata) {
             const QString source = session.value(QStringLiteral("source")).toString();

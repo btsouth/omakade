@@ -5,10 +5,12 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Opt-in Omarchy bar status widget for Omakade. Completely invisible (zero width)
-// when no game is running; shows a compact theme-matched pill while playing.
-// Watches $XDG_RUNTIME_DIR/omakade/live-sessions.json directly via FileView so idle
-// desktops spawn zero helper processes. Left-click opens the in-game guide.
+// Opt-in Omarchy bar widget for Omakade.
+// Shows a compact gamepad icon when idle and expands to show the active game or
+// recording pill while playing. Clicking opens a native Omarchy PopupCard menu
+// with quick-launch recent games, Game Mode, and active-game controls.
+// Zero background subprocesses when idle: FileView reads live-sessions.json in-process,
+// and recent games are queried read-only only when the popup opens.
 BarWidget {
   id: root
   moduleName: "omakade.guide"
@@ -16,14 +18,36 @@ BarWidget {
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
   readonly property string sessionsPath: runtimeDir ? (runtimeDir + "/omakade/live-sessions.json") : ""
   readonly property string helper: String(Qt.resolvedUrl("guide-files.py")).replace("file://", "")
-  property var live: ({running: false, title: "", source: "", recording: false})
+  property var live: ({running: false, title: "", source: "", elapsedSeconds: 0, recording: false, highlightsAvailable: false})
+  property var recentGames: []
+  property string recentLabel: "RECENT GAMES"
+  property bool popupOpen: false
   readonly property bool active: !!live.running
   readonly property color fg: root.bar ? root.bar.barForeground : Commons.Color.menu.text
+  readonly property color popupFg: root.bar ? root.bar.foreground : Commons.Color.popups.text
   readonly property string fontFamily: root.bar ? root.bar.fontFamily : Style.font.menuFamily
 
-  visible: active
-  implicitWidth: active ? row.implicitWidth + Style.space(12) : 0
+  function close() { popupOpen = false }
+
+  function plainTooltip(value) {
+    return String(value || "").replace(/[&<>]/g, " ").trim()
+  }
+
+  function formatElapsed(seconds) {
+    var secs = Math.max(0, Math.floor(Number(seconds || 0)))
+    if (secs < 60) return ""
+    var mins = Math.floor(secs / 60)
+    if (mins < 60) return mins + "m"
+    return Math.floor(mins / 60) + "h " + (mins % 60) + "m"
+  }
+
+  visible: true
+  implicitWidth: row.implicitWidth + Style.space(12)
   implicitHeight: barSize
+
+  onPopupOpenChanged: {
+    if (popupOpen && !menuLoader.running) menuLoader.running = true
+  }
 
   function applySessionsJson(raw) {
     try {
@@ -42,17 +66,24 @@ BarWidget {
           running: true,
           title: title || "Playing",
           source: String(first.source || ""),
-          recording: !!root.live.recording
+          elapsedSeconds: Math.max(0, Number(first.elapsedSeconds || 0)),
+          recording: !!root.live.recording,
+          highlightsAvailable: !!root.live.highlightsAvailable
         }
         return
       }
     } catch (e) {}
     if (root.live.recording) {
-      // Keep recording pill up until recPoller confirms the clip stopped.
-      root.live = {running: true, title: "Recording", source: "", recording: true}
+      root.live = {
+        running: true, title: "Recording", source: "", elapsedSeconds: 0,
+        recording: true, highlightsAvailable: false
+      }
       if (!recPoller.running) recPoller.running = true
     } else {
-      root.live = {running: false, title: "", source: "", recording: false}
+      root.live = {
+        running: false, title: "", source: "", elapsedSeconds: 0,
+        recording: false, highlightsAvailable: false
+      }
     }
   }
 
@@ -65,12 +96,28 @@ BarWidget {
     onFileChanged: reload()
     onLoadFailed: {
       if (root.live.recording) {
-        root.live = {running: true, title: "Recording", source: "", recording: true}
+        root.live = {
+          running: true, title: "Recording", source: "", elapsedSeconds: 0,
+          recording: true, highlightsAvailable: false
+        }
         if (!recPoller.running) recPoller.running = true
       } else {
-        root.live = {running: false, title: "", source: "", recording: false}
+        root.live = {
+          running: false, title: "", source: "", elapsedSeconds: 0,
+          recording: false, highlightsAvailable: false
+        }
       }
     }
+  }
+
+  // Re-reads live-sessions.json in-process every 4 s (no subprocess) so creation,
+  // atomic QSaveFile replacement, and removal are always noticed reliably.
+  Timer {
+    id: sessionsSync
+    interval: 4000
+    repeat: true
+    running: root.sessionsPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
+    onTriggered: sessionsFile.reload()
   }
 
   Process {
@@ -85,8 +132,33 @@ BarWidget {
             running: !!s.running,
             title: String(s.title || ""),
             source: String(s.source || ""),
-            recording: !!s.recording
+            elapsedSeconds: Math.max(0, Number(s.elapsedSeconds || 0)),
+            recording: !!s.recording,
+            highlightsAvailable: !!s.highlightsAvailable
           }
+        } catch (e) {}
+      }
+    }
+  }
+
+  Process {
+    id: menuLoader
+    command: ["python3", "-I", root.helper, "bar-menu"]
+    running: false
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var m = JSON.parse(text.trim() || "{}")
+          root.live = {
+            running: !!m.running,
+            title: String(m.title || ""),
+            source: String(m.source || ""),
+            elapsedSeconds: Math.max(0, Number(m.elapsedSeconds || 0)),
+            recording: !!m.recording,
+            highlightsAvailable: !!m.highlightsAvailable
+          }
+          root.recentGames = Array.isArray(m.recentGames) ? m.recentGames : []
+          root.recentLabel = String(m.recentLabel || "RECENT GAMES")
         } catch (e) {}
       }
     }
@@ -104,7 +176,6 @@ BarWidget {
     id: row
     anchors.centerIn: parent
     spacing: Style.space(6)
-    visible: root.active
 
     Text {
       textFormat: Text.PlainText
@@ -118,8 +189,8 @@ BarWidget {
     Text {
       textFormat: Text.PlainText
       anchors.verticalCenter: parent.verticalCenter
-      visible: !root.bar || !root.bar.vertical
-      text: (root.live.recording ? "REC · " : "") + (root.live.title || "Playing")
+      visible: root.active && (!root.bar || !root.bar.vertical)
+      text: (root.live.recording ? "REC \u00b7 " : "") + (root.live.title || "Playing")
       color: root.fg
       font.family: root.fontFamily
       font.pixelSize: Style.font.body
@@ -131,7 +202,243 @@ BarWidget {
 
   MouseArea {
     anchors.fill: parent
-    cursorShape: root.active ? Qt.PointingHandCursor : Qt.ArrowCursor
-    onClicked: if (root.active) Quickshell.execDetached(["omakade", "--guide-toggle"])
+    hoverEnabled: true
+    cursorShape: Qt.PointingHandCursor
+    acceptedButtons: Qt.LeftButton | Qt.RightButton
+    onClicked: root.popupOpen = !root.popupOpen
+    onEntered: if (root.bar) root.bar.showTooltip(root, root.active ? root.plainTooltip("Omakade: " + root.live.title) : "Omakade")
+    onExited: if (root.bar) root.bar.hideTooltip(root)
+  }
+
+  PopupCard {
+    id: popup
+    anchorItem: root
+    bar: root.bar
+    owner: root
+    open: root.popupOpen
+    contentWidth: popup.fittedContentWidth(Style.space(300))
+    contentHeight: popup.fittedContentHeight(column.implicitHeight)
+
+    Column {
+      id: column
+      width: parent.width
+      spacing: Style.space(10)
+
+      // Active game section when a game is running.
+      BorderSurface {
+        visible: root.active
+        width: parent.width
+        height: activeCol.implicitHeight + Style.space(16)
+        radius: Style.spacing.labelGap
+        color: Style.normalFillFor(root.popupFg, Commons.Color.accent)
+        borderSpec: Border.controlSpec("normal", root.popupFg, Commons.Color.accent)
+
+        Column {
+          id: activeCol
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          anchors.margins: Style.space(10)
+          spacing: Style.space(8)
+
+          Column {
+            width: parent.width
+            spacing: Style.space(2)
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.live.recording ? "RECORDING" : "NOW PLAYING"
+              color: root.live.recording ? Commons.Color.urgent : Qt.darker(root.popupFg, 1.45)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.live.title || "Playing"
+              color: root.popupFg
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.subtitle
+              font.bold: true
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              readonly property string elapsedText: root.formatElapsed(root.live.elapsedSeconds)
+              text: [root.live.source, elapsedText].filter(function(v) { return !!v }).join(" \u00b7 ")
+              visible: text !== ""
+              color: Qt.darker(root.popupFg, 1.4)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideRight
+              width: parent.width
+            }
+          }
+
+          Row {
+            width: parent.width
+            spacing: Style.space(6)
+
+            Button {
+              text: "Open Guide"
+              iconText: "\u{f0297}"
+              foreground: root.popupFg
+              width: root.live.highlightsAvailable ? Math.floor((parent.width - Style.space(6)) * 0.58) : parent.width
+              onClicked: {
+                root.close()
+                Quickshell.execDetached(["omakade", "--guide-toggle"])
+              }
+            }
+
+            Button {
+              visible: root.live.highlightsAvailable
+              text: "Save Clip"
+              iconText: "\u{f043e}"
+              foreground: root.popupFg
+              width: Math.floor((parent.width - Style.space(6)) * 0.42)
+              onClicked: {
+                root.close()
+                Quickshell.execDetached(["omakade", "--clip"])
+              }
+            }
+          }
+        }
+      }
+
+      // Recent games / quick launch list.
+      Column {
+        width: parent.width
+        spacing: Style.space(4)
+
+        Text {
+          textFormat: Text.PlainText
+          text: root.recentLabel
+          color: Qt.darker(root.popupFg, 1.5)
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+
+        Text {
+          visible: root.recentGames.length === 0
+          textFormat: Text.PlainText
+          text: "Open Omakade to browse your library"
+          color: Qt.darker(root.popupFg, 1.4)
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.Wrap
+          width: parent.width
+        }
+
+        Repeater {
+          model: root.recentGames
+
+          BorderSurface {
+            id: gameRow
+            required property var modelData
+            property bool hovered: false
+
+            width: column.width
+            height: gameInner.implicitHeight + Style.space(10)
+            radius: Style.spacing.labelGap
+            color: hovered ? Style.selectedFillFor(root.popupFg, Commons.Color.accent) : "transparent"
+            borderSpec: hovered ? Border.controlSpec("normal", root.popupFg, Commons.Color.accent) : Border.none()
+
+            Row {
+              id: gameInner
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              anchors.leftMargin: gameRow.borderLeft + Style.space(8)
+              anchors.rightMargin: gameRow.borderRight + Style.space(8)
+              spacing: Style.space(8)
+
+              Text {
+                textFormat: Text.PlainText
+                text: "\u{f040a}"
+                color: gameRow.hovered ? Commons.Color.accent : Qt.darker(root.popupFg, 1.3)
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                anchors.verticalCenter: parent.verticalCenter
+              }
+
+              Column {
+                width: parent.width - Style.space(22)
+                spacing: Style.space(1)
+                anchors.verticalCenter: parent.verticalCenter
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: String(gameRow.modelData.title || "")
+                  color: root.popupFg
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                  font.bold: gameRow.hovered
+                  elide: Text.ElideRight
+                  width: parent.width
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: String(gameRow.modelData.subtitle || gameRow.modelData.source || "")
+                  visible: text !== ""
+                  color: Qt.darker(root.popupFg, 1.5)
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  elide: Text.ElideRight
+                  width: parent.width
+                }
+              }
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: gameRow.hovered = true
+              onExited: gameRow.hovered = false
+              onClicked: {
+                var key = String(gameRow.modelData.playKey || "")
+                if (!key) return
+                root.close()
+                Quickshell.execDetached(["omakade", "--play", key])
+              }
+            }
+          }
+        }
+      }
+
+      PanelSeparator {
+        foreground: root.popupFg
+      }
+
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+
+        Button {
+          text: "Game Mode"
+          foreground: root.popupFg
+          width: Math.floor((parent.width - Style.space(6)) / 2)
+          onClicked: {
+            root.close()
+            Quickshell.execDetached(["omakade", "--game-mode"])
+          }
+        }
+
+        Button {
+          text: "Open Omakade"
+          foreground: root.popupFg
+          width: parent.width - Math.floor((parent.width - Style.space(6)) / 2) - Style.space(6)
+          onClicked: {
+            root.close()
+            Quickshell.execDetached(["omakade"])
+          }
+        }
+      }
+    }
   }
 }

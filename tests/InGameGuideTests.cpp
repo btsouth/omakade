@@ -1659,22 +1659,51 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
                                               guide.m_pauseWhileOpen, false, {}, false);
   QVERIFY(payloadObj.value("data").toObject().value("game").toObject().value("canPause").toBool());
 
-  // CLI summon payload(false) keeps personal notes, achievement items, and Ask text off argv,
+  // CLI summon payload(false) keeps personal notes, achievement items, and Ask text/turns off argv,
   // while socket payload(true) delivers all of them.
   guide.m_note = QStringLiteral("Private personal boss note");
   guide.m_achievements = QJsonArray{QJsonObject{{"title", "A1"}, {"unlocked", true}}};
   guide.m_achievementsTotal = 10;
   guide.m_achievementsUnlocked = 1;
-  guide.m_ask = QJsonObject{{"agent", "Claude Code"}, {"state", "answer"}, {"text", "Go north."}};
+  guide.m_ask = QJsonObject{
+      {"agent", "Claude Code"},
+      {"state", "answer"},
+      {"text", "Go north."},
+      {"pendingQuestion", "Where next?"},
+      {"turns", QJsonArray{QJsonObject{{"role", "user"}, {"text", "What now?"}},
+                           QJsonObject{{"role", "assistant"}, {"text", "Go north."}}}}};
   const QJsonObject cliPayload = guide.payload(false).value("data").toObject();
   QVERIFY(!cliPayload.value("game").toObject().contains("note"));
   QVERIFY(!cliPayload.value("game").toObject().value("achievements").toObject().contains("items"));
   QCOMPARE(cliPayload.value("game").toObject().value("achievements").toObject().value("total").toInt(), 10);
   QVERIFY(!cliPayload.value("ask").toObject().contains("text"));
+  QVERIFY(!cliPayload.value("ask").toObject().contains("turns"));
+  QVERIFY(!cliPayload.value("ask").toObject().contains("pendingQuestion"));
   const QJsonObject fullPayload = guide.payload(true).value("data").toObject();
   QCOMPARE(fullPayload.value("game").toObject().value("note").toString(), QStringLiteral("Private personal boss note"));
   QCOMPARE(fullPayload.value("game").toObject().value("achievements").toObject().value("items").toArray().size(), 1);
   QCOMPARE(fullPayload.value("ask").toObject().value("text").toString(), QStringLiteral("Go north."));
+  QCOMPARE(fullPayload.value("ask").toObject().value("turns").toArray().size(), 2);
+
+  // ask-save-note never saves a failed error string when state == "failed", falling back to the
+  // last assistant turn instead; followup drops any stray image path and emits empty image.
+  guide.m_opened = true;
+  guide.m_ask.insert("state", "failed");
+  guide.m_ask.insert("text", "Claude Code couldn't answer: timeout");
+  QSignalSpy saveSpy(&guide, &InGameGuide::askSaveNoteRequested);
+  guide.message({{"action", "ask-save-note"}, {"value", QJsonObject{}}});
+  QCOMPARE(saveSpy.count(), 1);
+  QCOMPARE(saveSpy.at(0).at(0).toString(), QStringLiteral("Go north."));
+  QSignalSpy askSpy(&guide, &InGameGuide::askRequested);
+  guide.message({{"action", "ask"},
+                 {"value", QJsonObject{{"mode", "followup"},
+                                       {"image", "/tmp/should-be-ignored.jpg"},
+                                       {"question", "What next?"}}}});
+  QCOMPARE(askSpy.count(), 1);
+  QCOMPARE(askSpy.at(0).at(0).toString(), QStringLiteral("followup"));
+  QCOMPARE(askSpy.at(0).at(1).toString(), QString{});
+  QCOMPARE(askSpy.at(0).at(2).toString(), QStringLiteral("What next?"));
+  guide.m_opened = false;
 
   // Verify deleted-daemon detection matches /proc/<pid>/exe directly (not 15-char truncated comm).
   QVERIFY(GuideClient::isDeletedDaemonExeTarget("/usr/bin/omakade-sessiond (deleted)"));

@@ -47,9 +47,10 @@ on NVIDIA); with none the section is not shown. The output row cycles the
 outputs. Quit asks in Quit's place, starting on Keep playing. Sections that do not apply are left out.
 
 Layout is `components/GuideCard.qml`, `components/AskBlock.qml`,
-`components/AchievementsView.qml`, and `components/SystemView.qml`; the
+`components/AskView.qml`, `components/AchievementsView.qml`,
+`components/NotesView.qml`, and `components/SystemView.qml`; the
 cursor's moves are `GuideFocus.js`; what each control does is `activate()` and
-`act()` in `Guide.qml`. The optional Omarchy top bar indicator lives in
+`act()` in `Guide.qml`. The optional Omarchy top bar menu widget lives in
 `BarWidget.qml` (enabled only when toggled on in Omakade Settings).
 
 A payload `scale` (1.7 in Omakade's Couch Mode) multiplies every size and gap of the

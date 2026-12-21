@@ -165,7 +165,9 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     fputs("omakade " OMAKADE_VERSION "\n", stdout);
     return EXIT_SUCCESS;
   }
-  const bool guideShortcut = rawArguments.contains("--game-mode-toggle") || rawArguments.contains("--guide-toggle");
+  const bool gameModeToggleShortcut = rawArguments.contains("--game-mode-toggle");
+  const bool guideOnlyToggle = rawArguments.contains("--guide-toggle") && !gameModeToggleShortcut;
+  const bool guideShortcut = gameModeToggleShortcut || guideOnlyToggle;
   bool guideFallback = rawArguments.contains("--game-mode-fallback");
   // A controller's Home with no game running does what Start does in Omakade.
   bool fullscreenToggleRequest = rawArguments.contains("--fullscreen-toggle");
@@ -174,6 +176,18 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     QCoreApplication commandApplication(argc, argv);
     const auto result = GuideClient::routeShortcut(optionValue(rawArguments, "--guide-device"));
     if (result == "handled" || result == "locked") return EXIT_SUCCESS;
+    if (guideOnlyToggle) {
+      // Explicit guide toggle (e.g. from the bar widget menu) must never silently enter Game
+      // Mode behind the user's desktop when no game is active.
+      if (result == "fallback" || result == "fullscreen") {
+        const QString sender = QStandardPaths::findExecutable(QStringLiteral("omarchy-notification-send"));
+        if (!sender.isEmpty()) {
+          QProcess::startDetached(sender, {QStringLiteral("In-game guide"),
+                                           QStringLiteral("No running game detected.")});
+        }
+      }
+      return EXIT_SUCCESS;
+    }
     if (result == "fullscreen") {
       fullscreenToggleRequest = true;
     } else {
@@ -1544,6 +1558,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   // Highlight clips omakade-sessiond saved, read from the same library database.
   HighlightClips highlightClips(libraryDatabasePath);
   QObject::connect(&singleInstance, &SingleInstance::clipsChanged, &highlightClips, &HighlightClips::refresh);
+  QObject::connect(&singleInstance, &SingleInstance::notesChanged, &unifiedGames, &UnifiedGameModel::reloadNotes);
   engine.rootContext()->setContextProperty(QStringLiteral("HighlightClips"), &highlightClips);
   app.highlightClips = &highlightClips;
   if (harness) {

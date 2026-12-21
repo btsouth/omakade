@@ -539,7 +539,11 @@ QJsonObject InGameGuide::payload(bool includeFull) const {
   if (!m_session.isEmpty() && !m_highlights.isEmpty()) model.insert("highlights", m_highlights);
   if (!m_session.isEmpty() && !m_ask.isEmpty()) {
     QJsonObject askPayload = m_ask;
-    if (!includeFull) askPayload.remove("text");
+    if (!includeFull) {
+      askPayload.remove("text");
+      askPayload.remove("turns");
+      askPayload.remove("pendingQuestion");
+    }
     model.insert("ask", askPayload);
   }
   // Desktop is Game Mode's park; a game outside Game Mode or parked is already on the desktop.
@@ -836,6 +840,7 @@ void InGameGuide::message(const QJsonObject& data) {
     const auto request = data.value("value").toObject();
     const QString mode = request.value("mode").toString();
     const QString image = request.value("image").toString();
+    const QString question = request.value("question").toString();
     const auto dropLateImage = [&] {
       if (image.isEmpty()) return;
       const QString shotsRoot = m_ask.value("shots").toString();
@@ -847,7 +852,9 @@ void InGameGuide::message(const QJsonObject& data) {
         QFile::remove(fileInfo.canonicalFilePath());
       }
     };
-    bool ownershipValid = m_opened && !m_session.isEmpty() && !m_ask.isEmpty();
+    bool ownershipValid = m_opened && !m_session.isEmpty() && !m_ask.isEmpty() &&
+                          (mode == QStringLiteral("next") || mode == QStringLiteral("followup") ||
+                           mode == QStringLiteral("lookup"));
     if (ownershipValid && mode == QStringLiteral("next")) {
       const qint64 reqPid = request.value("pid").toInteger(0);
       const qint64 reqStart = request.value("procStart").toInteger(-1);
@@ -860,10 +867,34 @@ void InGameGuide::message(const QJsonObject& data) {
       }
     }
     if (ownershipValid) {
-      emit askRequested(mode, image);
+      if (mode != QStringLiteral("next")) {
+        dropLateImage();
+        emit askRequested(mode, {}, question);
+      } else {
+        emit askRequested(mode, image, question);
+      }
     } else {
       dropLateImage();
     }
+  } else if (action == "ask-clear" && m_opened && !m_session.isEmpty() && !m_ask.isEmpty()) {
+    emit askClearRequested();
+  } else if (action == "ask-save-note" && m_opened && !m_session.isEmpty() && !m_ask.isEmpty()) {
+    const QString text = data.value("value").toObject().value("text").toString().trimmed();
+    QString chosen = text;
+    if (chosen.isEmpty() && m_ask.value("state").toString() == QStringLiteral("answer")) {
+      chosen = m_ask.value("text").toString().trimmed();
+    }
+    if (chosen.isEmpty()) {
+      const auto turns = m_ask.value("turns").toArray();
+      for (qsizetype i = turns.size() - 1; i >= 0; --i) {
+        const auto turn = turns.at(i).toObject();
+        if (turn.value("role").toString() == QStringLiteral("assistant")) {
+          chosen = turn.value("text").toString().trimmed();
+          if (!chosen.isEmpty()) break;
+        }
+      }
+    }
+    if (!chosen.isEmpty()) emit askSaveNoteRequested(chosen, m_session, m_metadata);
   } else if (action == "toggle-pause" && m_opened && !m_session.isEmpty() &&
              !WindowSession::isWindowSession(m_session)) {
     const bool wantPause = data.value("value").toBool();

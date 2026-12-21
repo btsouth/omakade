@@ -32,6 +32,7 @@ signals:
   void gameModeReturnRequested();
   void quitRequested();
   void clipsChanged();
+  void notesChanged();
   void trackingStorageFailed();
   // The recorder's durable recovery journal is full or was found damaged, so refused writes
   // are not currently guaranteed to survive a crash. Surfaced alongside the persistent

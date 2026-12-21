@@ -65,6 +65,7 @@ private slots:
   void endedGameLeavesNothing();
   void answeredAgentIsStoppedLater();
   void turningOffStopsTheQuestion();
+  void followUpAndConversationClearing();
 
 private:
   std::unique_ptr<QTemporaryDir> m_root;
@@ -775,7 +776,88 @@ void AskTests::turningOffStopsTheQuestion() {
                QStringLiteral("answer"));
   QVERIFY(QFileInfo::exists(ttlShot));
   QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(ttlShot), 3000);
-  QCOMPARE(ttlService.guideStatus().value(QStringLiteral("lookup")).toBool(), false);
+  // Screenshot is expired and deleted, while text-based Look it up remains available on Claude.
+  QCOMPARE(ttlService.guideStatus().value(QStringLiteral("lookup")).toBool(), true);
+  QVERIFY(ttlService.ask(QStringLiteral("lookup")));
+  QTRY_COMPARE(ttlService.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+}
+
+void AskTests::followUpAndConversationClearing() {
+  // 1. Codex Mode::FollowUp sends text-only prompt over stdin (no --image flag) with history.
+  {
+    AskAgent::Agent codexAgent{QStringLiteral("codex"), QStringLiteral("Codex"), true, false};
+    AskAgent::Question q;
+    q.title = QStringLiteral("Guild Wars 2");
+    q.platform = QStringLiteral("Steam");
+    q.mode = AskAgent::Mode::FollowUp;
+    q.userQuestion = QStringLiteral("Which weapon should I swap to?");
+    q.history = {{QStringLiteral("user"), QStringLiteral("What now?")},
+                 {QStringLiteral("assistant"), QStringLiteral("Head north to the waypoint.")}};
+    const auto cmd = AskAgent::command(codexAgent, QStringLiteral("/usr/bin/codex"),
+                                       m_root->path(), q);
+    QVERIFY(!cmd.program.isEmpty());
+    QVERIFY(!cmd.arguments.contains(QStringLiteral("--image")));
+    for (const QString& arg : cmd.arguments) QVERIFY(!arg.startsWith(QStringLiteral("--image=")));
+    QVERIFY(cmd.input.contains("Which weapon should I swap to?"));
+    QVERIFY(cmd.input.contains("Head north to the waypoint."));
+  }
+
+  // 2. Claude Mode::FollowUp sends text-only JSON stream input (no image block) with --tools "".
+  {
+    AskAgent::Agent claudeAgent{QStringLiteral("claude"), QStringLiteral("Claude Code"), true, true};
+    AskAgent::Question q;
+    q.title = QStringLiteral("Guild Wars 2");
+    q.mode = AskAgent::Mode::FollowUp;
+    q.userQuestion = QStringLiteral("Where is the vista?");
+    q.history = {{QStringLiteral("user"), QStringLiteral("What now?")},
+                 {QStringLiteral("assistant"), QStringLiteral("Climb the ridge behind you.")}};
+    const auto cmd = AskAgent::command(claudeAgent, QStringLiteral("/usr/bin/claude"),
+                                       m_root->path(), q);
+    QVERIFY(!cmd.program.isEmpty());
+    QVERIFY(cmd.arguments.contains(QStringLiteral("--tools")));
+    QVERIFY(!cmd.input.contains("\"type\":\"image\""));
+    QVERIFY(cmd.input.contains("Where is the vista?"));
+    QVERIFY(cmd.input.contains("Climb the ridge behind you."));
+  }
+
+  // 3. Multi-turn flow via AskService: next -> followup (drops any stray shot) -> clearConversation.
+  setAgent(QStringLiteral("codex"));
+  AskService service(environment());
+  AskService::Game g = game();
+  g.source = QStringLiteral("Steam");
+  g.appId = QStringLiteral("1284210");
+  service.follow(g);
+  QSignalSpy recorded(&service, &AskService::answerRecorded);
+
+  const QString firstShot = shot(service, QStringLiteral("ask-20261220-120000-000010.jpg"));
+  QVERIFY(service.ask(QStringLiteral("next"), firstShot));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  QCOMPARE(service.guideStatus().value(QStringLiteral("turns")).toArray().size(), 2);
+  QCOMPARE(recorded.count(), 1);
+  QCOMPARE(recorded.at(0).at(3).toString(), QStringLiteral("next"));
+
+  const QString strayShot = shot(service, QStringLiteral("ask-20261220-120000-000011.jpg"));
+  QVERIFY(service.ask(QStringLiteral("followup"), strayShot, QStringLiteral("What about the boss?")));
+  QVERIFY(!QFileInfo::exists(strayShot));
+  QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
+               QStringLiteral("answer"));
+  const QJsonArray turns = service.guideStatus().value(QStringLiteral("turns")).toArray();
+  QCOMPARE(turns.size(), 4);
+  QCOMPARE(turns.at(2).toObject().value(QStringLiteral("role")).toString(), QStringLiteral("user"));
+  QCOMPARE(turns.at(2).toObject().value(QStringLiteral("text")).toString(),
+           QStringLiteral("What about the boss?"));
+  QCOMPARE(recorded.count(), 2);
+  QCOMPARE(recorded.at(1).at(3).toString(), QStringLiteral("followup"));
+
+  // Empty follow-up question is rejected.
+  QVERIFY(!service.ask(QStringLiteral("followup"), {}, QStringLiteral("   ")));
+
+  // clearConversation resets turns and state.
+  service.clearConversation();
+  QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(), QStringLiteral("ready"));
+  QVERIFY(!service.guideStatus().contains(QStringLiteral("turns")));
 }
 
 QTEST_GUILESS_MAIN(AskTests)

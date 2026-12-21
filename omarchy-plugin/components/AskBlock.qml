@@ -29,6 +29,8 @@ Column {
     width: parent.width
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
+    maximumLineCount: 3
+    elide: Text.ElideRight
     text: block.ask.text || ""
     color: block.ask.state === "failed" ? block.g.urgentInk : block.g.text
     font.family: block.g.fontFamily

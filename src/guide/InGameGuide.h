@@ -85,8 +85,10 @@ signals:
   // Clip was chosen. openMs is how long ago the guide was summoned, so the clip can end
   // where the game did rather than on the card.
   void highlightRequested(qint64 openMs);
-  // "What now?" or "Look it up" in the guide card.
-  void askRequested(const QString& mode, const QString& image);
+  // "What now?", follow-up, or "Look it up" in the guide card.
+  void askRequested(const QString& mode, const QString& image, const QString& question);
+  void askClearRequested();
+  void askSaveNoteRequested(const QString& text, const QVariantMap& session, const QVariantMap& metadata);
   // A screenshot taken from the guide card was saved to path.
   void screenshotSaved(const QString& path, const QVariantMap& session, const QVariantMap& metadata);
   // The pinned game exited while the guide was open.

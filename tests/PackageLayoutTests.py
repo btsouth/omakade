@@ -87,8 +87,9 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(manifest["kinds"], ["overlay", "bar-widget"])
         self.assertEqual(manifest["entryPoints"], {"overlay": "Guide.qml", "barWidget": "BarWidget.qml"})
         for rel in ("Guide.qml", "BarWidget.qml", "LiveSystem.qml", "guide-files.py",
-                    "components/AskBlock.qml", "components/AchievementsView.qml",
-                    "components/NotesView.qml", "components/SystemView.qml"):
+                    "components/AskBlock.qml", "components/AskView.qml",
+                    "components/AchievementsView.qml", "components/NotesView.qml",
+                    "components/SystemView.qml"):
             self.assertTrue((plugin_dir / rel).is_file(), rel)
 
     def test_installed_documentation_links_resolve(self) -> None:
@@ -379,6 +380,74 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertAlmostEqual(mod.ask_capture_scale("0,0 1080x1920", 1.0, 1600), 1600.0 / 1920.0)
         self.assertAlmostEqual(mod.ask_capture_scale("0,0 3840x2160", 1.0, 1600), 1600.0 / 3840.0)
         self.assertAlmostEqual(mod.ask_capture_scale("100,100 1280x720", 1.0, 1600), 1.0)
+
+    def test_bar_menu_recent_games_and_safety(self) -> None:
+        import importlib.util
+        import sqlite3
+
+        helper_path = self.prefix / DATADIR / "omakade" / "omarchy-plugin" / "guide-files.py"
+        spec = importlib.util.spec_from_file_location("guide_files_bar", helper_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "library.sqlite3"
+            con = sqlite3.connect(str(db_path))
+            con.executescript("""
+                CREATE TABLE games (app_id TEXT PRIMARY KEY, title TEXT, favorite INTEGER, hidden INTEGER);
+                CREATE TABLE installations (app_id TEXT PRIMARY KEY, last_played INTEGER);
+                CREATE TABLE heroic_games (app_id TEXT, runner TEXT, name TEXT, favorite INTEGER, hidden INTEGER, installed INTEGER, observed_at INTEGER);
+                CREATE TABLE manual_games (id TEXT PRIMARY KEY, entry TEXT);
+                CREATE TABLE minecraft_games (game_id TEXT PRIMARY KEY, record TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE launch_activity (source TEXT, runner TEXT, app_id TEXT, last_launched INTEGER);
+                INSERT INTO games VALUES ('1284210', 'Guild Wars 2', 1, 0);
+                INSERT INTO installations VALUES ('1284210', 1700000300);
+                INSERT INTO games VALUES ('9999', 'Hidden Game', 0, 1);
+                INSERT INTO installations VALUES ('9999', 1700000999);
+                INSERT INTO games VALUES ('8888', 'Uninstalled Game', 0, 0);
+                INSERT INTO heroic_games VALUES ('hades', 'legendary', 'Hades', 0, 0, 1, 100);
+                INSERT INTO heroic_games VALUES ('cyber', 'gog-direct', 'Cyberpunk 2077', 1, 0, 1, 100);
+                INSERT INTO heroic_games VALUES ('notinst', 'legendary', 'Not Installed', 0, 0, 0, 100);
+                INSERT INTO manual_games VALUES ('bad\nkey', '{"title": "Bad Key", "hidden": false}');
+                INSERT INTO minecraft_games VALUES ('prism-main', '{"title": "Minecraft 1.21"}', 0, 0, 100);
+                INSERT INTO launch_activity VALUES ('GOG', 'gog-direct', 'cyber', 1700000500);
+                INSERT INTO launch_activity VALUES ('Heroic', 'legendary', 'hades', 1700000100);
+            """)
+            con.commit()
+            con.close()
+
+            games, label = mod.bar_recent_games(db_path=db_path, limit=5)
+            self.assertEqual(label, "RECENT GAMES")
+            # Sorted by newest played/launched; hidden, uninstalled, and control-char keys excluded.
+            self.assertEqual(
+                [(g["title"], g["source"], g["playKey"]) for g in games],
+                [
+                    ("Cyberpunk 2077", "GOG", "GOG:gog-direct:cyber"),
+                    ("Guild Wars 2", "Steam", "Steam::1284210"),
+                    ("Hades", "Heroic", "Heroic:legendary:hades"),
+                ],
+            )
+
+            # When no games have been played yet, falls back to QUICK LAUNCH (favorites first).
+            con = sqlite3.connect(str(db_path))
+            con.execute("UPDATE installations SET last_played = 0")
+            con.execute("DELETE FROM launch_activity")
+            con.commit()
+            con.close()
+            games_q, label_q = mod.bar_recent_games(db_path=db_path, limit=5)
+            self.assertEqual(label_q, "QUICK LAUNCH")
+            self.assertEqual(
+                [g["title"] for g in games_q],
+                ["Cyberpunk 2077", "Guild Wars 2", "Hades", "Minecraft 1.21"],
+            )
+
+            # Symlinked library database must be refused.
+            real_db = Path(tmp) / "elsewhere.sqlite3"
+            db_path.rename(real_db)
+            db_path.symlink_to(real_db)
+            games_sym, _ = mod.bar_recent_games(db_path=db_path, limit=5)
+            self.assertEqual(games_sym, [])
 
 
 if __name__ == "__main__":

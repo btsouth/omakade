@@ -879,12 +879,18 @@ echo ok
   env.remove("HYPRLAND_INSTANCE_SIGNATURE");
   env.remove("WAYLAND_DISPLAY");
   env.insert("PATH", bin + ':' + env.value("PATH"));
+  env.insert("HOME", root.path());
   env.insert("XDG_RUNTIME_DIR", runtime);
   env.insert("TMPDIR", runtime);
   env.insert("XDG_CONFIG_HOME", config);
   env.insert("XDG_DATA_HOME", data);
   env.insert("XDG_STATE_HOME", root.path() + "/state");
   env.insert("XDG_CACHE_HOME", root.path() + "/cache");
+
+  QVERIFY(QDir().mkpath(config + "/omakade"));
+  QVERIFY(write(config + "/omakade/config.toml", "ask = true\n"));
+  QVERIFY(QDir().mkpath(root.path() + "/.config/omarchy/defaults"));
+  QVERIFY(write(root.path() + "/.config/omarchy/defaults/agent", "codex\n"));
 
   QVERIFY(QDir().mkpath(runtime + "/hypr/heroic-test"));
   QVERIFY(write(runtime + "/hypr/heroic-test/hyprland.lock", QByteArray::number(::getpid()) + "\nwayland-test\n"));
@@ -946,6 +952,29 @@ echo ok
     return !receivedNote.isEmpty();
   }()), 5000);
   QCOMPARE(receivedNote, QStringLiteral("Use Athena dash"));
+
+  // ask-save-note appends the answer to the exact runner-scoped game_notes row and pushes the
+  // updated note back over the guide socket.
+  guideSock.write(QJsonDocument(QJsonObject{
+      {"version", GuidePayload::kVersion},
+      {"token", backend.value("token").toString()},
+      {"action", "ask-save-note"},
+      {"value", QJsonObject{{"text", "Take the Boon of Zeus next."}}}}).toJson(QJsonDocument::Compact) + '\n');
+  guideSock.flush();
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    if (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(100)) {
+      for (const QByteArray& line : guideSock.readAll().split('\n')) {
+        if (line.trimmed().isEmpty()) continue;
+        const QJsonObject msg = QJsonDocument::fromJson(line).object();
+        const QString n = msg.value("payload").toObject().value("data").toObject()
+                              .value("game").toObject().value("note").toString();
+        if (!n.isEmpty()) receivedNote = n;
+      }
+    }
+    return receivedNote.contains(QStringLiteral("Take the Boon of Zeus next."));
+  }()), 5000);
+  QVERIFY(receivedNote.contains(QStringLiteral("Use Athena dash")));
+  QVERIFY(receivedNote.contains(QStringLiteral("Take the Boon of Zeus next.")));
 }
 
 #include "ResidentGuideTests.moc"

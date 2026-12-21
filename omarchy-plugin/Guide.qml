@@ -40,6 +40,12 @@ Item {
   property int confirmChoice: 0
   property int achievementsIndex: 0
   property string systemCursor: ""
+  property string askCursor: "newshot"
+  property bool askTyping: false
+  property string pendingAskQuestion: ""
+  signal askScrollRequested(int delta)
+  signal askActionTriggered(string key)
+  function focusKeys() { keys.forceActiveFocus() }
   // Quit was confirmed and Omakade is waiting for the game to exit.
   property bool quitting: false
   // A second B straight after backing out of a view must not also close.
@@ -76,6 +82,9 @@ Item {
   readonly property bool showAsk: !!root.game && !!root.ask && !!root.ask.agent
   readonly property bool asking: root.showAsk && root.ask.state === "thinking"
   readonly property bool showLookup: root.showAsk && !root.asking && !!root.ask.lookup
+  readonly property bool askHasThread: root.showAsk && (
+    (root.ask.turns && root.ask.turns.length > 0) ||
+    root.ask.state === "answer" || root.ask.state === "failed" || root.asking)
   readonly property string askAge: {
     if (!root.showAsk || !root.ask.at) return ""
     var secs = Math.max(0, Math.floor(root.now.getTime() / 1000 - Number(root.ask.at)))
@@ -321,6 +330,9 @@ Item {
     root.confirmChoice = 0
     root.achievementsIndex = 0
     root.systemCursor = root.systemRows.length > 0 ? root.systemRows[0] : ""
+    root.askCursor = "newshot"
+    root.askTyping = false
+    root.pendingAskQuestion = ""
     root.quitting = false
     root.capturing = false
     root.lastAct = ""
@@ -340,6 +352,8 @@ Item {
     root.opened = false
     root.presented = false
     root.view = "main"
+    root.askTyping = false
+    root.pendingAskQuestion = ""
     root.quitting = false
     root.capturing = false
     root.captureKind = ""
@@ -618,6 +632,33 @@ Item {
       else if (action === "y") root.activate("screenshot")
       return "ok"
     }
+    if (root.view === "ask") {
+      if (root.askTyping) {
+        if (action === "guide" || action === "start") root.close()
+        return "ok"
+      }
+      var askActions = ["newshot"]
+      if (root.showLookup) askActions.push("lookup")
+      var hasAnswer = false
+      var turns = (root.ask && root.ask.turns) ? root.ask.turns : []
+      for (var ti = turns.length - 1; ti >= 0; ti--) {
+        if (turns[ti] && turns[ti].role === "assistant" && turns[ti].text) { hasAnswer = true; break }
+      }
+      if (!hasAnswer && root.ask && root.ask.state === "answer" && root.ask.text) hasAnswer = true
+      if (!root.asking && hasAnswer) askActions.push("savenote")
+      if (turns.length > 0 || (root.ask && root.ask.state === "failed") || root.asking) askActions.push("clear")
+      var aidx = askActions.indexOf(root.askCursor)
+      if (aidx < 0) { root.askCursor = askActions[0]; aidx = 0 }
+      if (action === "up") root.askScrollRequested(-1)
+      else if (action === "down") root.askScrollRequested(1)
+      else if (action === "left") root.askCursor = askActions[(aidx - 1 + askActions.length) % askActions.length]
+      else if (action === "right") root.askCursor = askActions[(aidx + 1) % askActions.length]
+      else if (action === "a") root.askActionTriggered(root.askCursor)
+      else if (action === "b") { root.cursor = "ask"; root.back() }
+      else if (action === "guide" || action === "start") root.close()
+      else if (action === "y") root.activate("screenshot")
+      return "ok"
+    }
     if (root.view === "system") {
       var srows = root.systemRows
       var idx = srows.indexOf(root.systemCursor)
@@ -707,8 +748,8 @@ Item {
     case "retroarch": return {icon: root.icons.retroarch, label: "RetroArch menu"}
     case "ask":
       if (root.asking) return {icon: root.icons.ask, label: "Thinking\u2026", value: root.ask.agent || ""}
-      if (root.ask && (root.ask.state === "answer" || root.ask.state === "failed"))
-        return {icon: root.icons.ask, label: "Ask again"}
+      if (root.askHasThread)
+        return {icon: root.icons.ask, label: "Open Ask"}
       return {icon: root.icons.ask, label: "What now?", value: root.ask ? (root.ask.agent || "") : ""}
     case "lookup": return {icon: root.icons.lookup, label: "Look it up"}
     case "achievements":
@@ -769,8 +810,21 @@ Item {
     switch (key) {
     case "resume": root.close(); break
     case "desktop": root.act("desktop"); break
-    case "ask": if (!root.asking) root.act("ask", "next"); break
-    case "lookup": if (root.showLookup) root.act("ask", "lookup"); break
+    case "ask":
+      if (!root.showAsk) break
+      root.askCursor = "newshot"
+      root.view = "ask"
+      root.resetFitZoom()
+      if (!root.askHasThread && !root.asking) root.act("ask", {mode: "next", question: ""})
+      break
+    case "lookup":
+      if (root.showLookup) {
+        root.askCursor = "newshot"
+        root.view = "ask"
+        root.resetFitZoom()
+        root.act("ask", "lookup")
+      }
+      break
     case "achievements":
       if (!root.showAchievements) break
       root.achievementsIndex = 0
@@ -829,12 +883,25 @@ Item {
     case "save-replay": capture.saveReplay(); break
     // Omakade saves it, trimmed to end where the game was when the card was summoned.
     case "save-highlight": if (root.highlights && !root.highlights.saving) root.notify(name, null); break
-    case "ask":
-      if (value === "lookup") {
-        if (root.showLookup) root.notify("ask", {mode: "lookup", image: ""})
+    case "ask": {
+      var reqMode = (value && typeof value === "object") ? String(value.mode || "next") : String(value || "next")
+      var reqQuestion = (value && typeof value === "object" && value.question) ? String(value.question) : ""
+      if (reqMode === "lookup") {
+        if (root.showLookup) root.notify("ask", {mode: "lookup", image: "", question: reqQuestion})
+      } else if (reqMode === "followup") {
+        if (root.showAsk && !root.asking && reqQuestion.trim().length > 0)
+          root.notify("ask", {mode: "followup", image: "", question: reqQuestion})
       } else if (root.showAsk && !root.asking) {
+        root.pendingAskQuestion = reqQuestion
         root.beginCapture("ask")
       }
+      break
+    }
+    case "ask-clear":
+      if (root.showAsk) root.notify("ask-clear", null)
+      break
+    case "ask-save-note":
+      if (root.showAsk) root.notify("ask-save-note", value && typeof value === "object" ? value : {})
       break
     // Omakade closes the guide itself: Desktop once Game Mode has parked the game,
     // the RetroArch menu once the game is running again to receive its key.
@@ -901,15 +968,21 @@ Item {
             capture.dropAskShot(shotPath, folder)
             return
           }
+          var askQuestion = root.pendingAskQuestion
+          root.pendingAskQuestion = ""
           root.notify("ask", {
             mode: "next",
             image: shotPath,
+            question: askQuestion,
             pid: gamePid,
             procStart: gameStart,
             windowAddress: winAddr
           })
         } else if (root.opened && askToken !== "" && currentToken === askToken) {
+          root.pendingAskQuestion = ""
           root.notice("Could not capture game window", "Switch back to the game window before asking")
+        } else {
+          root.pendingAskQuestion = ""
         }
       })
     } else capture.screenshot(function(ok, shotPath) {
@@ -1151,6 +1224,7 @@ Item {
       id: keys
       focus: true
       Keys.onPressed: function(event) {
+        if (root.askTyping) return
         var a = root.keyAction(event)
         if (a === "") return
         if (root.family !== "keyboard") { root.family = "keyboard"; root.notify("input-family", "keyboard") }

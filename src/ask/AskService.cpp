@@ -197,6 +197,7 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
   game.pid = session.value(QStringLiteral("pid")).toLongLong();
   game.procStart = session.value(QStringLiteral("procStart")).toLongLong();
   game.source = session.value(QStringLiteral("source")).toString().trimmed();
+  game.runner = metadata.value(QStringLiteral("runner"), session.value(QStringLiteral("runner"))).toString().trimmed();
   game.appId = metadata.value(QStringLiteral("appId")).toString().trimmed();
   if (game.appId.isEmpty()) game.appId = session.value(QStringLiteral("path")).toString().trimmed();
   game.title = metadata.value(QStringLiteral("title")).toString().trimmed();
@@ -257,6 +258,9 @@ void AskService::follow(const Game& game) {
   } else if (game.pid > 0) {
     // Replace progression fields unconditionally on every authoritative snapshot so deleted or
     // cleared fields never remain stale.
+    if (!game.source.isEmpty()) m_game.source = game.source;
+    if (!game.runner.isEmpty()) m_game.runner = game.runner;
+    if (!game.appId.isEmpty()) m_game.appId = game.appId;
     if (!game.title.isEmpty()) m_game.title = game.title;
     if (!game.platform.isEmpty()) m_game.platform = game.platform;
     m_game.totalPlaytimeMinutes = game.totalPlaytimeMinutes;
@@ -283,8 +287,10 @@ void AskService::reload() {
 
 bool AskService::available() const { return m_enabled && m_agent.supported && storageReady(); }
 
-bool AskService::ask(const QString& mode, const QString& image) {
+bool AskService::ask(const QString& mode, const QString& image, const QString& question) {
   const bool lookup = mode == QStringLiteral("lookup");
+  const bool followUp = mode == QStringLiteral("followup");
+  const bool next = mode == QStringLiteral("next");
   const auto discard = [this, &image] {
     const auto path = acceptedImage(image);
     if (!path.isEmpty() && path != m_image) QFile::remove(path);
@@ -292,7 +298,7 @@ bool AskService::ask(const QString& mode, const QString& image) {
   const bool wasAvailable = available();
   reload();
   if (wasAvailable != available()) emit statusChanged();
-  if ((!lookup && mode != QStringLiteral("next")) || !available() || m_game.pid <= 0 ||
+  if ((!next && !followUp && !lookup) || !available() || m_game.pid <= 0 ||
       m_state == QStringLiteral("thinking")) {
     discard();
     return false;
@@ -302,21 +308,42 @@ bool AskService::ask(const QString& mode, const QString& image) {
     discard();
     return false;
   }
+  QString cleanQuestion = question;
+  cleanQuestion.replace(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f]+")), QStringLiteral(" "));
+  cleanQuestion = cleanQuestion.simplified().left(400);
+
   QString earlier;
+  QString commandImage;
   if (lookup) {
-    if (!m_agent.canLookUp || m_state != QStringLiteral("answer") ||
-        m_mode != AskAgent::Mode::Next || m_image.isEmpty() || !QFileInfo::exists(m_image)) {
+    discard();
+    for (qsizetype i = m_turns.size() - 1; i >= 0; --i) {
+      if (m_turns.at(i).role == QStringLiteral("assistant") && !m_turns.at(i).text.isEmpty()) {
+        earlier = m_turns.at(i).text;
+        break;
+      }
+    }
+    if (earlier.isEmpty() && m_state == QStringLiteral("answer")) earlier = m_text;
+    if (!m_agent.canLookUp || earlier.isEmpty()) {
       return false;
     }
-    earlier = m_text;
+    // Reuse the retained screenshot if still valid and within TTL; otherwise search using context.
+    commandImage = acceptedImage(m_image);
+    m_pendingQuestion = cleanQuestion.isEmpty() ? QStringLiteral("Look it up") : cleanQuestion;
+  } else if (followUp) {
+    discard();
+    if (cleanQuestion.isEmpty()) return false;
+    m_pendingQuestion = cleanQuestion;
   } else {
     const auto picture = acceptedImage(image);
     if (picture.isEmpty()) return false;
     removeOwnedAskCaptures(m_environment.folder, shotFolder(), picture);
     m_image = picture;
+    commandImage = picture;
+    m_pendingQuestion = cleanQuestion.isEmpty() ? QStringLiteral("What now?") : cleanQuestion;
   }
 
-  m_mode = lookup ? AskAgent::Mode::Lookup : AskAgent::Mode::Next;
+  m_mode = lookup ? AskAgent::Mode::Lookup
+                  : (followUp ? AskAgent::Mode::FollowUp : AskAgent::Mode::Next);
   m_state = QStringLiteral("thinking");
   m_text.clear();
   m_started = m_environment.now();
@@ -341,9 +368,16 @@ bool AskService::ask(const QString& mode, const QString& image) {
     finish({}, QStringLiteral("Private Ask workspace is unavailable."));
     return true;
   }
-  const auto command = AskAgent::command(
-      m_agent, path, work,
-      {m_game.title, m_game.platform, m_mode, m_image, earlier, m_game.formattedContext()});
+  AskAgent::Question q;
+  q.title = m_game.title;
+  q.platform = m_game.platform;
+  q.mode = m_mode;
+  q.imagePath = commandImage;
+  q.earlier = earlier;
+  q.context = m_game.formattedContext();
+  q.userQuestion = cleanQuestion;
+  q.history = m_turns;
+  const auto command = AskAgent::command(m_agent, path, work, q);
   if (command.program.isEmpty()) {
     finish({}, QStringLiteral("The picture of the game could not be read."));
     return true;
@@ -417,11 +451,20 @@ void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackErr
     m_state = QStringLiteral("answer");
     m_text = reply.answer;
     m_at = m_environment.now();
+    const QString userLabel =
+        m_pendingQuestion.isEmpty() ? QStringLiteral("What now?") : m_pendingQuestion;
+    m_turns.append({QStringLiteral("user"), userLabel});
+    m_turns.append({QStringLiteral("assistant"), reply.answer});
+    while (m_turns.size() > 12) m_turns.removeFirst();
+    const QString modeStr = m_mode == AskAgent::Mode::Lookup     ? QStringLiteral("lookup")
+                            : m_mode == AskAgent::Mode::FollowUp ? QStringLiteral("followup")
+                                                                 : QStringLiteral("next");
+    emit answerRecorded(m_game, userLabel, reply.answer, modeStr);
     // Delete the screenshot immediately unless Claude can follow up with Look it up,
     // and bound any follow-up retention to a strict TTL (default 5 minutes).
     if (!m_agent.canLookUp || m_mode == AskAgent::Mode::Lookup) {
       dropImage();
-    } else if (m_environment.shotTtlMs > 0) {
+    } else if (m_mode == AskAgent::Mode::Next && m_environment.shotTtlMs > 0) {
       m_shotTtl.start(m_environment.shotTtlMs);
     }
   } else {
@@ -433,6 +476,12 @@ void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackErr
     // Guarantee screenshot deletion on every failure/timeout/policy-violation path.
     dropImage();
   }
+  m_pendingQuestion.clear();
+  emit statusChanged();
+}
+
+void AskService::clearConversation() {
+  reset();
   emit statusChanged();
 }
 
@@ -472,6 +521,8 @@ void AskService::reset() {
   m_state = QStringLiteral("ready");
   m_mode = AskAgent::Mode::Next;
   m_text.clear();
+  m_pendingQuestion.clear();
+  m_turns.clear();
   m_started = m_at = 0;
 }
 
@@ -539,15 +590,24 @@ QString AskService::program() const {
 
 QJsonObject AskService::guideStatus() const {
   if (!available() || m_game.pid <= 0) return {};
+  const QString modeStr = m_mode == AskAgent::Mode::Lookup     ? QStringLiteral("lookup")
+                          : m_mode == AskAgent::Mode::FollowUp ? QStringLiteral("followup")
+                                                               : QStringLiteral("next");
+  QJsonArray turns;
+  for (const auto& t : m_turns) {
+    turns.append(QJsonObject{{QStringLiteral("role"), t.role}, {QStringLiteral("text"), t.text}});
+  }
+  const bool hasAnswer = (m_state == QStringLiteral("answer") && !m_text.isEmpty()) || !m_turns.isEmpty();
   QJsonObject status{
       {QStringLiteral("agent"), m_agent.name},
       {QStringLiteral("state"), m_state},
-      {QStringLiteral("mode"),
-       m_mode == AskAgent::Mode::Lookup ? QStringLiteral("lookup") : QStringLiteral("next")},
+      {QStringLiteral("mode"), modeStr},
       {QStringLiteral("shots"), shotFolder()},
-      {QStringLiteral("lookup"), m_agent.canLookUp && m_state == QStringLiteral("answer") &&
-                                     m_mode == AskAgent::Mode::Next && !m_image.isEmpty()}};
+      {QStringLiteral("turnCount"), static_cast<int>(m_turns.size())},
+      {QStringLiteral("lookup"), m_agent.canLookUp && m_state != QStringLiteral("thinking") && hasAnswer}};
+  if (!turns.isEmpty()) status.insert(QStringLiteral("turns"), turns);
   if (!m_text.isEmpty()) status.insert(QStringLiteral("text"), m_text);
+  if (!m_pendingQuestion.isEmpty()) status.insert(QStringLiteral("pendingQuestion"), m_pendingQuestion);
   if (m_started > 0) status.insert(QStringLiteral("started"), m_started);
   if (m_at > 0) status.insert(QStringLiteral("at"), m_at);
   return status;

@@ -69,6 +69,9 @@ SingleInstance::SingleInstance(const QString& serverName, QObject* parent)
         } else if (command == "clips-changed") {
           // Sent by omakade-sessiond when it saves a highlight clip.
           emit clipsChanged();
+        } else if (command == "notes-changed") {
+          // Sent by omakade-sessiond when an Ask answer is saved to local Notes.
+          emit notesChanged();
         } else if (command == "quit") {
           emit quitRequested();
         } else if (command.contains("activate")) {

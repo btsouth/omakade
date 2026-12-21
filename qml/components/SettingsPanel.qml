@@ -2107,8 +2107,8 @@ import "Counts.js" as Counts
                     Layout.fillWidth: true
                     visible: Preferences.barWidgetAvailable
                     text: Preferences.barWidgetEnabled
-                          ? "Enabled on your Omarchy top bar. Appears automatically while a game is running or recording (stays hidden when idle)."
-                          : "Show a compact live game and recording pill on your Omarchy top bar while playing (stays hidden when idle)."
+                          ? "Enabled on your Omarchy top bar. Click the gamepad icon for recent games, Game Mode, and active-game controls; expands with the game name while playing."
+                          : "Add an Omakade menu to your Omarchy top bar for quick-launching recent games, entering Game Mode, and controlling active games."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale
