@@ -13,6 +13,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QSignalSpy>
+#include <QDateTime>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlRecord>
@@ -580,6 +581,40 @@ private slots:
     QCOMPARE(updated.first().first().toString(), key());
     QTRY_VERIFY(!service.busy());
     QCOMPARE(network.sentTo("player").size(), 1);
+  }
+
+  void switchingGamesDuringRefreshDropsTheOldMessage() {
+    QTemporaryDir directory;
+    const QString database = makeDatabase(directory);
+    AppSettings settings(directory.filePath("config.toml"));
+    EpicNetwork network;
+    MemoryStore memory;
+    EpicAccountService service(database, &settings, &network, memory.store());
+    service.signIn(QString::fromLatin1(kPastedPage));
+    QTRY_VERIFY(service.hasApiKey());
+    QTRY_VERIFY(!service.busy());
+    // A second game whose cached count is fresh, so opening it starts no refresh of its own.
+    const QString other = QStringLiteral("c0ffee00c0ffee00c0ffee00c0ffee02");
+    {
+      QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QStringLiteral("other"));
+      db.setDatabaseName(database);
+      QVERIFY(db.open());
+      QSqlQuery query(db);
+      QVERIFY(query.exec(QStringLiteral("INSERT INTO achievement_summary VALUES('%1', 1, 2, 'epic', %2)")
+                             .arg(EpicAccountService::cacheKey(other))
+                             .arg(QDateTime::currentSecsSinceEpoch())));
+      db.close();
+    }
+    QSqlDatabase::removeDatabase(QStringLiteral("other"));
+    QSignalSpy updated(&service, &EpicAccountService::achievementsUpdated);
+    service.refreshAchievementsIfStale(kApp);
+    QVERIFY(service.busy());
+    service.refreshAchievementsIfStale(other);
+    QVERIFY(updated.wait(5000));
+    QCOMPARE(updated.first().first().toString(), key());
+    QTRY_VERIFY(!service.busy());
+    QCOMPARE(service.state(), QStringLiteral("connected"));
+    QVERIFY(!service.statusText().contains(QStringLiteral("Updated")));
   }
 
   void expiredRefreshTokenAsksToSignInAgain() {

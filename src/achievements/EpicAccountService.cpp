@@ -374,6 +374,10 @@ void EpicAccountService::finishFetch() {
     setStatus(stateName(state), messageForState(state, error));
   } else if (!persist(result)) {
     setStatus(QStringLiteral("error"), QStringLiteral("Could not cache Epic achievements"));
+  } else if (!m_shownAppName.isEmpty() && m_shownAppName != m_appName) {
+    // Another game is on screen now; this game's count does not belong on its page.
+    setStatus(QStringLiteral("connected"), signedInText(username()));
+    emit achievementsUpdated(cacheKey(m_appName));
   } else {
     setStatus(QStringLiteral("connected"),
               result.achievements.isEmpty()
