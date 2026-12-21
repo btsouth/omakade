@@ -3389,8 +3389,66 @@ void CoreTests::launcherInstallsMatchingAndPrecedence() {
   QVERIFY(!LauncherInstalls::isSafeMatchRoot(QStringLiteral("/")));
   QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath()));
   QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/.wine")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/.local/bin")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/bin")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/Applications")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/AppImages")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/.local/opt")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QStringLiteral("/usr/sbin")));
+  QVERIFY(!LauncherInstalls::isSafeMatchRoot(QStringLiteral("/usr/share")));
   QVERIFY(!LauncherInstalls::isSafeMatchRoot(QStringLiteral("/mnt/ssd")));
+  QVERIFY(LauncherInstalls::isSafeMatchRoot(QDir::homePath() + QStringLiteral("/Applications/gow3")));
+  QVERIFY(LauncherInstalls::isSafeMatchRoot(QDir::homePath() +
+                                            QStringLiteral("/.local/bin/my-game-script.sh")));
   QVERIFY(LauncherInstalls::isSafeMatchRoot(QStringLiteral("/data/Games/Hades")));
+  {
+    QTemporaryDir customBin;
+    QVERIFY(customBin.isValid());
+    const QByteArray oldPath = qgetenv("PATH");
+    qputenv("PATH", (customBin.path() + QLatin1Char(':') + QString::fromLocal8Bit(oldPath)).toLocal8Bit());
+    QVERIFY(!LauncherInstalls::isSafeMatchRoot(customBin.path()));
+    qputenv("PATH", oldPath);
+    QVERIFY(LauncherInstalls::isSafeMatchRoot(customBin.path()));
+  }
+
+  // A desktop entry whose Exec lives in ~/.local/bin without Path= defaults its directory to
+  // ~/.local/bin. That shared bin directory must NEVER match unrelated binaries in ~/.local/bin,
+  // while still matching the port's own wrapper and verified executable.
+  {
+    const QString localBin = QDir::homePath() + QStringLiteral("/.local/bin");
+    const QVector<LauncherInstalls::Record> binPortRecords{
+        {.source = QStringLiteral("Ports"),
+         .sessionKey = QStringLiteral("bbport"),
+         .title = QStringLiteral("Bloodborne"),
+         .installPath = localBin,
+         .executablePath = localBin + QStringLiteral("/bloodborne-trophies"),
+         .extraExecutables = {QStringLiteral("/data/opt/bbport/0.7/Bloodborne-bbport.AppImage")},
+         .launchArguments = {},
+         .winePrefix = {}},
+    };
+    const QVector<ProcessSnapshot> unrelatedBinProc{
+        {.pid = 401,
+         .procStart = 4001,
+         .comm = QStringLiteral("tone"),
+         .arguments = {localBin + QStringLiteral("/tone")},
+         .exePath = localBin + QStringLiteral("/tone")},
+    };
+    QVERIFY(LauncherInstalls::matchProcesses(unrelatedBinProc, binPortRecords).isEmpty());
+
+    const QVector<ProcessSnapshot> realPortProc{
+        {.pid = 402,
+         .procStart = 4002,
+         .comm = QStringLiteral("Bloodborne-bbpo"),
+         .arguments = {QStringLiteral("/data/opt/bbport/0.7/Bloodborne-bbport.AppImage"),
+                       QStringLiteral("--play")},
+         .exePath = QStringLiteral("/data/opt/bbport/0.7/Bloodborne-bbport.AppImage")},
+    };
+    const auto matched = LauncherInstalls::matchProcesses(realPortProc, binPortRecords);
+    QCOMPARE(matched.size(), 1);
+    QCOMPARE(matched.first().pid, 402);
+    QCOMPARE(matched.first().emulator, QStringLiteral("Ports"));
+    QCOMPARE(matched.first().gamePath, QStringLiteral("bbport"));
+  }
 
   // Epic/Heroic credential redaction never leaks -AUTH_PASSWORD or -epicuserid.
   const QStringList redacted = LauncherInstalls::redactArguments(

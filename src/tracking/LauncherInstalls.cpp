@@ -94,13 +94,40 @@ bool isSafeMatchRoot(const QString& path) {
 
   const QString home = cleanCanonical(QDir::homePath());
   static const QSet<QString> kSystemRoots = {
-      QStringLiteral("/usr"),   QStringLiteral("/bin"),  QStringLiteral("/sbin"),
-      QStringLiteral("/lib"),   QStringLiteral("/lib64"), QStringLiteral("/opt"),
-      QStringLiteral("/var"),   QStringLiteral("/tmp"),  QStringLiteral("/run"),
-      QStringLiteral("/etc"),   QStringLiteral("/proc"), QStringLiteral("/sys"),
-      QStringLiteral("/dev"),   QStringLiteral("/mnt"),  QStringLiteral("/media"),
-      QStringLiteral("/data"),  QStringLiteral("/home"), QStringLiteral("/root"),
-      QStringLiteral("/usr/bin"), QStringLiteral("/usr/local"), QStringLiteral("/usr/local/bin"),
+      QStringLiteral("/usr"),
+      QStringLiteral("/bin"),
+      QStringLiteral("/sbin"),
+      QStringLiteral("/lib"),
+      QStringLiteral("/lib64"),
+      QStringLiteral("/opt"),
+      QStringLiteral("/var"),
+      QStringLiteral("/tmp"),
+      QStringLiteral("/run"),
+      QStringLiteral("/etc"),
+      QStringLiteral("/proc"),
+      QStringLiteral("/sys"),
+      QStringLiteral("/dev"),
+      QStringLiteral("/mnt"),
+      QStringLiteral("/media"),
+      QStringLiteral("/data"),
+      QStringLiteral("/home"),
+      QStringLiteral("/root"),
+      QStringLiteral("/usr/bin"),
+      QStringLiteral("/usr/sbin"),
+      QStringLiteral("/usr/lib"),
+      QStringLiteral("/usr/lib64"),
+      QStringLiteral("/usr/libexec"),
+      QStringLiteral("/usr/share"),
+      QStringLiteral("/usr/local"),
+      QStringLiteral("/usr/local/bin"),
+      QStringLiteral("/usr/local/sbin"),
+      QStringLiteral("/usr/local/lib"),
+      QStringLiteral("/usr/local/share"),
+      QStringLiteral("/snap"),
+      QStringLiteral("/snap/bin"),
+      QStringLiteral("/var/lib/flatpak/exports/bin"),
+      QStringLiteral("/app"),
+      QStringLiteral("/app/bin"),
   };
   if (kSystemRoots.contains(clean)) return false;
   static const QStringList kSystemSubtreePrefixes = {
@@ -117,16 +144,56 @@ bool isSafeMatchRoot(const QString& path) {
   for (const QString& prefix : kSystemSubtreePrefixes) {
     if (clean.startsWith(prefix)) return false;
   }
-  if (!home.isEmpty()) {
-    if (clean == home || clean == home + QStringLiteral("/.wine") ||
-        clean == home + QStringLiteral("/Games") ||
-        clean == home + QStringLiteral("/GOG Games") ||
-        clean == home + QStringLiteral("/.local") ||
-        clean == home + QStringLiteral("/.local/share") ||
-        clean == home + QStringLiteral("/.local/share/wineprefixes") ||
-        clean == home + QStringLiteral("/.local/share/bottles") ||
-        clean == home + QStringLiteral("/.local/share/bottles/bottles")) {
+  const auto matchesSharedDir = [&](const QString& candidate) -> bool {
+    const QString trimmed = candidate.trimmed();
+    if (trimmed.isEmpty() ||
+        (!trimmed.startsWith(QLatin1Char('/')) && !trimmed.startsWith(QStringLiteral("~/")))) {
       return false;
+    }
+    return clean == QDir::cleanPath(trimmed) || clean == cleanCanonical(trimmed);
+  };
+  if (!home.isEmpty()) {
+    static const QStringList kHomeSharedSubdirs = {
+        QStringLiteral(""),
+        QStringLiteral("/bin"),
+        QStringLiteral("/.wine"),
+        QStringLiteral("/Games"),
+        QStringLiteral("/GOG Games"),
+        QStringLiteral("/Applications"),
+        QStringLiteral("/AppImages"),
+        QStringLiteral("/Desktop"),
+        QStringLiteral("/Documents"),
+        QStringLiteral("/Downloads"),
+        QStringLiteral("/.local"),
+        QStringLiteral("/.local/bin"),
+        QStringLiteral("/.local/sbin"),
+        QStringLiteral("/.local/lib"),
+        QStringLiteral("/.local/libexec"),
+        QStringLiteral("/.local/opt"),
+        QStringLiteral("/.local/share"),
+        QStringLiteral("/.local/share/applications"),
+        QStringLiteral("/.local/share/flatpak"),
+        QStringLiteral("/.local/share/wineprefixes"),
+        QStringLiteral("/.local/share/bottles"),
+        QStringLiteral("/.local/share/bottles/bottles"),
+        QStringLiteral("/.local/state"),
+        QStringLiteral("/.config"),
+        QStringLiteral("/.cache"),
+        QStringLiteral("/.cargo/bin"),
+        QStringLiteral("/.nix-profile/bin"),
+    };
+    for (const QString& subdir : kHomeSharedSubdirs) {
+      if (matchesSharedDir(home + subdir)) return false;
+    }
+  }
+  for (const char* envVar :
+       {"XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"}) {
+    if (matchesSharedDir(qEnvironmentVariable(envVar))) return false;
+  }
+  const QString pathEnv = qEnvironmentVariable("PATH");
+  if (!pathEnv.isEmpty()) {
+    for (const QString& entry : pathEnv.split(QLatin1Char(':'), Qt::SkipEmptyParts)) {
+      if (matchesSharedDir(entry)) return false;
     }
   }
   const QStringList parts = clean.split(QLatin1Char('/'), Qt::SkipEmptyParts);

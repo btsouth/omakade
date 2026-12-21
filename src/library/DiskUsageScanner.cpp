@@ -138,7 +138,13 @@ bool DiskUsageScanner::isSafeMeasureRoot(const QString& path) {
       clean == normalizedNoSlash(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)) ||
       clean == normalizedNoSlash(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)) ||
       clean == normalizedNoSlash(home + QStringLiteral("/.local")) ||
+      clean == normalizedNoSlash(home + QStringLiteral("/.local/bin")) ||
+      clean == normalizedNoSlash(home + QStringLiteral("/.local/opt")) ||
       clean == normalizedNoSlash(home + QStringLiteral("/.local/share")) ||
+      clean == normalizedNoSlash(home + QStringLiteral("/.local/state")) ||
+      clean == normalizedNoSlash(home + QStringLiteral("/bin")) ||
+      clean == normalizedNoSlash(home + QStringLiteral("/Applications")) ||
+      clean == normalizedNoSlash(home + QStringLiteral("/AppImages")) ||
       clean == normalizedNoSlash(home + QStringLiteral("/.config")) ||
       clean == normalizedNoSlash(home + QStringLiteral("/.var")) ||
       clean == normalizedNoSlash(home + QStringLiteral("/.var/app")) ||

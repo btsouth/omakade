@@ -113,8 +113,11 @@ LauncherScanResult NativePortScanner::scan(const Options& options, const PortCat
         addVerified(QDir(launcher.entry.directory).filePath(program));
       }
       const QString wrapperDir = QFileInfo(launcher.entry.executable).absolutePath();
+      const QString homeDir = QDir::homePath();
       if (!wrapperDir.isEmpty() && wrapperDir != QLatin1String("/usr/bin") &&
-          wrapperDir != QLatin1String("/bin") && wrapperDir != QLatin1String("/usr/local/bin")) {
+          wrapperDir != QLatin1String("/bin") && wrapperDir != QLatin1String("/usr/local/bin") &&
+          wrapperDir != homeDir + QStringLiteral("/.local/bin") &&
+          wrapperDir != homeDir + QStringLiteral("/bin")) {
         addVerified(QDir(wrapperDir).filePath(program));
       }
     }
