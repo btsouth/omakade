@@ -370,20 +370,35 @@ void EpicAccountService::finishFetch() {
     startTokenRefresh();
     return;
   }
+  // Another game may be on screen by now; what this game's refresh says does not belong on
+  // its page. Being offline or rate limited holds for every game, so that still shows.
+  const bool offScreen = !m_shownAppName.isEmpty() && m_shownAppName != m_appName;
+  const bool affectsEveryGame = state == EpicApiState::Offline ||
+                                state == EpicApiState::RateLimited ||
+                                state == EpicApiState::SignedOut;
   if (state != EpicApiState::Ready) {
-    setStatus(stateName(state), messageForState(state, error));
+    if (offScreen && !affectsEveryGame) setStatus(QStringLiteral("connected"), signedInText(username()));
+    else setStatus(stateName(state), messageForState(state, error));
   } else if (!persist(result)) {
-    setStatus(QStringLiteral("error"), QStringLiteral("Could not cache Epic achievements"));
-  } else if (!m_shownAppName.isEmpty() && m_shownAppName != m_appName) {
-    // Another game is on screen now; this game's count does not belong on its page.
-    setStatus(QStringLiteral("connected"), signedInText(username()));
-    emit achievementsUpdated(cacheKey(m_appName));
+    if (offScreen) setStatus(QStringLiteral("connected"), signedInText(username()));
+    else setStatus(QStringLiteral("error"), QStringLiteral("Could not cache Epic achievements"));
   } else {
-    setStatus(QStringLiteral("connected"),
-              result.achievements.isEmpty()
-                  ? QStringLiteral("Epic lists no achievements for this game")
-                  : QStringLiteral("Updated %1 Epic achievements").arg(result.achievements.size()));
+    if (offScreen) {
+      setStatus(QStringLiteral("connected"), signedInText(username()));
+    } else {
+      setStatus(QStringLiteral("connected"),
+                result.achievements.isEmpty()
+                    ? QStringLiteral("Epic lists no achievements for this game")
+                    : QStringLiteral("Updated %1 Epic achievements").arg(result.achievements.size()));
+    }
     emit achievementsUpdated(cacheKey(m_appName));
+  }
+  if (!m_refreshNotSaved.isEmpty()) {
+    // Say so, or the next start may fail with a refresh token Epic has already replaced.
+    setStatus(QStringLiteral("secret-service"),
+              m_refreshNotSaved + QStringLiteral(". The renewed Epic sign-in was not saved, so you "
+                                                 "may need to sign in again after restarting."));
+    m_refreshNotSaved.clear();
   }
   endRefresh();
 }
@@ -406,6 +421,10 @@ void EpicAccountService::send(const QNetworkRequest& prepared, const QByteArray&
   request.setTransferTimeout(kTransferTimeoutMs);
   QNetworkReply* reply = m_network->post(request, body);
   m_buffers.insert(reply, {});
+  // The transfer timeout only catches a silent server; this also ends one that trickles.
+  QTimer::singleShot(kTransferTimeoutMs, reply, [reply] {
+    if (reply->isRunning()) reply->abort();
+  });
   connect(reply, &QNetworkReply::readyRead, this, [this, reply] {
     QByteArray& buffer = m_buffers[reply];
     buffer.append(reply->readAll());
@@ -520,7 +539,10 @@ void EpicAccountService::finishSecretOperation() {
   case SecretAction::StoreRefreshed:
     // The new refresh token is in memory either way; a failed write only means the next
     // start signs in with the older one, which Epic may already have retired.
-    if (!result.success) qWarning() << "omakade: could not store the refreshed Epic sign-in";
+    if (!result.success) {
+      qWarning() << "omakade: could not store the refreshed Epic sign-in";
+      m_refreshNotSaved = unavailable();
+    }
     startFetch();
     return;
   case SecretAction::ClearSignOut:
@@ -530,10 +552,20 @@ void EpicAccountService::finishSecretOperation() {
                 unavailable() + QStringLiteral(". The Epic sign-in was not deleted."));
       return;
     }
-    forgetAccount();
-    setStatus(QStringLiteral("local"), QStringLiteral("Signed out of Epic"));
+    setStatus(QStringLiteral("local"),
+              forgetAccount() ? QStringLiteral("Signed out of Epic")
+                              : QStringLiteral("Signed out of Epic, but its cached achievements "
+                                               "could not be deleted."));
     return;
   case SecretAction::ClearExpired:
+    if (!result.success) {
+      // The account stays, so signing out can try the deletion again.
+      setStatus(QStringLiteral("secret-service"),
+                unavailable() + QStringLiteral(". Epic ended the sign-in, but it was not deleted. "
+                                               "Sign out of Epic in Settings → Connections."));
+      endRefresh();
+      return;
+    }
     forgetAccount();
     setStatus(QStringLiteral("invalid-key"),
               QStringLiteral("Epic ended the sign-in. Sign in again in Settings → Connections."));
@@ -542,22 +574,27 @@ void EpicAccountService::finishSecretOperation() {
   }
 }
 
-// Forgets the account and everything cached for it.
-void EpicAccountService::forgetAccount() {
+// Forgets the account and everything cached for it. False when the cache could not be deleted.
+bool EpicAccountService::forgetAccount() {
   m_session.accessToken.fill('\0');
   m_session.refreshToken.fill('\0');
   m_session = {};
-  clearCachedAchievements();
+  const bool cleared = clearCachedAchievements();
   m_settings->setEpicAccount({}, {});
   emit achievementsCleared();
   emit accountChanged();
+  return cleared;
 }
 
-void EpicAccountService::clearCachedAchievements() {
-  if (!m_database.isOpen()) return;
+bool EpicAccountService::clearCachedAchievements() {
+  if (!m_database.isOpen()) return false;
   QSqlQuery query(m_database);
-  query.exec(QStringLiteral("DELETE FROM achievements WHERE source = 'epic'"));
-  query.exec(QStringLiteral("DELETE FROM achievement_summary WHERE source = 'epic'"));
+  const bool achievements = query.exec(QStringLiteral("DELETE FROM achievements WHERE source = 'epic'"));
+  const bool summaries =
+      query.exec(QStringLiteral("DELETE FROM achievement_summary WHERE source = 'epic'"));
+  if (!achievements || !summaries)
+    qWarning() << "omakade: could not delete cached Epic achievements";
+  return achievements && summaries;
 }
 
 bool EpicAccountService::persist(const EpicAchievementsResult& result) {

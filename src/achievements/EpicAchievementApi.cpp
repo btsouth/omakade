@@ -332,10 +332,16 @@ EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& 
       if (!entryValue.isObject()) return unreadableProgress();
       const QJsonObject entry = entryValue.toObject();
       const QString name = entry.value(QStringLiteral("achievementName")).toString();
-      if (name.isEmpty()) return unreadableProgress();
+      const QJsonValue unlocked = entry.value(QStringLiteral("unlocked"));
+      const QJsonValue amount = entry.value(QStringLiteral("progress"));
+      // A wrongly typed field would read as locked and overwrite a cached unlock.
+      if (name.isEmpty() || !unlocked.isBool() ||
+          !(amount.isDouble() || amount.isNull() || amount.isUndefined())) {
+        return unreadableProgress();
+      }
       Progress state;
-      state.unlocked = entry.value(QStringLiteral("unlocked")).toBool();
-      state.progress = qBound(0.0, entry.value(QStringLiteral("progress")).toDouble(), 1.0);
+      state.unlocked = unlocked.toBool();
+      state.progress = qBound(0.0, amount.toDouble(), 1.0);
       const QDateTime when = QDateTime::fromString(
           entry.value(QStringLiteral("unlockDate")).toString(), Qt::ISODateWithMs);
       state.unlockTime = state.unlocked && when.isValid() ? when.toSecsSinceEpoch() : 0;

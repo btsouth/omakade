@@ -172,12 +172,16 @@ Item {
                                               : achievementSourceIsEpic
                                                 ? (typeof EpicAchievements !== "undefined" ? EpicAchievements : null)
                                                 : SteamAccount
+    // The library card's count stands in until the cache loads, except after signing out of
+    // Epic, which deletes that cache: the card's copy is then out of date.
+    readonly property bool achievementCardCountUsable: !(achievementSourceIsEpic && achievementAccount
+                                                         && !achievementAccount.hasApiKey)
     readonly property int displayedAchievementTotal: Achievements.total > 0
                                                        ? Achievements.total
-                                                       : (game.achievementsTotal || 0)
+                                                       : achievementCardCountUsable ? (game.achievementsTotal || 0) : 0
     readonly property int displayedAchievementsUnlocked: Achievements.total > 0
                                                             ? Achievements.unlocked
-                                                            : (game.achievementsUnlocked || 0)
+                                                            : achievementCardCountUsable ? (game.achievementsUnlocked || 0) : 0
     property bool randomSelection: false
     signal randomRequested()
     signal backRequested()
@@ -267,6 +271,8 @@ Item {
     signal manageRequested()
     signal hiddenRequested()
     signal connectRequested()
+    // The achievements box asks for its own source's sign-in, such as Epic's.
+    signal achievementConnectRequested()
     signal coverRequested()
     signal coverResetRequested()
     signal installationSelected(var installation)
@@ -1746,7 +1752,7 @@ Item {
                                     root.achievementAccount.refreshAchievements(
                                                 root.selectedInstallation.appId)
                                 } else {
-                                    root.connectRequested()
+                                    root.achievementConnectRequested()
                                 }
                             }
                         }

@@ -270,7 +270,10 @@ void LauncherGameModel::reloadAchievementSummary(const QString& key) {
     const QString gameKey = m_achievementKey(game.record);
     if (!key.isEmpty() && gameKey != key) continue;
     const QPair<int, int> summary = summaries.value(gameKey);
-    if (game.achievementsUnlocked == summary.first && game.achievementsTotal == summary.second)
+    // A refresh of one game reports even unchanged counts: its rarities or unlock dates may
+    // have changed, and Stats recomputes on this notification.
+    if (key.isEmpty() && game.achievementsUnlocked == summary.first &&
+        game.achievementsTotal == summary.second)
       continue;
     game.achievementsUnlocked = summary.first;
     game.achievementsTotal = summary.second;

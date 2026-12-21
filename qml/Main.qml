@@ -3287,7 +3287,8 @@ ApplicationWindow {
                     root.showToast("Original cover restored")
                 }
             }
-            onConnectRequested: {
+            onConnectRequested: { root.loadSettingsPanel().section = 2; root.diagnosticsOpen = true }
+            onAchievementConnectRequested: {
                 const settings = root.loadSettingsPanel()
                 settings.section = 2
                 // Epic's sign-in steps are in its own connection, so open it.

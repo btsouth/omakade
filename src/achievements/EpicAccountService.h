@@ -95,8 +95,8 @@ private:
   void startFetch();
   void finishFetch();
   bool persist(const EpicAchievementsResult& result);
-  void clearCachedAchievements();
-  void forgetAccount();
+  bool clearCachedAchievements();
+  bool forgetAccount();
   void endRefresh();
   bool reportBusy();
   void setBusy(bool busy);
@@ -104,6 +104,8 @@ private:
 
   AppSettings* m_settings = nullptr;
   QSqlDatabase m_database;
+  // Set when the refresh token Epic just replaced could not be saved: why, for the status.
+  QString m_refreshNotSaved;
   QString m_connectionName;
   QNetworkAccessManager* m_network = nullptr;
   EpicTokenStore m_store;

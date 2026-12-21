@@ -141,6 +141,9 @@ struct MemoryStore {
   QMutex lock;
   QByteArray secret;
   bool available = true;
+  // A keyring that reads but refuses one kind of write.
+  bool storesFail = false;
+  bool clearsFail = false;
   int stores = 0;
   int lookups = 0;
 
@@ -158,14 +161,16 @@ struct MemoryStore {
                 [this](QByteArray value) {
                   QMutexLocker locked(&lock);
                   ++stores;
-                  if (available) secret = value;
-                  return SecretResult{.success = available, .found = available,
+                  const bool stored = available && !storesFail;
+                  if (stored) secret = value;
+                  return SecretResult{.success = stored, .found = stored,
                                       .secret = {}, .error = {}};
                 },
             .clear = [this] {
               QMutexLocker locked(&lock);
-              if (available) secret.clear();
-              return SecretResult{.success = available, .found = false, .secret = {}, .error = {}};
+              const bool cleared = available && !clearsFail;
+              if (cleared) secret.clear();
+              return SecretResult{.success = cleared, .found = false, .secret = {}, .error = {}};
             }};
   }
 };
@@ -387,7 +392,10 @@ private slots:
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":["x"]}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":"x"}]}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":"x"}]}]}}}})",
-          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"unlocked":true}}]}]}}}})"}) {
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"unlocked":true}}]}]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"achievementName":"FirstSteps"}}]}]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"achievementName":"FirstSteps","unlocked":"true"}}]}]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"achievementName":"Collector","unlocked":false,"progress":"half"}}]}]}}}})"}) {
       QVERIFY2(EpicAchievementApi::parseAchievements(fixture("definitions.json"), player,
                                                      &result) == EpicApiState::RemoteError,
                player);
@@ -646,6 +654,48 @@ private slots:
     QCOMPARE(cleared.size(), 1);
     // Known to be expired, so Epic was not asked.
     QVERIFY(network.sentTo("refresh").isEmpty());
+  }
+
+  void keyringWritesThatFailAreReported() {
+    QTemporaryDir directory;
+    const QString database = makeDatabase(directory);
+    AppSettings settings(directory.filePath("config.toml"));
+    EpicNetwork network;
+    MemoryStore memory;
+    {
+      EpicAccountService service(database, &settings, &network, memory.store());
+      service.signIn(QString::fromLatin1(kPastedPage));
+      QTRY_VERIFY(service.hasApiKey());
+      QTRY_VERIFY(!service.busy());
+    }
+    const QByteArray signedIn = memory.secret;
+
+    {
+      // Epic replaces the refresh token, but the keyring will not take the new one.
+      memory.storesFail = true;
+      EpicAccountService service(database, &settings, &network, memory.store());
+      QSignalSpy updated(&service, &EpicAccountService::achievementsUpdated);
+      service.refreshAchievements(kApp);
+      QTRY_VERIFY(!service.busy());
+      QCOMPARE(updated.size(), 1);
+      QCOMPARE(service.state(), QStringLiteral("secret-service"));
+      QVERIFY(service.statusText().contains(QStringLiteral("not saved")));
+      QCOMPARE(memory.secret, signedIn);
+      memory.storesFail = false;
+    }
+
+    // Epic ended the sign-in, and the keyring will not delete it: the account stays so
+    // signing out can try again.
+    QJsonObject stored = QJsonDocument::fromJson(memory.secret).object();
+    stored.insert(QStringLiteral("refresh_expires_at"), 1);
+    memory.secret = QJsonDocument(stored).toJson(QJsonDocument::Compact);
+    memory.clearsFail = true;
+    EpicAccountService service(database, &settings, &network, memory.store());
+    service.refreshAchievements(kApp);
+    QTRY_VERIFY(!service.busy());
+    QCOMPARE(service.state(), QStringLiteral("secret-service"));
+    QVERIFY(service.hasApiKey());
+    QVERIFY(!memory.secret.isEmpty());
   }
 
   void refusedCodeAndLockedKeyring() {
