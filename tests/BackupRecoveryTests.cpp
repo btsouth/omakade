@@ -33,6 +33,10 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QThread>
+#include <atomic>
+#include <thread>
+#include <vector>
 #include <QTemporaryDir>
 #include <QUuid>
 #include <QtTest>
@@ -1268,6 +1272,31 @@ void BackupRecoveryTests::releasedDatabaseMigration() {
       QSqlDatabase::removeDatabase(pollConn);
       return remaining == 0;
     }()), 5000);
+
+    // Pin the SessionDatabase::open BEGIN IMMEDIATE fix: 4 concurrent threads hammering
+    // SessionDatabase::open on the same library.sqlite3 must succeed 100% (80/80) without
+    // deferred read-to-write lock-upgrade failures.
+    std::atomic<int> failures{0};
+    std::vector<std::thread> workers;
+    workers.reserve(4);
+    for (int t = 0; t < 4; ++t) {
+      workers.emplace_back([t, askDbPath, &failures] {
+        for (int i = 0; i < 20; ++i) {
+          const QString c = QStringLiteral("concurrent-open-%1-%2").arg(t).arg(i);
+          {
+            QSqlDatabase db;
+            if (!SessionDatabase::open(db, askDbPath, c)) {
+              ++failures;
+            } else {
+              db.close();
+            }
+          }
+          QSqlDatabase::removeDatabase(c);
+        }
+      });
+    }
+    for (auto& w : workers) w.join();
+    QCOMPARE(failures.load(), 0);
   }
 }
 

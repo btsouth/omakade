@@ -810,16 +810,95 @@ def _make_play_key(source, runner, app_id):
     return key
 
 
-def _highlights_enabled():
-    cfg = config / 'omakade' / 'config.toml'
+_SOURCE_SETTING_KEYS = {
+    'steam_enabled': 'Steam',
+    'lutris_enabled': 'Lutris',
+    'heroic_enabled': 'Heroic',
+    'gog_enabled': 'GOG',
+    'faugus_enabled': 'Faugus',
+    'retroarch_enabled': 'RetroArch',
+    'pcsx2_enabled': 'PCSX2',
+    'rpcs3_enabled': 'RPCS3',
+    'ppsspp_enabled': 'PPSSPP',
+    'ryujinx_enabled': 'Ryujinx',
+    'shadps4_enabled': 'shadPS4',
+    'cemu_enabled': 'Cemu',
+    'melonds_enabled': 'melonDS',
+    'xenia_enabled': 'Xenia',
+    'lichii_enabled': 'Lichii',
+    'kyty_enabled': 'Kyty',
+    'native_ports_enabled': 'Ports',
+    'game_vibes_enabled': 'Game Vibes',
+    'minecraft_enabled': 'Minecraft',
+    'geforcenow_enabled': 'GeForce NOW',
+    'xboxcloud_enabled': 'Xbox Cloud Gaming',
+    'bottles_enabled': 'Bottles',
+    'itch_enabled': 'Itch.io',
+    'scummvm_enabled': 'ScummVM',
+    'dolphin_enabled': 'Dolphin',
+    'battlenet_enabled': 'Battle.net',
+    'xodus_enabled': 'Xodus Nexus',
+    'epic_enabled': 'Epic Games',
+}
+
+_STANDALONE_SESSION_ALIASES = {
+    'retroarch': (
+        'mgba', 'sameboy', 'bsnes', 'snes9x', 'nestopia', 'fceux', 'mednafen',
+        'mupen64plus', 'blastem', 'gens', 'flycast', 'duckstation', 'azahar', 'xemu',
+    ),
+    'ryujinx': ('eden',),
+}
+
+
+def _read_omakade_config_text():
+    cfg_root = Path(os.environ.get('XDG_CONFIG_HOME', home / '.config'))
+    cfg = cfg_root / 'omakade' / 'config.toml'
     try:
         st = cfg.lstat()
         if cfg.is_symlink() or not cfg.is_file() or st.st_uid != os.getuid() or st.st_size > 256 * 1024:
-            return False
-        text = cfg.read_text(errors='ignore')
-        return bool(re.search(r'(?m)^\s*highlights\s*=\s*true\s*$', text))
+            return ''
+        return cfg.read_text(errors='ignore')
     except OSError:
-        return False
+        return ''
+
+
+def _highlights_enabled():
+    text = _read_omakade_config_text()
+    return bool(re.search(r'(?m)^\s*highlights\s*=\s*true\s*$', text))
+
+
+def _disabled_sources():
+    text = _read_omakade_config_text()
+    if not text:
+        return set()
+    disabled = set()
+    for match in re.finditer(r'(?m)^\s*([a-z0-9_]+)\s*=\s*(true|false)\s*$', text):
+        key, val = match.group(1), match.group(2)
+        src = _SOURCE_SETTING_KEYS.get(key)
+        if not src:
+            continue
+        if val == 'false':
+            disabled.add(src)
+        else:
+            disabled.discard(src)
+    return disabled
+
+
+def _safe_nonneg_int(val, default=-1):
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, int):
+        return val if val >= 0 else default
+    try:
+        num = float(val)
+    except (ValueError, TypeError, OverflowError):
+        return default
+    if not math.isfinite(num) or num < 0:
+        return default
+    try:
+        return int(num)
+    except (ValueError, OverflowError):
+        return default
 
 
 def bar_status():
@@ -831,17 +910,21 @@ def bar_status():
             st = snap.lstat()
             if not snap.is_symlink() and snap.is_file() and st.st_uid == os.getuid() and st.st_size <= 512 * 1024:
                 data = json.loads(snap.read_text())
-                dpid = int(data.get('daemonPid', 0))
-                dstart = int(data.get('daemonProcStart', -1))
-                if dpid > 0 and dstart >= 0 and process_start(dpid) == dstart:
-                    sessions = data.get('sessions') or []
-                    if sessions:
-                        first = sessions[0]
-                        result['running'] = True
-                        result['title'] = _clean_text(first.get('name') or Path(str(first.get('path', ''))).name or 'Playing')
-                        result['source'] = _clean_text(first.get('source') or '', 40)
-                        result['elapsedSeconds'] = _safe_epoch(first.get('elapsedSeconds'))
-        except (OSError, ValueError, TypeError):
+                if isinstance(data, dict):
+                    dpid = _safe_nonneg_int(data.get('daemonPid'), 0)
+                    dstart = _safe_nonneg_int(data.get('daemonProcStart'), -1)
+                    if dpid > 0 and dstart >= 0 and process_start(dpid) == dstart:
+                        sessions = data.get('sessions')
+                        if isinstance(sessions, list):
+                            first = next((item for item in sessions if isinstance(item, dict)), None)
+                            if first is not None:
+                                result['running'] = True
+                                raw_path = first.get('path')
+                                fallback_name = Path(str(raw_path)).name if raw_path else ''
+                                result['title'] = _clean_text(first.get('name') or fallback_name or 'Playing')
+                                result['source'] = _clean_text(first.get('source') or '', 40)
+                                result['elapsedSeconds'] = _safe_epoch(first.get('elapsedSeconds'))
+        except (OSError, ValueError, TypeError, OverflowError):
             pass
     try:
         if own_clip():
@@ -934,9 +1017,12 @@ def bar_recent_games(db_path=None, limit=5):
 
         candidates = []
         seen = set()
+        disabled = _disabled_sources()
 
         def add(source, runner, app_id, title, last_played, favorite=0, subtitle='', hidden=0, session_keys=()):
             s_clean = str(source or '').strip()
+            if s_clean in disabled:
+                return
             r_clean = str(runner or '').strip()
             a_clean = str(app_id or '').strip()
             play_key = _make_play_key(s_clean, r_clean, a_clean)
@@ -960,11 +1046,13 @@ def bar_recent_games(db_path=None, limit=5):
             seen.add(dedupe)
             ts = max(_safe_epoch(last_played), activity.get(flag_key, 0))
             s_low = s_clean.lower()
+            match_sources = (s_low, '') + _STANDALONE_SESSION_ALIASES.get(s_low, ())
             for sk in (a_clean,) + tuple(session_keys):
                 if not sk:
                     continue
                 sk_str = str(sk)
-                ts = max(ts, play_sessions.get((s_low, sk_str), 0), play_sessions.get(('', sk_str), 0))
+                for ms in match_sources:
+                    ts = max(ts, play_sessions.get((ms, sk_str), 0))
             candidates.append(dict(
                 title=clean_title,
                 source=_clean_text(s_clean, 40),
@@ -1024,7 +1112,7 @@ def bar_recent_games(db_path=None, limit=5):
                     pfx_counts[str(pfx)] = pfx_counts.get(str(pfx), 0) + 1
             for lid, name, lp, directory, pfx, fav, hid in lutris_rows:
                 keys = [directory] if directory else []
-                if pfx and (not directory or pfx_counts.get(str(pfx), 0) == 1):
+                if pfx and pfx_counts.get(str(pfx), 0) == 1:
                     keys.append(pfx)
                 # LutrisGameModel exposes an empty Runner role; PlayRequest matches runner == "".
                 add('Lutris', '', lid, name, lp, fav, 'Lutris', hid, tuple(keys))
@@ -1132,7 +1220,7 @@ def bar_recent_games(db_path=None, limit=5):
                     pfx_counts[str(pfx)] = pfx_counts.get(str(pfx), 0) + 1
             for gid, p_val, pfx, name, sys_name, lp, fav, hid in s_rows:
                 keys = [p_val] if p_val else []
-                if pfx and (not p_val or pfx_counts.get(str(pfx), 0) == 1):
+                if pfx and pfx_counts.get(str(pfx), 0) == 1:
                     keys.append(pfx)
                 add(source, '', gid, name, lp, fav, sys_name or source, hid, tuple(keys))
 

@@ -405,12 +405,82 @@ bool noteTableHasColumn(QSqlDatabase& db, const QString& table, const QString& c
   }
   return false;
 }
+
+// Standalone emulator profiles (resources/sessiond-profiles.json) whose ROMs live in
+// RetroArch's or Ryujinx's library catalog.
+QString canonicalCatalogSource(const QString& source) {
+  static const QHash<QString, QString> kStandaloneAlias{
+      {QStringLiteral("Eden"), QStringLiteral("Ryujinx")},
+      {QStringLiteral("mGBA"), QStringLiteral("RetroArch")},
+      {QStringLiteral("SameBoy"), QStringLiteral("RetroArch")},
+      {QStringLiteral("bsnes"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Snes9x"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Nestopia"), QStringLiteral("RetroArch")},
+      {QStringLiteral("FCEUX"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Mednafen"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Mupen64Plus"), QStringLiteral("RetroArch")},
+      {QStringLiteral("BlastEm"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Gens"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Flycast"), QStringLiteral("RetroArch")},
+      {QStringLiteral("DuckStation"), QStringLiteral("RetroArch")},
+      {QStringLiteral("Azahar"), QStringLiteral("RetroArch")},
+      {QStringLiteral("xemu"), QStringLiteral("RetroArch")},
+  };
+  return kStandaloneAlias.value(source, source);
+}
+
+struct GenericTableSpec {
+  QString table;
+  bool hasFlatpakRunner;
+  QString pathColumn;
+};
+
+const QHash<QString, GenericTableSpec>& genericCatalogTables() {
+  static const QHash<QString, GenericTableSpec> kTableForSource{
+      {QStringLiteral("RetroArch"), {QStringLiteral("retroarch_games"), false, QStringLiteral("content_path")}},
+      {QStringLiteral("Xodus Nexus"), {QStringLiteral("xodus_games"), false, QStringLiteral("install_path")}},
+      {QStringLiteral("Dolphin"), {QStringLiteral("dolphin_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("Ryujinx"), {QStringLiteral("ryujinx_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("shadPS4"), {QStringLiteral("shadps4_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("melonDS"), {QStringLiteral("melonds_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("PPSSPP"), {QStringLiteral("ppsspp_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Cemu"), {QStringLiteral("cemu_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Xenia"), {QStringLiteral("xenia_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Lichii"), {QStringLiteral("lichii_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Epic Games"), {QStringLiteral("epic_games"), false, {}}},
+      {QStringLiteral("Minecraft"), {QStringLiteral("minecraft_games"), false, {}}},
+      {QStringLiteral("GeForce NOW"), {QStringLiteral("geforcenow_games"), false, {}}},
+      {QStringLiteral("Xbox Cloud Gaming"), {QStringLiteral("xboxcloud_games"), false, {}}},
+      {QStringLiteral("Bottles"), {QStringLiteral("bottles_games"), false, {}}},
+      {QStringLiteral("Itch.io"), {QStringLiteral("itch_games"), false, {}}},
+      {QStringLiteral("ScummVM"), {QStringLiteral("scummvm_games"), false, {}}},
+      {QStringLiteral("Game Vibes"), {QStringLiteral("game_vibes_games"), false, {}}},
+      {QStringLiteral("Ports"), {QStringLiteral("native_port_games"), false, {}}},
+      {QStringLiteral("Kyty"), {QStringLiteral("kyty_games"), false, {}}},
+  };
+  return kTableForSource;
+}
+
+QString catalogTableForSource(const QString& rawSource) {
+  const QString source = canonicalCatalogSource(rawSource.trimmed());
+  if (source == QLatin1String("Steam")) return QStringLiteral("games");
+  if (source == QLatin1String("Heroic") || source == QLatin1String("GOG")) return QStringLiteral("heroic_games");
+  if (source == QLatin1String("Lutris")) return QStringLiteral("lutris_games");
+  if (source == QLatin1String("Battle.net")) return QStringLiteral("battlenet_games");
+  if (source == QLatin1String("Faugus")) return QStringLiteral("faugus_games");
+  if (source == QLatin1String("PCSX2")) return QStringLiteral("pcsx2_games");
+  if (source == QLatin1String("RPCS3")) return QStringLiteral("rpcs3_games");
+  if (source == QLatin1String("Manual")) return QStringLiteral("manual_games");
+  const auto& generic = genericCatalogTables();
+  const auto it = generic.constFind(source);
+  return it != generic.constEnd() ? it.value().table : QString{};
+}
 } // namespace
 
 InGameGuide::LibraryNoteResolveResult InGameGuide::resolveLibraryNoteIdentity(
     QSqlDatabase& db, const QString& rawSource, const QString& rawRunner, const QString& rawAppId,
     const QString& rawSessionPath, const QString& rawWinePrefix) {
-  const QString source = nonNullNoteText(rawSource.trimmed());
+  const QString source = canonicalCatalogSource(nonNullNoteText(rawSource.trimmed()));
   const QString runner = nonNullNoteText(rawRunner.trimmed());
   const QString appId = nonNullNoteText(rawAppId.trimmed());
   const QString path = nonNullNoteText(rawSessionPath.trimmed());
@@ -629,35 +699,9 @@ InGameGuide::LibraryNoteResolveResult InGameGuide::resolveLibraryNoteIdentity(
                        {appId}, source);
   }
 
-  struct GenericTableSpec {
-    QString table;
-    bool hasFlatpakRunner;
-    QString pathColumn;
-  };
-  static const QHash<QString, GenericTableSpec> kTableForSource{
-      {QStringLiteral("RetroArch"), {QStringLiteral("retroarch_games"), false, QStringLiteral("content_path")}},
-      {QStringLiteral("Xodus Nexus"), {QStringLiteral("xodus_games"), false, QStringLiteral("install_path")}},
-      {QStringLiteral("Dolphin"), {QStringLiteral("dolphin_games"), true, QStringLiteral("path")}},
-      {QStringLiteral("Ryujinx"), {QStringLiteral("ryujinx_games"), true, QStringLiteral("path")}},
-      {QStringLiteral("shadPS4"), {QStringLiteral("shadps4_games"), true, QStringLiteral("path")}},
-      {QStringLiteral("melonDS"), {QStringLiteral("melonds_games"), true, QStringLiteral("path")}},
-      {QStringLiteral("PPSSPP"), {QStringLiteral("ppsspp_games"), false, QStringLiteral("path")}},
-      {QStringLiteral("Cemu"), {QStringLiteral("cemu_games"), false, QStringLiteral("path")}},
-      {QStringLiteral("Xenia"), {QStringLiteral("xenia_games"), false, QStringLiteral("path")}},
-      {QStringLiteral("Lichii"), {QStringLiteral("lichii_games"), false, QStringLiteral("path")}},
-      {QStringLiteral("Epic Games"), {QStringLiteral("epic_games"), false, {}}},
-      {QStringLiteral("Minecraft"), {QStringLiteral("minecraft_games"), false, {}}},
-      {QStringLiteral("GeForce NOW"), {QStringLiteral("geforcenow_games"), false, {}}},
-      {QStringLiteral("Xbox Cloud Gaming"), {QStringLiteral("xboxcloud_games"), false, {}}},
-      {QStringLiteral("Bottles"), {QStringLiteral("bottles_games"), false, {}}},
-      {QStringLiteral("Itch.io"), {QStringLiteral("itch_games"), false, {}}},
-      {QStringLiteral("ScummVM"), {QStringLiteral("scummvm_games"), false, {}}},
-      {QStringLiteral("Game Vibes"), {QStringLiteral("game_vibes_games"), false, {}}},
-      {QStringLiteral("Ports"), {QStringLiteral("native_port_games"), false, {}}},
-      {QStringLiteral("Kyty"), {QStringLiteral("kyty_games"), false, {}}},
-  };
-  const auto it = kTableForSource.constFind(source);
-  if (it == kTableForSource.constEnd() || !tables.contains(it.value().table)) return notFound();
+  const auto& tableForSource = genericCatalogTables();
+  const auto it = tableForSource.constFind(source);
+  if (it == tableForSource.constEnd() || !tables.contains(it.value().table)) return notFound();
   const auto& spec = it.value();
   const QString runnerExpr =
       spec.hasFlatpakRunner ? QStringLiteral("COALESCE(flatpak_app_id, '')") : QStringLiteral("''");
@@ -774,38 +818,7 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
       return lookupDirect(resolved.key.source, resolved.key.runner, resolved.key.appId);
     }
     if (resolved.status == LibraryNoteResolveResult::Status::NotFound) {
-      static const QHash<QString, QString> kCatalogTable{
-          {QStringLiteral("Steam"), QStringLiteral("games")},
-          {QStringLiteral("Heroic"), QStringLiteral("heroic_games")},
-          {QStringLiteral("GOG"), QStringLiteral("heroic_games")},
-          {QStringLiteral("Lutris"), QStringLiteral("lutris_games")},
-          {QStringLiteral("Battle.net"), QStringLiteral("battlenet_games")},
-          {QStringLiteral("Faugus"), QStringLiteral("faugus_games")},
-          {QStringLiteral("PCSX2"), QStringLiteral("pcsx2_games")},
-          {QStringLiteral("RPCS3"), QStringLiteral("rpcs3_games")},
-          {QStringLiteral("Manual"), QStringLiteral("manual_games")},
-          {QStringLiteral("RetroArch"), QStringLiteral("retroarch_games")},
-          {QStringLiteral("Xodus Nexus"), QStringLiteral("xodus_games")},
-          {QStringLiteral("Dolphin"), QStringLiteral("dolphin_games")},
-          {QStringLiteral("Ryujinx"), QStringLiteral("ryujinx_games")},
-          {QStringLiteral("shadPS4"), QStringLiteral("shadps4_games")},
-          {QStringLiteral("melonDS"), QStringLiteral("melonds_games")},
-          {QStringLiteral("PPSSPP"), QStringLiteral("ppsspp_games")},
-          {QStringLiteral("Cemu"), QStringLiteral("cemu_games")},
-          {QStringLiteral("Xenia"), QStringLiteral("xenia_games")},
-          {QStringLiteral("Lichii"), QStringLiteral("lichii_games")},
-          {QStringLiteral("Epic Games"), QStringLiteral("epic_games")},
-          {QStringLiteral("Minecraft"), QStringLiteral("minecraft_games")},
-          {QStringLiteral("GeForce NOW"), QStringLiteral("geforcenow_games")},
-          {QStringLiteral("Xbox Cloud Gaming"), QStringLiteral("xboxcloud_games")},
-          {QStringLiteral("Bottles"), QStringLiteral("bottles_games")},
-          {QStringLiteral("Itch.io"), QStringLiteral("itch_games")},
-          {QStringLiteral("ScummVM"), QStringLiteral("scummvm_games")},
-          {QStringLiteral("Game Vibes"), QStringLiteral("game_vibes_games")},
-          {QStringLiteral("Ports"), QStringLiteral("native_port_games")},
-          {QStringLiteral("Kyty"), QStringLiteral("kyty_games")},
-      };
-      const QString catalogTable = kCatalogTable.value(source);
+      const QString catalogTable = catalogTableForSource(source);
       bool hasCatalog = false;
       if (!catalogTable.isEmpty()) {
         QSqlQuery cq(database);

@@ -750,25 +750,50 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                   "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
               check.next()) {
             // Delete canonical library identity, raw session identity, and any legacy
-            // external-recorder path identity (never a shared wine prefix) so pre-upgrade
-            // or cross-launch rows cannot survive Clear.
+            // external-recorder path identity (including standalone emulator profile aliases
+            // for RetroArch/Ryujinx, never a shared wine prefix) so pre-upgrade or cross-launch
+            // rows cannot survive Clear.
             const QString rawPath = nonNullText(game.sessionPath);
             const QString rawPrefix = nonNullText(game.winePrefix);
             const bool includeRawPath = !rawPath.isEmpty() && rawPath != rawPrefix;
+            QStringList rawPathSources;
             if (includeRawPath) {
+              rawPathSources.append(rawSource);
+              if (!rawPathSources.contains(key.source)) rawPathSources.append(key.source);
+              if (key.source == QLatin1String("RetroArch")) {
+                for (const QString& alias :
+                     {QStringLiteral("mGBA"), QStringLiteral("SameBoy"), QStringLiteral("bsnes"),
+                      QStringLiteral("Snes9x"), QStringLiteral("Nestopia"), QStringLiteral("FCEUX"),
+                      QStringLiteral("Mednafen"), QStringLiteral("Mupen64Plus"),
+                      QStringLiteral("BlastEm"), QStringLiteral("Gens"), QStringLiteral("Flycast"),
+                      QStringLiteral("DuckStation"), QStringLiteral("Azahar"),
+                      QStringLiteral("xemu")}) {
+                  if (!rawPathSources.contains(alias)) rawPathSources.append(alias);
+                }
+              } else if (key.source == QLatin1String("Ryujinx")) {
+                if (!rawPathSources.contains(QStringLiteral("Eden"))) {
+                  rawPathSources.append(QStringLiteral("Eden"));
+                }
+              }
+            }
+            if (!rawPathSources.isEmpty()) {
+              QStringList placeholders;
+              placeholders.reserve(rawPathSources.size());
+              for (qsizetype i = 0; i < rawPathSources.size(); ++i) placeholders.append(QStringLiteral("?"));
               q.prepare(QStringLiteral(
-                  "DELETE FROM ask_history "
-                  "WHERE (source = ? AND runner = ? AND app_id = ?) "
-                  "OR (source = ? AND runner = ? AND app_id = ?) "
-                  "OR (source = ? AND runner = '' AND app_id = ?)"));
+                            "DELETE FROM ask_history "
+                            "WHERE (source = ? AND runner = ? AND app_id = ?) "
+                            "OR (source = ? AND runner = ? AND app_id = ?) "
+                            "OR (runner = '' AND app_id = ? AND source IN (%1))")
+                            .arg(placeholders.join(QLatin1Char(','))));
               q.addBindValue(key.source);
               q.addBindValue(key.runner);
               q.addBindValue(key.appId);
               q.addBindValue(rawSource);
               q.addBindValue(rawRunner);
               q.addBindValue(rawAppId);
-              q.addBindValue(rawSource);
               q.addBindValue(rawPath);
+              for (const QString& s : rawPathSources) q.addBindValue(s);
             } else {
               q.prepare(QStringLiteral(
                   "DELETE FROM ask_history "
@@ -788,7 +813,10 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
               return;
             }
           }
-          q.exec(QStringLiteral("COMMIT"));
+          if (!q.exec(QStringLiteral("COMMIT"))) {
+            qWarning("Guide: failed to commit ask-clear transaction");
+            q.exec(QStringLiteral("ROLLBACK"));
+          }
         } else {
           qWarning("Guide: failed to begin transaction for ask-clear");
         }

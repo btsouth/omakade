@@ -1770,8 +1770,104 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
     QVERIFY(!guide.payload(true).value("data").toObject().contains("ask"));
   }
 
-  // guide-files.py bar-menu must handle prefix-only Lutris/Faugus recency and malformed DB rows
-  // (non-object JSON, 1e999 overflow, text timestamps) cleanly without tracebacks.
+  // Standalone emulator profiles (mGBA, DuckStation, Azahar, xemu, Eden) resolve canonically
+  // to RetroArch / Ryujinx by unique ROM path and reject ambiguous duplicate paths.
+  {
+    const QString emuDbPath = configHome.filePath(QStringLiteral("standalone-emu.sqlite3"));
+    const QString conn = QStringLiteral("omakade-standalone-emu-test");
+    {
+      auto db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+      db.setDatabaseName(emuDbPath);
+      QVERIFY(db.open());
+      QSqlQuery q(db);
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE retroarch_games (game_id TEXT PRIMARY KEY, name TEXT, system TEXT, "
+          "content_path TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-gba', 'Minish Cap', 'GBA', '/roms/gba/minish.gba', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-ps1', 'Metal Gear Solid', 'PS1', '/roms/ps1/mgs.chd', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-3ds', 'Link Between Worlds', '3DS', '/roms/3ds/albw.cci', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-xbox', 'Halo CE', 'Xbox', '/roms/xbox/halo.xiso', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-dup1', 'Dup A', 'GBA', '/roms/gba/dup.gba', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-dup2', 'Dup B', 'GBA', '/roms/gba/dup.gba', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE ryujinx_games (game_id TEXT PRIMARY KEY, flatpak_app_id TEXT, name TEXT, "
+          "path TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO ryujinx_games VALUES('sw-totk', 'org.ryujinx.Ryujinx', 'Tears of the Kingdom', '/roms/switch/totk.nsp', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE game_notes (source TEXT NOT NULL, runner TEXT NOT NULL DEFAULT '', "
+          "app_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0, "
+          "PRIMARY KEY(source, runner, app_id))")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO game_notes VALUES('RetroArch', '', 'ra-gba', 'Kinstone note', 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO game_notes VALUES('RetroArch', '', 'ra-ps1', 'Codec 140.15', 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO game_notes VALUES('RetroArch', '', 'ra-3ds', 'Lorule castle', 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO game_notes VALUES('RetroArch', '', 'ra-xbox', 'Library flood', 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO game_notes VALUES('Ryujinx', 'org.ryujinx.Ryujinx', 'sw-totk', 'Depths root', 1)")));
+
+      const auto checkEmu = [&](const QString& prof, const QString& romPath,
+                                const QString& expSource, const QString& expRunner,
+                                const QString& expId) {
+        const auto res = InGameGuide::resolveLibraryNoteIdentity(db, prof, QStringLiteral(""),
+                                                                 romPath, romPath, QStringLiteral(""));
+        QCOMPARE(res.status, InGameGuide::LibraryNoteResolveResult::Status::Found);
+        QCOMPARE(res.key.source, expSource);
+        QCOMPARE(res.key.runner, expRunner);
+        QCOMPARE(res.key.appId, expId);
+      };
+      checkEmu(QStringLiteral("mGBA"), QStringLiteral("/roms/gba/minish.gba"),
+               QStringLiteral("RetroArch"), QStringLiteral(""), QStringLiteral("ra-gba"));
+      checkEmu(QStringLiteral("DuckStation"), QStringLiteral("/roms/ps1/mgs.chd"),
+               QStringLiteral("RetroArch"), QStringLiteral(""), QStringLiteral("ra-ps1"));
+      checkEmu(QStringLiteral("Azahar"), QStringLiteral("/roms/3ds/albw.cci"),
+               QStringLiteral("RetroArch"), QStringLiteral(""), QStringLiteral("ra-3ds"));
+      checkEmu(QStringLiteral("xemu"), QStringLiteral("/roms/xbox/halo.xiso"),
+               QStringLiteral("RetroArch"), QStringLiteral(""), QStringLiteral("ra-xbox"));
+      checkEmu(QStringLiteral("Eden"), QStringLiteral("/roms/switch/totk.nsp"),
+               QStringLiteral("Ryujinx"), QStringLiteral("org.ryujinx.Ryujinx"), QStringLiteral("sw-totk"));
+
+      const auto dupRes = InGameGuide::resolveLibraryNoteIdentity(
+          db, QStringLiteral("mGBA"), QStringLiteral(""), QStringLiteral("/roms/gba/dup.gba"),
+          QStringLiteral("/roms/gba/dup.gba"), QStringLiteral(""));
+      QCOMPARE(dupRes.status, InGameGuide::LibraryNoteResolveResult::Status::NotFound);
+      db.close();
+    }
+    QSqlDatabase::removeDatabase(conn);
+
+    QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("mGBA"), QStringLiteral(""),
+                                      QStringLiteral("/roms/gba/minish.gba"), emuDbPath,
+                                      QStringLiteral("/roms/gba/minish.gba")),
+             QStringLiteral("Kinstone note"));
+    QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("DuckStation"), QStringLiteral(""),
+                                      QStringLiteral("/roms/ps1/mgs.chd"), emuDbPath,
+                                      QStringLiteral("/roms/ps1/mgs.chd")),
+             QStringLiteral("Codec 140.15"));
+    QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Azahar"), QStringLiteral(""),
+                                      QStringLiteral("/roms/3ds/albw.cci"), emuDbPath,
+                                      QStringLiteral("/roms/3ds/albw.cci")),
+             QStringLiteral("Lorule castle"));
+    QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("xemu"), QStringLiteral(""),
+                                      QStringLiteral("/roms/xbox/halo.xiso"), emuDbPath,
+                                      QStringLiteral("/roms/xbox/halo.xiso")),
+             QStringLiteral("Library flood"));
+    QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Eden"), QStringLiteral(""),
+                                      QStringLiteral("/roms/switch/totk.nsp"), emuDbPath,
+                                      QStringLiteral("/roms/switch/totk.nsp")),
+             QStringLiteral("Depths root"));
+    QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("mGBA"), QStringLiteral(""),
+                                      QStringLiteral("/roms/gba/dup.gba"), emuDbPath,
+                                      QStringLiteral("/roms/gba/dup.gba")),
+             QString());
+  }
+
+  // guide-files.py bar-menu must handle prefix-only Lutris/Faugus recency (excluding shared
+  // prefixes), standalone emulator recency, disabled sources in Recent & Quick Launch, and
+  // malformed DB/live-session rows cleanly without tracebacks.
   {
     const QString script = QStringLiteral(OMAKADE_SOURCE_DIR "/omarchy-plugin/guide-files.py");
     QVERIFY(QFileInfo::exists(script));
@@ -1792,10 +1888,36 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
       QVERIFY(q.exec(QStringLiteral(
           "INSERT INTO play_sessions VALUES(3, '/bad/path', 'Steam', 'not-a-number', 'bad')")));
       QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO play_sessions VALUES(4, '/pfx/shared-lutris', 'Lutris', 1700000900, 1700000950)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO play_sessions VALUES(5, '/roms/gba/minish.gba', 'mGBA', 1700000400, 1700000500)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO play_sessions VALUES(6, '/roms/switch/totk.nsp', 'Eden', 1700000350, 1700000390)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE games (app_id TEXT PRIMARY KEY, title TEXT, favorite INTEGER, hidden INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE installations (app_id TEXT PRIMARY KEY, library_path TEXT, install_dir TEXT, last_played INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO games VALUES('1284210', 'Disabled Steam Game', 1, 0)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO installations VALUES('1284210', '/steam', 'GW2', 1700000999)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE retroarch_games (game_id TEXT PRIMARY KEY, name TEXT, system TEXT, "
+          "content_path TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO retroarch_games VALUES('ra-gba', 'Minish Cap', 'GBA', '/roms/gba/minish.gba', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "CREATE TABLE ryujinx_games (game_id TEXT PRIMARY KEY, flatpak_app_id TEXT, name TEXT, "
+          "path TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO ryujinx_games VALUES('sw-totk', '', 'Tears of the Kingdom', '/roms/switch/totk.nsp', 0, 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
           "CREATE TABLE lutris_games (id TEXT PRIMARY KEY, name TEXT, last_played, directory TEXT, "
           "wine_prefix TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
       QVERIFY(q.exec(QStringLiteral(
           "INSERT INTO lutris_games VALUES('lut-pfx', 'Prefix Lutris', 'corrupt', '', '/pfx/lutris-only', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO lutris_games VALUES('lut-sh1', 'Shared Pfx A', 0, '', '/pfx/shared-lutris', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral(
+          "INSERT INTO lutris_games VALUES('lut-sh2', 'Shared Pfx B', 0, '', '/pfx/shared-lutris', 0, 0, 1)")));
       QVERIFY(q.exec(QStringLiteral(
           "CREATE TABLE faugus_games (game_id TEXT PRIMARY KEY, name TEXT, last_played, "
           "executable_path TEXT, wine_prefix TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
@@ -1804,6 +1926,7 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
       QVERIFY(q.exec(QStringLiteral(
           "CREATE TABLE manual_games (id TEXT PRIMARY KEY, entry TEXT, favorite INTEGER, hidden INTEGER, active INTEGER)")));
       QVERIFY(q.exec(QStringLiteral("INSERT INTO manual_games VALUES('m1', '[1,2,3]', 0, 0, 1)")));
+      QVERIFY(q.exec(QStringLiteral("INSERT INTO manual_games VALUES('m2', '{\"title\":\"Available Manual\"}', 0, 0, 1)")));
       QVERIFY(q.exec(QStringLiteral(
           "CREATE TABLE epic_games (game_id TEXT PRIMARY KEY, record TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER)")));
       QVERIFY(q.exec(QStringLiteral("INSERT INTO epic_games VALUES('e1', '[]', 0, 0, 1)")));
@@ -1815,27 +1938,63 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
     }
     QSqlDatabase::removeDatabase(conn);
 
-    QProcess proc;
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert(QStringLiteral("XDG_DATA_HOME"), configHome.path());
     QVERIFY(QDir().mkpath(configHome.filePath(QStringLiteral("omakade"))));
     QFile::remove(configHome.filePath(QStringLiteral("omakade/library.sqlite3")));
     QVERIFY(QFile::copy(barDbPath, configHome.filePath(QStringLiteral("omakade/library.sqlite3"))));
-    proc.setProcessEnvironment(env);
-    proc.start(QStringLiteral("python3"), {script, QStringLiteral("bar-menu"), QStringLiteral("5")});
-    QVERIFY(proc.waitForFinished(5000));
-    QCOMPARE(proc.exitStatus(), QProcess::NormalExit);
-    QCOMPARE(proc.exitCode(), 0);
-    const QJsonDocument doc = QJsonDocument::fromJson(proc.readAllStandardOutput());
-    QVERIFY2(doc.isObject(), proc.readAllStandardError().constData());
-    const QJsonObject menu = doc.object();
-    QCOMPARE(menu.value(QStringLiteral("recentLabel")).toString(), QStringLiteral("RECENT GAMES"));
-    const QJsonArray recent = menu.value(QStringLiteral("recentGames")).toArray();
-    QCOMPARE(recent.size(), 2);
-    QCOMPARE(recent.at(0).toObject().value(QStringLiteral("title")).toString(),
-             QStringLiteral("Prefix Lutris"));
-    QCOMPARE(recent.at(1).toObject().value(QStringLiteral("title")).toString(),
-             QStringLiteral("Prefix Faugus"));
+
+    const QString rtDir = configHome.filePath(QStringLiteral("rt-bar"));
+    QVERIFY(QDir().mkpath(rtDir + QStringLiteral("/omakade")));
+    const auto runBarMenu = [&](const QByteArray& cfgText, const QByteArray& liveJson) -> QJsonObject {
+      {
+        QFile cf(configHome.filePath(QStringLiteral("omakade/config.toml")));
+        if (cf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+          cf.write(cfgText);
+          cf.close();
+        }
+        QFile lf(rtDir + QStringLiteral("/omakade/live-sessions.json"));
+        if (lf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+          lf.write(liveJson);
+          lf.close();
+        }
+      }
+      QProcess proc;
+      QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+      env.insert(QStringLiteral("XDG_DATA_HOME"), configHome.path());
+      env.insert(QStringLiteral("XDG_CONFIG_HOME"), configHome.path());
+      env.insert(QStringLiteral("XDG_RUNTIME_DIR"), rtDir);
+      proc.setProcessEnvironment(env);
+      proc.start(QStringLiteral("python3"), {script, QStringLiteral("bar-menu"), QStringLiteral("10")});
+      if (!proc.waitForFinished(5000) || proc.exitStatus() != QProcess::NormalExit ||
+          proc.exitCode() != 0) {
+        return {};
+      }
+      return QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+    };
+
+    // 1. Disable Steam only; absent config keys (Lutris, Faugus, RetroArch, Ryujinx) stay auto-enabled.
+    // Malformed live-sessions.json ("[]") must not crash bar-menu.
+    const QJsonObject menu1 = runBarMenu("steam_enabled = false\n", "[]");
+    QCOMPARE(menu1.value(QStringLiteral("recentLabel")).toString(), QStringLiteral("RECENT GAMES"));
+    const QJsonArray recent1 = menu1.value(QStringLiteral("recentGames")).toArray();
+    QCOMPARE(recent1.size(), 4);
+    // Ordered by recency: Minish Cap (mGBA 500) > TOTK (Eden 390) > Prefix Lutris (300) > Prefix Faugus (150).
+    // Disabled Steam Game and shared-prefix Lutris A/B must be excluded!
+    QCOMPARE(recent1.at(0).toObject().value(QStringLiteral("title")).toString(), QStringLiteral("Minish Cap"));
+    QCOMPARE(recent1.at(1).toObject().value(QStringLiteral("title")).toString(), QStringLiteral("Tears of the Kingdom"));
+    QCOMPARE(recent1.at(2).toObject().value(QStringLiteral("title")).toString(), QStringLiteral("Prefix Lutris"));
+    QCOMPARE(recent1.at(3).toObject().value(QStringLiteral("title")).toString(), QStringLiteral("Prefix Faugus"));
+
+    // 2. Non-finite daemonPid and null session entry must not crash bar-menu; disabling every
+    // played source falls back to QUICK LAUNCH with only enabled sources (Available Manual).
+    const QJsonObject menu2 = runBarMenu(
+        "steam_enabled = false\nlutris_enabled = false\nfaugus_enabled = false\n"
+        "retroarch_enabled = false\nryujinx_enabled = false\nepic_enabled = false\n",
+        "{\"daemonPid\": 1e999, \"daemonProcStart\": 1, \"sessions\": [null]}");
+    QCOMPARE(menu2.value(QStringLiteral("recentLabel")).toString(), QStringLiteral("QUICK LAUNCH"));
+    const QJsonArray recent2 = menu2.value(QStringLiteral("recentGames")).toArray();
+    QCOMPARE(recent2.size(), 1);
+    QCOMPARE(recent2.at(0).toObject().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Available Manual"));
   }
 }
 

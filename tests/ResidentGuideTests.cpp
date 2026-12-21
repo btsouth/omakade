@@ -1050,6 +1050,9 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
     QVERIFY(q.exec("CREATE TABLE pcsx2_games (path TEXT PRIMARY KEY, game_id TEXT, serial TEXT, "
                    "name TEXT NOT NULL, observed_at INTEGER NOT NULL)"));
     QVERIFY(q.exec("INSERT INTO pcsx2_games VALUES('/roms/sotc.chd', 'sotc-id', 'SCUS-97472', 'Shadow of the Colossus', 100)"));
+    QVERIFY(q.exec("CREATE TABLE retroarch_games (game_id TEXT PRIMARY KEY, name TEXT NOT NULL, "
+                   "system TEXT, content_path TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO retroarch_games VALUES('ra-minish', 'The Minish Cap', 'GBA', '/roms/gba/minish.gba', 100)"));
     QVERIFY(SessionDatabase::beginSession(db, "1284210", "Steam",
                                           QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
     db.close();
@@ -1059,6 +1062,8 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
   const QString activeFile = root.path() + "/hypr-active.json";
   const QString clientsFile = root.path() + "/hypr-clients.json";
   const QString codexDelayFlag = root.path() + "/codex-delay";
+  const QString codexStartedFlag = root.path() + "/codex-started";
+  const QString codexDoneFlag = root.path() + "/codex-done";
   const auto active = QJsonDocument(QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"fullscreen", 1}})
                           .toJson(QJsonDocument::Compact);
   const auto clients = QJsonDocument(QJsonArray{QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"monitor", 0}}})
@@ -1084,13 +1089,24 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
                         "esac\n").arg(activeFile, clientsFile).toUtf8(),
                 true));
   QVERIFY(write(bin + "/omarchy-shell",
-                QString(R"(#!/bin/sh
+                QString(R"SH(#!/bin/sh
 if [ "$2" = summon ]; then
   if [ -f '%2' ]; then exit 1; fi
   printf '%s\n' "$4" > '%1.tmp' && mv '%1.tmp' '%1'
+  echo ok
+  exit 0
+fi
+if [ "$2" = call ] && [ "$4" = state ]; then
+  if [ -f '%1' ]; then
+    tok=$(sed -n 's/.*"token":"\([^"]*\)".*/\1/p' '%1')
+    printf '{"opened":true,"opening":false,"token":"%s"}\n' "$tok"
+    exit 0
+  fi
+  echo '{"opened":false,"opening":false,"token":""}'
+  exit 0
 fi
 echo ok
-)").arg(summonFile, failSummonFlag).toUtf8(),
+)SH").arg(summonFile, failSummonFlag).toUtf8(),
                 true));
   QVERIFY(write(bin + "/omakade",
                 QString("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '%1'\n").arg(fallbackLog).toUtf8(),
@@ -1099,9 +1115,14 @@ echo ok
                 QString("#!/bin/sh\n"
                         "if [ \"$1\" = --version ]; then echo 'codex-cli 0.179.0'; exit 0; fi\n"
                         "cat >/dev/null\n"
-                        "if [ -f '%1' ]; then sleep 0.4; fi\n"
+                        "if [ -f '%1' ]; then\n"
+                        "  echo started > '%2'\n"
+                        "  sleep 0.5\n"
+                        "fi\n"
                         "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Check the north shrine.\"}}'\n"
-                        "echo '{\"type\":\"turn.completed\"}'\n").arg(codexDelayFlag).toUtf8(),
+                        "echo '{\"type\":\"turn.completed\"}'\n"
+                        "if [ -f '%1' ]; then echo done > '%3'; fi\n")
+                    .arg(codexDelayFlag, codexStartedFlag, codexDoneFlag).toUtf8(),
                 true));
 
   auto env = QProcessEnvironment::systemEnvironment();
@@ -1379,22 +1400,72 @@ echo ok
       5000);
   closeGuide();
 
-  // Switch to Omakade-launched PCSX2 identity (serial runner + path: appId) -> Clear wipes BOTH
-  // canonical and legacy raw rows.
+  // Switch to Omakade-launched PCSX2 identity (serial runner + path: appId) -> verify the
+  // previously saved exchange actually loads from ask_history before Clear wipes BOTH canonical
+  // and legacy raw rows.
+  QJsonObject pcsx2Summon;
   publishAndSummon(QJsonArray{QJsonObject{
       {"pid", game.processId()}, {"procStart", start}, {"source", "PCSX2"},
       {"runner", "SCUS-97472"}, {"appId", "path:/roms/sotc.chd"},
-      {"path", "/roms/sotc.chd"}, {"name", "Shadow of the Colossus"}}}, QStringLiteral("PCSX2"));
+      {"path", "/roms/sotc.chd"}, {"name", "Shadow of the Colossus"}}}, QStringLiteral("PCSX2"),
+      &pcsx2Summon);
+  QJsonArray loadedTurns;
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    while (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(50)) {
+      for (const QByteArray& line : guideSock.readAll().split('\n')) {
+        if (line.trimmed().isEmpty()) continue;
+        const QJsonObject msg = QJsonDocument::fromJson(line).object();
+        const QJsonArray t = msg.value("payload").toObject().value("data").toObject()
+                                 .value("ask").toObject().value("turns").toArray();
+        if (!t.isEmpty()) loadedTurns = t;
+      }
+    }
+    return loadedTurns.size() >= 2;
+  }()), 5000);
+  QCOMPARE(loadedTurns.at(0).toObject().value("text").toString(), QStringLiteral("Where is colossus 3?"));
+  QCOMPARE(loadedTurns.at(1).toObject().value("text").toString(), QStringLiteral("Check the north shrine."));
   sendGuide(QStringLiteral("ask-clear"), {});
   QTRY_VERIFY_WITH_TIMEOUT(
       queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history WHERE source = 'PCSX2'")) == 0,
+      5000);
+  closeGuide();
+
+  // Standalone emulator profile (mGBA external recorder) canonicalizes to RetroArch catalog ID,
+  // loads when reopened via RetroArch, and Clear wipes both canonical and legacy mGBA raw rows.
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-mgba-seed"));
+    QSqlQuery q(db);
+    QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                   "VALUES('mGBA', '', '/roms/gba/minish.gba', 'The Minish Cap', 'Old GBA Q', 'Old GBA A', 'next', 80)"));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-mgba-seed");
+  publishAndSummon(QJsonArray{QJsonObject{
+      {"pid", game.processId()}, {"procStart", start}, {"source", "mGBA"},
+      {"path", "/roms/gba/minish.gba"}, {"name", "The Minish Cap"}}}, QStringLiteral("mGBA"));
+  sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Where is the wind element?"}});
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral(
+          "SELECT COUNT(*) FROM ask_history WHERE source = 'RetroArch' AND runner = '' "
+          "AND app_id = 'ra-minish'")) == 1,
+      5000);
+  closeGuide();
+  publishAndSummon(QJsonArray{QJsonObject{
+      {"pid", game.processId()}, {"procStart", start}, {"source", "RetroArch"},
+      {"appId", "ra-minish"}, {"path", "/roms/gba/minish.gba"},
+      {"name", "The Minish Cap"}}}, QStringLiteral("RetroArch"));
+  sendGuide(QStringLiteral("ask-clear"), {});
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral(
+          "SELECT COUNT(*) FROM ask_history WHERE source IN ('RetroArch', 'mGBA')")) == 0,
       5000);
 
   // Populate an active conversation, then switch to a window-only session (Xbox Cloud Gaming)
   // while the native game PID is STILL alive -> Ask must be cleared and absent from payload.
   sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Next weak point?"}});
   QTRY_VERIFY_WITH_TIMEOUT(
-      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history WHERE source = 'PCSX2'")) == 1,
+      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history WHERE source = 'RetroArch'")) == 1,
       5000);
   closeGuide();
 
@@ -1423,22 +1494,28 @@ echo ok
   QVERIFY(!cloudSummon.value("data").toObject().contains("ask"));
   closeGuide();
 
-  // Restore native game window and verify queued-write consent re-check: flipping ask = false
-  // while a delayed Ask answer is in flight must leave 0 new rows in ask_history.
+  // Restore native game window and verify completion/queued-write consent re-check:
+  // wait until the fake codex process has genuinely started, flip config.toml to ask = false
+  // WITHOUT sending ask-disabled first so the agent actually finishes its reply, wait for the
+  // process to finish (codex-done), and verify AskService::finish / queued write discarded the
+  // answer and purged ask_history (0 rows written).
   QVERIFY(write(activeFile, active));
   QVERIFY(write(clientsFile, clients));
+  QFile::remove(codexStartedFlag);
+  QFile::remove(codexDoneFlag);
   QVERIFY(write(codexDelayFlag, "1"));
   publishAndSummon(QJsonArray{QJsonObject{
       {"pid", game.processId()}, {"procStart", start}, {"source", "Steam"},
       {"path", "1284210"}, {"name", "Guild Wars 2"}}}, QStringLiteral("Steam"));
   sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Mid-flight disable?"}});
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(codexStartedFlag), 5000);
   QVERIFY(write(config + "/omakade/config.toml", "ask = false\n"));
-  QCOMPARE(sendControl({{"action", "ask-disabled"}}).value("result").toString(),
-           QStringLiteral("handled"));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(codexDoneFlag), 5000);
+  QTest::qWait(300);
+  QTRY_VERIFY_WITH_TIMEOUT(
+      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history")) == 0, 5000);
   closeGuide();
   QFile::remove(codexDelayFlag);
-  QTRY_VERIFY_WITH_TIMEOUT(
-      queryCountReadOnly(QStringLiteral("SELECT COUNT(*) FROM ask_history")) == 0, 8000);
 
   // 3. When no game is running, guideOnly: true returns "no-game" (never "fallback").
   // Also verify guideOnly stale-cache reconcile: while cached as no-game (empty active/clients),
