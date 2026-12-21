@@ -1135,6 +1135,43 @@ void InGameGuideTests::pluginReloadsWhenItsFilesChange() {
   QVERIFY(QFileInfo::exists(thirdAttempt.paths.markerPath));
   QVERIFY(GuidePlugin::ensure(thirdAttempt.paths, thirdRetry,
                               QProcessEnvironment::systemEnvironment(), [] { return true; }));
+
+  // An executable restart script with a nonexistent interpreter (FailedToStart) must fail rather
+  // than being misread as exitCode 0 and recording .loaded.
+  PluginFixture badExec;
+  badExec.fakeShell("ok", true);
+  QVERIFY(GuidePlugin::ensure(badExec.paths));
+  QFile qml4(badExec.paths.bundledDir + "/Guide.qml");
+  QVERIFY(qml4.open(QIODevice::WriteOnly));
+  qml4.write("// upgraded v4\n");
+  qml4.close();
+  {
+    QFile broken(badExec.paths.restartProgram);
+    QVERIFY(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    broken.write("#!/nonexistent/omakade-test-interpreter\nexit 0\n");
+  }
+  QFile::setPermissions(badExec.paths.restartProgram,
+                        QFile::permissions(badExec.paths.restartProgram) | QFile::ExeOwner);
+  auto badExecRetry = std::make_shared<GuidePlugin::RetryState>();
+  QVERIFY(!GuidePlugin::ensure(badExec.paths, badExecRetry));
+  QCOMPARE(badExecRetry->reloadAttempts, 1);
+
+  // explicitlyDisabled() distinguishes a valid disabled shell.json from malformed config, and
+  // malformed config advances configErrors so retries stay bounded.
+  {
+    QFile cfg(badExec.paths.shellConfig);
+    QVERIFY(cfg.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    cfg.write("{not valid json");
+  }
+  QVERIFY(!GuidePlugin::explicitlyDisabled(badExec.paths));
+  QVERIFY(!GuidePlugin::ensure(badExec.paths, badExecRetry));
+  QCOMPARE(badExecRetry->configErrors, 1);
+  {
+    QFile cfg(badExec.paths.shellConfig);
+    QVERIFY(cfg.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    cfg.write(R"({"plugins":[]})");
+  }
+  QVERIFY(GuidePlugin::explicitlyDisabled(badExec.paths));
 }
 
 void InGameGuideTests::pluginKeepsUserCopyAndWaitsForShell() {

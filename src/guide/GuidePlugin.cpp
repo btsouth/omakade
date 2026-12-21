@@ -72,7 +72,10 @@ RestartResult restartShell(const Paths& paths, const QProcessEnvironment& enviro
   // omarchy-restart-shell enforces its own internal deadlines on teardown, relaunch, and
   // notification recovery. Wait until it exits rather than letting QProcess's destructor send
   // SIGKILL between teardown and relaunch (always invoked off the main thread via ensureAsync).
-  process.waitForFinished(-1);
+  const bool finished = process.waitForFinished(-1);
+  if (!finished) {
+    return RestartResult::Failed;
+  }
   if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
     return RestartResult::Succeeded;
   }
@@ -145,6 +148,20 @@ bool usable(const Paths& paths) {
   // Omarchy shell records dual overlay + bar-widget plugins in bar.layout.* when enabled via
   // enablePlugin; treat either plugins[] or any bar.layout section as enabled.
   return presentInBarLayout(config);
+}
+
+bool explicitlyDisabled(const Paths& paths) {
+  if (!QFileInfo::exists(paths.markerPath)) return false;
+  if (!QFileInfo::exists(paths.pluginsDir + QLatin1Char('/') + kId + QStringLiteral("/manifest.json"))) return false;
+  QFile file(paths.shellConfig);
+  if (!file.open(QIODevice::ReadOnly)) return false;
+  QJsonParseError err;
+  const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+  if (err.error != QJsonParseError::NoError || !doc.isObject()) return false;
+  const QJsonObject config = doc.object();
+  for (const auto& entry : config.value("plugins").toArray())
+    if (entry.toObject().value("id").toString() == QLatin1String(kId)) return false;
+  return !presentInBarLayout(config);
 }
 
 bool barWidgetAvailable(const Paths& paths) {
@@ -239,7 +256,10 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     QDir().mkpath(paths.pluginsDir);
     if (!QFile::link(paths.bundledDir, link)) qWarning("Guide: could not link %s", qPrintable(link));
   }
-  if (!QFileInfo::exists(link + QStringLiteral("/manifest.json"))) return false;
+  if (!QFileInfo::exists(link + QStringLiteral("/manifest.json"))) {
+    if (QFileInfo::exists(paths.markerPath)) ++state->configErrors;
+    return false;
+  }
   // The shell keeps a plugin's compiled QML until it restarts, even across its own plugin
   // reload. After an upgrade it would go on showing the old guide, so a changed plugin
   // restarts the shell once, here, while nothing is playing.
@@ -270,7 +290,10 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     return false;
   };
   if (QFileInfo::exists(paths.markerPath)) {
-    if (!usable(paths)) return false;
+    if (!usable(paths)) {
+      if (!explicitlyDisabled(paths)) ++state->configErrors;
+      return false;
+    }
     return reloadIfChanged();
   }
 

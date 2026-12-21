@@ -834,33 +834,23 @@ void ResidentGuide::refresh() {
               QCoreApplication::applicationDirPath());
           const bool hasMarker = QFileInfo::exists(pluginPaths.markerPath);
           const bool canRetry =
-              m_provisionRetry->pendingBarStrip
-                  ? (m_provisionRetry->barStripAttempts < 3)
-                  : (hasMarker ? (m_provisionRetry->reloadAttempts < 3)
-                               : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3));
+              m_provisionRetry->configErrors < 3 &&
+              (m_provisionRetry->pendingBarStrip
+                   ? (m_provisionRetry->barStripAttempts < 3)
+                   : (hasMarker ? (m_provisionRetry->reloadAttempts < 3)
+                                : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3)));
           if (canRetry) {
             m_provisioning = true;
             GuidePlugin::ensureAsync(pluginPaths, this, [this, pluginPaths](bool ok) {
                 m_provisioned = ok;
                 const bool marked = QFileInfo::exists(pluginPaths.markerPath);
-                bool explicitlyDisabled = false;
-                if (marked &&
-                    QFileInfo::exists(pluginPaths.pluginsDir + QLatin1Char('/') + GuidePlugin::kId +
-                                      QStringLiteral("/manifest.json")) &&
-                    !GuidePlugin::usable(pluginPaths)) {
-                  QFile cfg(pluginPaths.shellConfig);
-                  QJsonParseError err;
-                  if (cfg.open(QIODevice::ReadOnly) &&
-                      QJsonDocument::fromJson(cfg.readAll(), &err).isObject() &&
-                      err.error == QJsonParseError::NoError) {
-                    explicitlyDisabled = true;
-                  }
-                }
+                const bool explicitlyDisabled = GuidePlugin::explicitlyDisabled(pluginPaths);
                 const bool stillCanRetry =
-                    m_provisionRetry->pendingBarStrip
-                        ? (m_provisionRetry->barStripAttempts < 3)
-                        : (marked ? (m_provisionRetry->reloadAttempts < 3)
-                                  : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3));
+                    m_provisionRetry->configErrors < 3 &&
+                    (m_provisionRetry->pendingBarStrip
+                         ? (m_provisionRetry->barStripAttempts < 3)
+                         : (marked ? (m_provisionRetry->reloadAttempts < 3)
+                                   : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3)));
                 if (ok || explicitlyDisabled || !stillCanRetry) {
                   if (explicitlyDisabled) m_provisioned = true;
                   m_provisioning = false;

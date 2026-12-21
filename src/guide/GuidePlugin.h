@@ -27,6 +27,8 @@ Paths defaultPaths(const QString& configRoot, const QString& stateRoot, const QS
 
 // The plugin can be summoned: its manifest resolves and the shell has it enabled.
 bool usable(const Paths& paths);
+// Marker and manifest exist and shell.json parses cleanly without omakade.guide (user disabled it).
+bool explicitlyDisabled(const Paths& paths);
 
 // Opt-in Omarchy bar status widget (`bar.layout` entry in ~/.config/omarchy/shell.json).
 bool barWidgetAvailable(const Paths& paths);
@@ -44,6 +46,7 @@ struct RetryState {
   int attempts = 0;
   int barStripAttempts = 0;
   int reloadAttempts = 0;
+  int configErrors = 0;
 };
 bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry = {},
             const QProcessEnvironment& environment = QProcessEnvironment::systemEnvironment(),
