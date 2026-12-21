@@ -296,7 +296,7 @@ void AskService::follow(const Game& game) {
     m_game = {};
     changed = true;
   }
-  if (gameSwitched && available()) emit gameChanged(m_game);
+  if (gameSwitched && available()) emit gameChanged(m_game, m_historyGen);
   if (changed) emit statusChanged();
 }
 
@@ -368,6 +368,7 @@ bool AskService::ask(const QString& mode, const QString& image, const QString& q
 
   m_mode = lookup ? AskAgent::Mode::Lookup
                   : (followUp ? AskAgent::Mode::FollowUp : AskAgent::Mode::Next);
+  ++m_historyGen;
   m_state = QStringLiteral("thinking");
   m_text.clear();
   m_started = m_environment.now();
@@ -511,9 +512,10 @@ void AskService::clearConversation() {
   emit statusChanged();
 }
 
-void AskService::setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns) {
-  if (!available() || !m_game.sameIdentity(game) || m_state == QStringLiteral("thinking") ||
-      !m_turns.isEmpty() || turns.isEmpty()) {
+void AskService::setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns,
+                                        quint64 generation) {
+  if (!available() || generation != m_historyGen || !m_game.sameIdentity(game) ||
+      m_state == QStringLiteral("thinking") || !m_turns.isEmpty() || turns.isEmpty()) {
     return;
   }
   m_turns = turns;
@@ -550,6 +552,7 @@ void AskService::signalLater(qint64 group, int signal, int delayMs) {
 }
 
 void AskService::reset() {
+  ++m_historyGen;
   m_deadline.stop();
   if (m_process) {
     QProcess* process = m_process;

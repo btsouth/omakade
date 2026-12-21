@@ -844,7 +844,7 @@ def bar_status():
         except (OSError, ValueError, TypeError):
             pass
     try:
-        if locked_clip():
+        if own_clip():
             result['recording'] = True
             if not result['running']:
                 result['running'] = True
@@ -898,10 +898,30 @@ def bar_recent_games(db_path=None, limit=5):
             ):
                 user_flags[(str(src or ''), str(run or ''), str(aid or ''))] = (fav_ov, hid_ov)
 
+        play_sessions = {}
+        if 'play_sessions' in tables:
+            ps_cols = cols('play_sessions')
+            src_col = 'source' if 'source' in ps_cols else "''"
+            if 'game_path' in ps_cols and 'started_at' in ps_cols:
+                end_expr = 'CASE WHEN ended_at > 0 THEN ended_at ELSE started_at END' if 'ended_at' in ps_cols else 'started_at'
+                for psrc, gpath, ts in cur.execute(
+                    f'SELECT {src_col}, game_path, MAX({end_expr}) FROM play_sessions GROUP BY {src_col}, game_path'
+                ):
+                    if not gpath:
+                        continue
+                    tval = int(ts or 0)
+                    k = (str(psrc or '').lower(), str(gpath))
+                    if tval > play_sessions.get(k, 0):
+                        play_sessions[k] = tval
+                    # Also index by path alone for legacy/un-sourced sessions.
+                    k_any = ('', str(gpath))
+                    if tval > play_sessions.get(k_any, 0):
+                        play_sessions[k_any] = tval
+
         candidates = []
         seen = set()
 
-        def add(source, runner, app_id, title, last_played, favorite=0, subtitle='', hidden=0):
+        def add(source, runner, app_id, title, last_played, favorite=0, subtitle='', hidden=0, session_keys=()):
             s_clean = str(source or '').strip()
             r_clean = str(runner or '').strip()
             a_clean = str(app_id or '').strip()
@@ -925,6 +945,12 @@ def bar_recent_games(db_path=None, limit=5):
                 return
             seen.add(dedupe)
             ts = max(int(last_played or 0), activity.get(flag_key, 0))
+            s_low = s_clean.lower()
+            for sk in (a_clean,) + tuple(session_keys):
+                if not sk:
+                    continue
+                sk_str = str(sk)
+                ts = max(ts, play_sessions.get((s_low, sk_str), 0), play_sessions.get(('', sk_str), 0))
             candidates.append(dict(
                 title=clean_title,
                 source=_clean_text(s_clean, 40),
@@ -935,8 +961,10 @@ def bar_recent_games(db_path=None, limit=5):
             ))
 
         if 'games' in tables and 'installations' in tables:
+            icols = cols('installations')
+            lp_col = 'i.last_played' if 'last_played' in icols else '0'
             for aid, title, fav, hid, lp in cur.execute(
-                'SELECT g.app_id, g.title, g.favorite, g.hidden, i.last_played '
+                f'SELECT g.app_id, g.title, g.favorite, g.hidden, {lp_col} '
                 'FROM games g JOIN installations i USING(app_id)'
             ):
                 add('Steam', '', aid, title, lp, fav, 'Steam', hid)
@@ -944,45 +972,53 @@ def bar_recent_games(db_path=None, limit=5):
         if 'heroic_games' in tables:
             hcols = cols('heroic_games')
             inst_clause = ' AND installed = 1' if 'installed' in hcols else ''
-            for aid, runner, name, fav, hid in cur.execute(
-                f'SELECT app_id, runner, name, favorite, hidden FROM heroic_games '
+            lp_col = 'last_played' if 'last_played' in hcols else '0'
+            dir_col = 'directory' if 'directory' in hcols else "''"
+            for aid, runner, name, lp, directory, fav, hid in cur.execute(
+                f'SELECT app_id, runner, name, {lp_col}, {dir_col}, favorite, hidden FROM heroic_games '
                 f'WHERE observed_at > 0{inst_clause}'
             ):
                 src = 'GOG' if runner == 'gog-direct' else 'Heroic'
-                add(src, runner or '', aid, name, 0, fav, src, hid)
+                add(src, runner or '', aid, name, lp, fav, src, hid, (directory,))
 
         if 'retroarch_games' in tables:
-            for gid, name, sys_name, lp, fav, hid in cur.execute(
-                'SELECT game_id, name, system, last_played, favorite, hidden FROM retroarch_games '
+            rcols = cols('retroarch_games')
+            cp_col = 'content_path' if 'content_path' in rcols else "''"
+            for gid, name, sys_name, lp, cp, fav, hid in cur.execute(
+                f'SELECT game_id, name, system, last_played, {cp_col}, favorite, hidden FROM retroarch_games '
                 'WHERE observed_at > 0'
             ):
-                add('RetroArch', '', gid, name, lp, fav, sys_name or 'RetroArch', hid)
+                add('RetroArch', '', gid, name, lp, fav, sys_name or 'RetroArch', hid, (cp,))
 
         if 'lutris_games' in tables:
             lcols = cols('lutris_games')
             lp_col = 'last_played' if 'last_played' in lcols else '0'
-            for lid, name, lp, fav, hid in cur.execute(
-                f'SELECT id, name, {lp_col}, favorite, hidden FROM lutris_games '
+            dir_col = 'directory' if 'directory' in lcols else "''"
+            for lid, name, lp, directory, fav, hid in cur.execute(
+                f'SELECT id, name, {lp_col}, {dir_col}, favorite, hidden FROM lutris_games '
                 'WHERE observed_at > 0'
             ):
                 # LutrisGameModel exposes an empty Runner role; PlayRequest matches runner == "".
-                add('Lutris', '', lid, name, lp, fav, 'Lutris', hid)
+                add('Lutris', '', lid, name, lp, fav, 'Lutris', hid, (directory,))
 
         if 'xodus_games' in tables:
-            for gid, name, fav, hid in cur.execute(
-                'SELECT game_id, name, favorite, hidden FROM xodus_games WHERE observed_at > 0'
+            xcols = cols('xodus_games')
+            ip_col = 'install_path' if 'install_path' in xcols else "''"
+            for gid, name, ip, fav, hid in cur.execute(
+                f'SELECT game_id, name, {ip_col}, favorite, hidden FROM xodus_games WHERE observed_at > 0'
             ):
-                add('Xodus Nexus', '', gid, name, 0, fav, 'Xodus Nexus', hid)
+                add('Xodus Nexus', '', gid, name, 0, fav, 'Xodus Nexus', hid, (ip,))
 
         if 'battlenet_games' in tables:
             bcols = cols('battlenet_games')
             lp_col = 'last_played' if 'last_played' in bcols else '0'
             run_col = 'runner' if 'runner' in bcols else "''"
-            for gid, runner, name, lp, fav, hid in cur.execute(
-                f'SELECT game_id, {run_col}, name, {lp_col}, favorite, hidden FROM battlenet_games '
+            ip_col = 'install_path' if 'install_path' in bcols else "''"
+            for gid, runner, name, lp, ip, fav, hid in cur.execute(
+                f'SELECT game_id, {run_col}, name, {lp_col}, {ip_col}, favorite, hidden FROM battlenet_games '
                 'WHERE observed_at > 0'
             ):
-                add('Battle.net', runner or '', gid, name, lp, fav, 'Battle.net', hid)
+                add('Battle.net', runner or '', gid, name, lp, fav, 'Battle.net', hid, (ip,))
 
         if 'manual_games' in tables:
             mcols = cols('manual_games')
@@ -996,7 +1032,7 @@ def bar_recent_games(db_path=None, limit=5):
                     entry = json.loads(raw_entry or '{}')
                 except ValueError:
                     continue
-                add('Manual', '', mid, entry.get('title', ''), 0, fav, 'Manual', hid)
+                add('Manual', '', mid, entry.get('title', ''), 0, fav, 'Manual', hid, (entry.get('executable', ''),))
 
         if 'pcsx2_games' in tables:
             pcols = cols('pcsx2_games')
@@ -1008,17 +1044,18 @@ def bar_recent_games(db_path=None, limit=5):
             ):
                 if not path_val:
                     continue
-                add('PCSX2', serial or '', f'path:{path_val}', name, lp, fav, 'PS2', hid)
+                add('PCSX2', serial or '', f'path:{path_val}', name, lp, fav, 'PS2', hid, (path_val,))
 
         if 'rpcs3_games' in tables:
             rcols = cols('rpcs3_games')
             inst_clause = ' AND installed = 1' if 'installed' in rcols else ''
             tid_col = 'title_id' if 'title_id' in rcols else "''"
-            for gid, tid, name, fav, hid in cur.execute(
-                f'SELECT game_id, {tid_col}, name, favorite, hidden FROM rpcs3_games '
+            p_col = 'path' if 'path' in rcols else "''"
+            for gid, tid, p_val, name, fav, hid in cur.execute(
+                f'SELECT game_id, {tid_col}, {p_col}, name, favorite, hidden FROM rpcs3_games '
                 f'WHERE observed_at > 0{inst_clause}'
             ):
-                add('RPCS3', '', tid or gid, name, 0, fav, 'PS3', hid)
+                add('RPCS3', '', tid or gid, name, 0, fav, 'PS3', hid, (gid, p_val))
 
         flatpak_runner_emulators = (
             ('dolphin_games', 'Dolphin'),
@@ -1032,12 +1069,13 @@ def bar_recent_games(db_path=None, limit=5):
             tcols = cols(table)
             lp_col = 'last_played' if 'last_played' in tcols else '0'
             fp_col = 'flatpak_app_id' if 'flatpak_app_id' in tcols else "''"
+            p_col = 'path' if 'path' in tcols else "''"
             sys_col = 'platform' if 'platform' in tcols else ("'Switch'" if source == 'Ryujinx' else "''")
-            for gid, fp_id, name, sys_name, lp, fav, hid in cur.execute(
-                f'SELECT game_id, {fp_col}, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
+            for gid, fp_id, p_val, name, sys_name, lp, fav, hid in cur.execute(
+                f'SELECT game_id, {fp_col}, {p_col}, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
                 'WHERE observed_at > 0'
             ):
-                add(source, fp_id or '', gid, name, lp, fav, sys_name or source, hid)
+                add(source, fp_id or '', gid, name, lp, fav, sys_name or source, hid, (p_val,))
 
         standalone = (
             ('ppsspp_games', 'PPSSPP'),
@@ -1052,11 +1090,12 @@ def bar_recent_games(db_path=None, limit=5):
             tcols = cols(table)
             lp_col = 'last_played' if 'last_played' in tcols else '0'
             sys_col = 'system' if 'system' in tcols else "''"
-            for gid, name, sys_name, lp, fav, hid in cur.execute(
-                f'SELECT game_id, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
+            p_col = 'executable_path' if 'executable_path' in tcols else ('path' if 'path' in tcols else "''")
+            for gid, p_val, name, sys_name, lp, fav, hid in cur.execute(
+                f'SELECT game_id, {p_col}, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
                 'WHERE observed_at > 0'
             ):
-                add(source, '', gid, name, lp, fav, sys_name or source, hid)
+                add(source, '', gid, name, lp, fav, sys_name or source, hid, (p_val,))
 
         launcher_tables = (
             ('epic_games', 'Epic Games'),
@@ -1080,7 +1119,9 @@ def bar_recent_games(db_path=None, limit=5):
                     rec = json.loads(raw_rec or '{}')
                 except ValueError:
                     continue
-                add(source, '', gid, rec.get('title', ''), 0, fav, source, hid)
+                rec_lp = int(rec.get('lastPlayed') or rec.get('last_played') or 0)
+                add(source, '', gid, rec.get('title', ''), rec_lp, fav, source, hid,
+                    (rec.get('path', ''), rec.get('directory', '')))
 
         played = [c for c in candidates if c['lastPlayed'] > 0]
         if played:

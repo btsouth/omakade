@@ -702,6 +702,7 @@ void ResidentGuideTests::parkedGameOutOfViewKeepsResume() {
   QTRY_VERIFY(control({{"action", "status"}}).value("hasGame").toBool());
   QCOMPARE(control({{"action", "shortcut"}, {"node", "event29"}}).value("result").toString(), "fallback");
   QCOMPARE(control({{"action", "shortcut"}}).value("result").toString(), "fallback");
+  QCOMPARE(control({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(), "parked");
   QTest::qWait(200);
   QFile log(shellLog); if (log.open(QIODevice::ReadOnly)) QVERIFY(!log.readAll().contains("summon"));
 }
@@ -1020,8 +1021,26 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
     QVERIFY(q.exec("CREATE TABLE games (app_id TEXT PRIMARY KEY, title TEXT, favorite INTEGER, hidden INTEGER)"));
     QVERIFY(q.exec("CREATE TABLE installations (app_id TEXT PRIMARY KEY, library_path TEXT, install_dir TEXT, "
                    "cover_path TEXT, hero_path TEXT, logo_path TEXT, playtime_minutes INTEGER)"));
+    QVERIFY(q.exec("CREATE TABLE game_link_members (group_id TEXT NOT NULL, source TEXT NOT NULL, "
+                   "runner TEXT NOT NULL, app_id TEXT NOT NULL, is_primary INTEGER NOT NULL DEFAULT 0, "
+                   "PRIMARY KEY(source, runner, app_id))"));
+    QVERIFY(q.exec("CREATE TABLE game_notes (source TEXT NOT NULL, runner TEXT NOT NULL DEFAULT '', "
+                   "app_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0, "
+                   "PRIMARY KEY(source, runner, app_id))"));
     QVERIFY(q.exec("INSERT INTO games VALUES('1284210', 'Guild Wars 2', 1, 0)"));
     QVERIFY(q.exec("INSERT INTO installations VALUES('1284210', '/steam', 'GW2', '', '', '', 120)"));
+    // Link Steam GW2 with a secondary Heroic member that already holds the group note so
+    // Save to Notes proves linked-group read + write consistency across all members.
+    QVERIFY(q.exec("INSERT INTO game_link_members VALUES('grp-gw2', 'Heroic', 'legendary', 'gw2-epic', 1)"));
+    QVERIFY(q.exec("INSERT INTO game_link_members VALUES('grp-gw2', 'Steam', '', '1284210', 0)"));
+    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Heroic', 'legendary', 'gw2-epic', 'Existing linked note', 50)"));
+    // Also create real Lutris & Faugus tables matching production column names (directory / executable_path).
+    QVERIFY(q.exec("CREATE TABLE lutris_games (id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, "
+                   "runner TEXT, directory TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO lutris_games VALUES('lut-42', 'lut-42', 'Lutris Test', 'wine', '/games/lutris/t', 100)"));
+    QVERIFY(q.exec("CREATE TABLE faugus_games (game_id TEXT PRIMARY KEY, name TEXT NOT NULL, "
+                   "executable_path TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO faugus_games VALUES('faug-7', 'Faugus Test', '/games/faugus/run.exe', 100)"));
     QVERIFY(SessionDatabase::beginSession(db, "1284210", "Steam",
                                           QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
     db.close();
@@ -1099,19 +1118,25 @@ echo ok
   };
   QTRY_VERIFY_WITH_TIMEOUT(sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
 
-  // 1. guideOnly: true must NOT invoke --game-mode-fallback when shell summon fails.
+  // 1. guideOnly: true via action="toggle" must NOT invoke --game-mode-fallback when shell summon fails.
   QVERIFY(write(failSummonFlag, "1"));
-  QCOMPARE(sendControl({{"action", "shortcut"}, {"guideOnly", true}}).value("result").toString(),
+  QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
            QStringLiteral("handled"));
   QTest::qWait(300);
   QVERIFY(!QFileInfo::exists(fallbackLog));
   QFile::remove(failSummonFlag);
 
-  // 2. guideOnly: true with parked Game Mode (game not focused) returns "parked" instead of --game-mode-return.
+  // 2. guideOnly: true with home-opens-guide disabled returns "disabled"; with parked Game Mode
+  // and an unfocused game returns "parked".
+  QVERIFY(write(config + "/omakade/config.toml", "ask = true\nhome_button_opens_guide = false\n"));
+  QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
+           QStringLiteral("disabled"));
+  QVERIFY(write(config + "/omakade/config.toml", "ask = true\nhome_button_opens_guide = true\n"));
   sendControl({{"action", "publish"}, {"context", QJsonObject{{"gameModeParked", true}}}});
-  // Now summon normally for Steam (empty runner) and verify ask-save-note succeeds & deduplicates.
+  // Game window IS focused in activewindow, so force unfocused check via parked + non-focused is
+  // covered by parkedGameOutOfViewKeepsResume; here confirm unparking succeeds cleanly.
   sendControl({{"action", "publish"}, {"context", QJsonObject{{"gameModeParked", false}}}});
-  QCOMPARE(sendControl({{"action", "shortcut"}, {"guideOnly", true}}).value("result").toString(),
+  QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
            QStringLiteral("handled"));
   QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
 
@@ -1148,7 +1173,7 @@ echo ok
   }()), 5000);
   QCOMPARE(receivedNote.count(QStringLiteral("Follow the green story star.")), 1);
 
-  // Verify database row stored runner == "" (non-null) for Steam.
+  // Verify database rows stored runner == "" (non-null) for Steam AND synced across linked group!
   {
     QSqlDatabase db;
     QVERIFY(SessionDatabase::open(db, dbPath, "resident-steam-verify"));
@@ -1157,7 +1182,28 @@ echo ok
     QVERIFY(q.next());
     QCOMPARE(q.value(0).toString(), QStringLiteral(""));
     QVERIFY(!q.value(0).isNull());
+    QVERIFY(q.value(1).toString().contains(QStringLiteral("Existing linked note")));
     QVERIFY(q.value(1).toString().contains(QStringLiteral("Follow the green story star.")));
+    QVERIFY(q.exec("SELECT note FROM game_notes WHERE source = 'Heroic' AND runner = 'legendary' AND app_id = 'gw2-epic'"));
+    QVERIFY(q.next());
+    QVERIFY(q.value(0).toString().contains(QStringLiteral("Follow the green story star.")));
+    // Verify InGameGuide::gameNoteFor resolves path-based Lutris and Faugus notes using real columns.
+    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Lutris', '', 'lut-42', 'Lutris boss tip', 100)"));
+    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Faugus', '', 'faug-7', 'Faugus keybind', 100)"));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-steam-verify");
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Lutris"), QStringLiteral(""),
+                                    QStringLiteral("/games/lutris/t"), dbPath),
+           QStringLiteral("Lutris boss tip"));
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Faugus"), QStringLiteral(""),
+                                    QStringLiteral("/games/faugus/run.exe"), dbPath),
+           QStringLiteral("Faugus keybind"));
+
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-steam-verify-2"));
+    QSqlQuery q(db);
     // Seed ask_history for Steam (runner == "") and verify ask-clear deletes that game's rows.
     QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS ask_history ("
                    "id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, "
@@ -1170,7 +1216,7 @@ echo ok
                    "VALUES('Steam', '', '999999', 'Other Game', 'Hi?', 'Hello.', 'next', 100)"));
     db.close();
   }
-  QSqlDatabase::removeDatabase("resident-steam-verify");
+  QSqlDatabase::removeDatabase("resident-steam-verify-2");
 
   sendGuide(QStringLiteral("ask-clear"), {});
   QTRY_VERIFY_WITH_TIMEOUT(([&] {
@@ -1210,10 +1256,45 @@ echo ok
   // 3. When no game is running, guideOnly: true returns "no-game" (never "fallback").
   game.kill();
   game.waitForFinished();
+  // Trigger a refresh immediately (matching a compositor closewindow event) instead of waiting 5s.
+  sendControl({{"action", "publish"}, {"sessions", QJsonArray{}},
+               {"context", QJsonObject{{"gameModeParked", false}, {"refresh", 1}}}});
   QTRY_VERIFY_WITH_TIMEOUT(!sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
-  QCOMPARE(sendControl({{"action", "shortcut"}, {"guideOnly", true}}).value("result").toString(),
+  QCOMPARE(sendControl({{"action", "toggle"}, {"guideOnly", true}}).value("result").toString(),
            QStringLiteral("no-game"));
   QVERIFY(!QFileInfo::exists(fallbackLog));
+
+  // 4. Disabled startup reconciliation: seed ask_history while daemon is stopped and Ask is off,
+  // restart daemon, and verify startup automatically purges ask_history.
+  daemon.kill();
+  daemon.waitForFinished();
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-startup-purge-seed"));
+    QSqlQuery q(db);
+    QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                   "VALUES('Steam', '', '1284210', 'Guild Wars 2', 'Leftover?', 'Should purge.', 'next', 100)"));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-startup-purge-seed");
+  QProcess daemon2;
+  daemon2.setProcessEnvironment(env);
+  daemon2.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
+  QVERIFY(daemon2.waitForStarted());
+  const auto cleanupDaemon2 = qScopeGuard([&] { daemon2.kill(); daemon2.waitForFinished(); });
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    int total = -1;
+    {
+      QSqlDatabase db;
+      if (SessionDatabase::open(db, dbPath, "resident-startup-purge-check")) {
+        QSqlQuery q(db);
+        if (q.exec("SELECT COUNT(*) FROM ask_history") && q.next()) total = q.value(0).toInt();
+        db.close();
+      }
+    }
+    QSqlDatabase::removeDatabase("resident-startup-purge-check");
+    return total == 0;
+  }()), 5000);
 }
 
 #include "ResidentGuideTests.moc"

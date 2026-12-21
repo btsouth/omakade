@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QElapsedTimer>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVariantMap>
 #include <atomic>
@@ -67,6 +68,9 @@ private:
   std::unique_ptr<HighlightService> m_highlights;
   // Optional AI helper ("What now?"), strictly opt-in via ask = true in config.toml.
   std::unique_ptr<AskService> m_ask;
+  // Serializes all ask_history DB operations (load, insert+prune, clear, purge) so Clear/Purge
+  // can never race with an in-flight Insert.
+  QThreadPool m_askHistoryPool;
   // In-process live sessions updated by sessiond's poller even when history recording is off.
   std::shared_ptr<LiveSessions::Store> m_liveSessions;
   QLocalServer m_control;

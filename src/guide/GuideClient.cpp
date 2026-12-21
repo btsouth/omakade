@@ -186,7 +186,7 @@ void GuideClient::requestShortcut(const QString& node, QObject* owner,
   auto clock = std::make_shared<QElapsedTimer>(); clock->start();
   auto started = std::make_shared<bool>(false);
   QObject::connect(retry, &QTimer::timeout, owner, [retry, clock, started, node, guideOnly, owner, done] {
-    QJsonObject payload{{"action", "shortcut"}, {"node", node}};
+    QJsonObject payload{{"action", guideOnly ? "toggle" : "shortcut"}, {"node", node}};
     if (guideOnly) payload.insert("guideOnly", true);
     request(payload, owner,
             [retry, clock, started, owner, done](const QString& result, const QJsonObject& reply) {

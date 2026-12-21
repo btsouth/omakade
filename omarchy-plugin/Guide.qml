@@ -332,7 +332,7 @@ Item {
     root.confirmChoice = 0
     root.achievementsIndex = 0
     root.systemCursor = root.systemRows.length > 0 ? root.systemRows[0] : ""
-    root.askCursor = "input"
+    root.askCursor = root.family === "keyboard" ? "input" : "newshot"
     root.askTyping = false
     root.pendingAskQuestion = ""
     root.quitting = false
@@ -815,14 +815,14 @@ Item {
     case "desktop": root.act("desktop"); break
     case "ask":
       if (!root.showAsk) break
-      root.askCursor = "input"
+      root.askCursor = root.family === "keyboard" ? "input" : "newshot"
       root.view = "ask"
       root.resetFitZoom()
       if (!root.askHasThread && !root.asking) root.act("ask", {mode: "next", question: ""})
       break
     case "lookup":
       if (root.showLookup) {
-        root.askCursor = "input"
+        root.askCursor = root.family === "keyboard" ? "input" : "newshot"
         root.view = "ask"
         root.resetFitZoom()
         root.act("ask", "lookup")

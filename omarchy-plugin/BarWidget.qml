@@ -24,7 +24,18 @@ BarWidget {
   property var recentGames: []
   property string recentLabel: "RECENT GAMES"
   property bool popupOpen: false
-  property int selectedGameIndex: -1
+  property string selectedAction: ""
+  readonly property var popupActions: {
+    var list = []
+    if (root.active) {
+      list.push("guide")
+      if (root.live.highlightsAvailable) list.push("clip")
+    }
+    for (var i = 0; i < root.recentGames.length; i++) list.push("game:" + i)
+    list.push("gamemode")
+    list.push("open")
+    return list
+  }
   readonly property bool active: !!live.running
   readonly property color fg: root.bar ? root.bar.barForeground : Commons.Color.menu.text
   readonly property color popupFg: root.bar ? root.bar.foreground : Commons.Color.popups.text
@@ -49,7 +60,7 @@ BarWidget {
   implicitHeight: barSize
 
   onPopupOpenChanged: {
-    selectedGameIndex = -1
+    selectedAction = ""
     if (popupOpen) {
       if (!menuLoader.running) menuLoader.running = true
       Qt.callLater(function() { if (popupOpen) popupKeys.forceActiveFocus() })
@@ -250,25 +261,66 @@ BarWidget {
       anchors.fill: parent
       focus: root.popupOpen
       Keys.onEscapePressed: root.close()
-      Keys.onUpPressed: {
-        if (root.recentGames.length === 0) return
-        root.selectedGameIndex = root.selectedGameIndex <= 0 ? (root.recentGames.length - 1) : (root.selectedGameIndex - 1)
-      }
-      Keys.onDownPressed: {
-        if (root.recentGames.length === 0) return
-        root.selectedGameIndex = (root.selectedGameIndex + 1) % root.recentGames.length
-      }
+      Keys.onUpPressed: moveSelection(-1)
+      Keys.onDownPressed: moveSelection(1)
       Keys.onReturnPressed: activateSelected()
       Keys.onEnterPressed: activateSelected()
       Keys.onSpacePressed: activateSelected()
 
+      function moveSelection(delta) {
+        var list = root.popupActions
+        if (!list.length) return
+        var idx = list.indexOf(root.selectedAction)
+        if (idx < 0) idx = delta > 0 ? 0 : (list.length - 1)
+        else idx = (idx + delta + list.length) % list.length
+        root.selectedAction = list[idx]
+        ensureVisible(root.selectedAction)
+      }
+
+      function ensureVisible(action) {
+        var maxY = Math.max(0, popupScroll.contentHeight - popupScroll.height)
+        if (maxY <= 0) return
+        if (action === "guide" || action === "clip") {
+          popupScroll.contentY = 0
+        } else if (action === "gamemode" || action === "open") {
+          popupScroll.contentY = maxY
+        } else if (action.indexOf("game:") === 0) {
+          var gi = parseInt(action.slice(5), 10)
+          var item = recentRepeater.itemAt(gi)
+          if (!item) return
+          var pos = item.mapToItem(column, 0, 0)
+          var top = pos.y
+          var bottom = top + item.height
+          if (top < popupScroll.contentY) popupScroll.contentY = Math.max(0, top)
+          else if (bottom > popupScroll.contentY + popupScroll.height)
+            popupScroll.contentY = Math.min(maxY, bottom - popupScroll.height)
+        }
+      }
+
       function activateSelected() {
-        if (root.selectedGameIndex < 0 || root.selectedGameIndex >= root.recentGames.length) return
-        var item = root.recentGames[root.selectedGameIndex]
-        var key = item && item.playKey ? String(item.playKey) : ""
-        if (!key) return
-        root.close()
-        Quickshell.execDetached(["omakade", "--play", key])
+        var a = root.selectedAction
+        if (!a) return
+        if (a === "guide") {
+          root.close()
+          Quickshell.execDetached(["omakade", "--guide-toggle"])
+        } else if (a === "clip") {
+          root.close()
+          Quickshell.execDetached(["omakade", "--clip"])
+        } else if (a === "gamemode") {
+          root.close()
+          Quickshell.execDetached(["omakade", "--game-mode"])
+        } else if (a === "open") {
+          root.close()
+          Quickshell.execDetached(["omakade"])
+        } else if (a.indexOf("game:") === 0) {
+          var gi = parseInt(a.slice(5), 10)
+          if (gi < 0 || gi >= root.recentGames.length) return
+          var item = root.recentGames[gi]
+          var key = item && item.playKey ? String(item.playKey) : ""
+          if (!key) return
+          root.close()
+          Quickshell.execDetached(["omakade", "--play", key])
+        }
       }
 
       Flickable {
@@ -346,6 +398,7 @@ BarWidget {
               text: "Open Guide"
               iconText: "\u{f0297}"
               foreground: root.popupFg
+              hasCursor: root.selectedAction === "guide"
               width: root.live.highlightsAvailable ? Math.floor((parent.width - Style.space(6)) * 0.58) : parent.width
               onClicked: {
                 root.close()
@@ -358,6 +411,7 @@ BarWidget {
               text: "Save Clip"
               iconText: "\u{f043e}"
               foreground: root.popupFg
+              hasCursor: root.selectedAction === "clip"
               width: Math.floor((parent.width - Style.space(6)) * 0.42)
               onClicked: {
                 root.close()
@@ -394,6 +448,7 @@ BarWidget {
         }
 
         Repeater {
+          id: recentRepeater
           model: root.recentGames
 
           BorderSurface {
@@ -401,7 +456,7 @@ BarWidget {
             required property var modelData
             required property int index
             property bool hovered: false
-            readonly property bool highlighted: hovered || root.selectedGameIndex === index
+            readonly property bool highlighted: hovered || root.selectedAction === ("game:" + index)
 
             width: column.width
             height: gameInner.implicitHeight + Style.space(10)
@@ -460,8 +515,11 @@ BarWidget {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: { gameRow.hovered = true; root.selectedGameIndex = gameRow.index }
-              onExited: gameRow.hovered = false
+              onEntered: { gameRow.hovered = true; root.selectedAction = "game:" + gameRow.index }
+              onExited: {
+                gameRow.hovered = false
+                if (root.selectedAction === ("game:" + gameRow.index)) root.selectedAction = ""
+              }
               onClicked: {
                 var key = String(gameRow.modelData.playKey || "")
                 if (!key) return
@@ -484,6 +542,7 @@ BarWidget {
         Button {
           text: "Game Mode"
           foreground: root.popupFg
+          hasCursor: root.selectedAction === "gamemode"
           width: Math.floor((parent.width - Style.space(6)) / 2)
           onClicked: {
             root.close()
@@ -494,6 +553,7 @@ BarWidget {
         Button {
           text: "Open Omakade"
           foreground: root.popupFg
+          hasCursor: root.selectedAction === "open"
           width: parent.width - Math.floor((parent.width - Style.space(6)) / 2) - Style.space(6)
           onClicked: {
             root.close()

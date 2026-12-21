@@ -12,6 +12,7 @@
 
 #include "library/ConsoleCatalog.h"
 #include "tracking/PrivateStorage.h"
+#include "tracking/SessionDatabase.h"
 
 #include <QDir>
 #include <QFile>
@@ -20,6 +21,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QScopeGuard>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QUuid>
 #include <QUrl>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -1172,6 +1177,31 @@ void AppSettings::setAsk(bool value) {
   if (m_ask == value) return;
   m_ask = value;
   save();
+  if (!m_ask) {
+    // Purge saved Ask history immediately even if omakade-sessiond is stopped.
+    const QString dbPath = SessionDatabase::defaultDatabasePath();
+    if (QFileInfo::exists(dbPath)) {
+      const QString conn = QStringLiteral("omakade-ask-disable-purge-") +
+                           QUuid::createUuid().toString(QUuid::WithoutBraces);
+      const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+      {
+        QSqlDatabase db;
+        if (SessionDatabase::open(db, dbPath, conn)) {
+          QSqlQuery q(db);
+          if (q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+            QSqlQuery check(db);
+            if (check.exec(QStringLiteral(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
+                check.next()) {
+              q.exec(QStringLiteral("DELETE FROM ask_history"));
+            }
+            q.exec(QStringLiteral("COMMIT"));
+          }
+          db.close();
+        }
+      }
+    }
+  }
   emit askChanged();
 }
 

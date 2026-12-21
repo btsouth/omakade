@@ -1188,9 +1188,34 @@ void BackupRecoveryTests::releasedDatabaseMigration() {
     QVERIFY(query.exec("PRAGMA user_version"));
     QVERIFY(query.next());
     QCOMPARE(query.value(0).toInt(), 9);
+    // Seed ask_history and verify Replace restore clears it (excluded from backups, never left stale).
+    QVERIFY(query.exec("CREATE TABLE IF NOT EXISTS ask_history ("
+                       "id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, "
+                       "runner TEXT NOT NULL DEFAULT '', app_id TEXT NOT NULL, "
+                       "title TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, "
+                       "answer TEXT NOT NULL, mode TEXT NOT NULL, created_at INTEGER NOT NULL)"));
+    QVERIFY(query.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                       "VALUES('Steam', '', '1284210', 'GW2', 'Q', 'A', 'next', 100)"));
     db.close();
   }
   QSqlDatabase::removeDatabase(connection);
+
+  QString replaceError;
+  QVERIFY2(BackupDatabase::restore(p.database, payload("Replaced", false),
+                                   BackupDatabase::Mode::Replace, &replaceError),
+           qPrintable(replaceError));
+  const QString checkConn = QStringLiteral("backup-ask-history-check");
+  {
+    QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", checkConn);
+    db.setDatabaseName(p.database);
+    QVERIFY(db.open());
+    QSqlQuery q(db);
+    QVERIFY(q.exec("SELECT COUNT(*) FROM ask_history"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(), 0);
+    db.close();
+  }
+  QSqlDatabase::removeDatabase(checkConn);
 }
 
 int main(int argc, char** argv) {

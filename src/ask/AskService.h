@@ -69,15 +69,17 @@ public:
   static bool removeSafeShotFile(const QString& rootFolder, const QString& path);
 
   [[nodiscard]] QString shotFolder() const;
+  [[nodiscard]] bool isEnabled() const { return m_enabled; }
   void follow(const Game& game);
   bool ask(const QString& mode, const QString& image = {}, const QString& question = {});
   void clearConversation();
-  void setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns);
+  void setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns,
+                              quint64 generation);
   [[nodiscard]] QJsonObject guideStatus() const;
 
 signals:
   void statusChanged();
-  void gameChanged(const AskService::Game& game);
+  void gameChanged(const AskService::Game& game, quint64 generation);
   void answerRecorded(const AskService::Game& game, const QString& question,
                       const QString& answer, const QString& mode);
   void conversationCleared(const AskService::Game& game);
@@ -111,4 +113,5 @@ private:
   QTimer m_shotTtl;
   QString m_verifiedCliKey;
   bool m_verifiedCliOk = false;
+  quint64 m_historyGen = 0;
 };

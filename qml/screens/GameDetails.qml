@@ -1322,6 +1322,7 @@ Item {
                                                             noteField.placeholderText)
                                     event.accepted = true
                                 } else {
+                                    noteField.lastSyncedNote = text
                                     root.noteRequested(text)
                                 }
                             }
@@ -1333,7 +1334,10 @@ Item {
                             objectName: "saveNoteButton"
                             compact: true
                             text: "SAVE"
-                            onClicked: root.noteRequested(noteField.text)
+                            onClicked: {
+                                noteField.lastSyncedNote = noteField.text
+                                root.noteRequested(noteField.text)
+                            }
                         }
                     }
 
