@@ -910,13 +910,10 @@ def bar_recent_games(db_path=None, limit=5):
                     if not gpath:
                         continue
                     tval = int(ts or 0)
-                    k = (str(psrc or '').lower(), str(gpath))
+                    psrc_low = str(psrc or '').strip().lower()
+                    k = (psrc_low, str(gpath))
                     if tval > play_sessions.get(k, 0):
                         play_sessions[k] = tval
-                    # Also index by path alone for legacy/un-sourced sessions.
-                    k_any = ('', str(gpath))
-                    if tval > play_sessions.get(k_any, 0):
-                        play_sessions[k_any] = tval
 
         candidates = []
         seen = set()
@@ -963,11 +960,16 @@ def bar_recent_games(db_path=None, limit=5):
         if 'games' in tables and 'installations' in tables:
             icols = cols('installations')
             lp_col = 'i.last_played' if 'last_played' in icols else '0'
-            for aid, title, fav, hid, lp in cur.execute(
-                f'SELECT g.app_id, g.title, g.favorite, g.hidden, {lp_col} '
+            lib_col = 'i.library_path' if 'library_path' in icols else "''"
+            dir_col = 'i.install_dir' if 'install_dir' in icols else "''"
+            for aid, title, fav, hid, lp, lib_path, inst_dir in cur.execute(
+                f'SELECT g.app_id, g.title, g.favorite, g.hidden, {lp_col}, {lib_col}, {dir_col} '
                 'FROM games g JOIN installations i USING(app_id)'
             ):
-                add('Steam', '', aid, title, lp, fav, 'Steam', hid)
+                steam_path = ''
+                if lib_path and inst_dir:
+                    steam_path = str(Path(str(lib_path)) / 'steamapps' / 'common' / str(inst_dir))
+                add('Steam', '', aid, title, lp, fav, 'Steam', hid, (steam_path,))
 
         if 'heroic_games' in tables:
             hcols = cols('heroic_games')
@@ -1119,7 +1121,10 @@ def bar_recent_games(db_path=None, limit=5):
                     rec = json.loads(raw_rec or '{}')
                 except ValueError:
                     continue
-                rec_lp = int(rec.get('lastPlayed') or rec.get('last_played') or 0)
+                try:
+                    rec_lp = int(rec.get('lastPlayed') or rec.get('last_played') or 0)
+                except (ValueError, TypeError):
+                    rec_lp = 0
                 add(source, '', gid, rec.get('title', ''), rec_lp, fav, source, hid,
                     (rec.get('path', ''), rec.get('directory', '')))
 

@@ -34,269 +34,6 @@ QString nonNullText(const QString& value) {
   return value.isNull() ? QStringLiteral("") : value;
 }
 
-struct LibraryNoteKey {
-  QString source;
-  QString runner;
-  QString appId;
-};
-
-struct LibraryNoteResolveResult {
-  enum class Status { Found, NotFound, StorageError };
-  Status status = Status::NotFound;
-  LibraryNoteKey key;
-};
-
-bool tableHasColumn(QSqlDatabase& db, const QString& table, const QString& column) {
-  QSqlQuery q(db);
-  if (!q.exec(QStringLiteral("PRAGMA table_info(\"%1\")").arg(table))) return false;
-  while (q.next()) {
-    if (q.value(1).toString() == column) return true;
-  }
-  return false;
-}
-
-// Verifies and resolves the exact (source, runner, appId) key that UnifiedGameModel / GameDetails
-// reads from game_notes so Save to Notes never writes an orphan row Game Details cannot show.
-LibraryNoteResolveResult resolveLibraryNoteIdentity(QSqlDatabase& db, const QString& rawSource,
-                                                    const QString& rawRunner,
-                                                    const QString& rawAppId,
-                                                    const QString& sessionPath,
-                                                    const QString& winePrefix) {
-  const QString source = nonNullText(rawSource.trimmed());
-  const QString runner = nonNullText(rawRunner.trimmed());
-  const QString appId = nonNullText(rawAppId.trimmed());
-  const QString path = nonNullText(sessionPath.trimmed());
-  const QString prefix = nonNullText(winePrefix.trimmed());
-  if (source.isEmpty() || (appId.isEmpty() && path.isEmpty() && prefix.isEmpty())) {
-    return {LibraryNoteResolveResult::Status::NotFound, {}};
-  }
-
-  QSet<QString> tables;
-  {
-    QSqlQuery tq(db);
-    if (!tq.exec(QStringLiteral("SELECT name FROM sqlite_master WHERE type='table'"))) {
-      return {LibraryNoteResolveResult::Status::StorageError, {}};
-    }
-    while (tq.next()) tables.insert(tq.value(0).toString());
-  }
-
-  const auto found = [](const QString& s, const QString& r, const QString& a) {
-    return LibraryNoteResolveResult{LibraryNoteResolveResult::Status::Found,
-                                    {nonNullText(s), nonNullText(r), nonNullText(a)}};
-  };
-  const auto storageErr = []() {
-    return LibraryNoteResolveResult{LibraryNoteResolveResult::Status::StorageError, {}};
-  };
-  const auto notFound = []() {
-    return LibraryNoteResolveResult{LibraryNoteResolveResult::Status::NotFound, {}};
-  };
-
-  if (source == QLatin1String("Steam")) {
-    if (!tables.contains(QStringLiteral("games"))) return notFound();
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral("SELECT 1 FROM games WHERE app_id = ? LIMIT 1"));
-    q.addBindValue(appId);
-    if (!q.exec()) return storageErr();
-    return q.next() ? found(source, QStringLiteral(""), appId) : notFound();
-  }
-  if (source == QLatin1String("Heroic") || source == QLatin1String("GOG")) {
-    if (!tables.contains(QStringLiteral("heroic_games"))) return notFound();
-    QSqlQuery q(db);
-    if (!runner.isEmpty() && !appId.isEmpty()) {
-      q.prepare(QStringLiteral(
-          "SELECT runner, app_id FROM heroic_games WHERE runner = ? AND app_id = ? LIMIT 1"));
-      q.addBindValue(runner);
-      q.addBindValue(appId);
-      if (!q.exec()) return storageErr();
-      if (q.next()) {
-        const QString r = nonNullText(q.value(0).toString());
-        return found(r == QLatin1String("gog-direct") ? QStringLiteral("GOG")
-                                                      : QStringLiteral("Heroic"),
-                     r, q.value(1).toString());
-      }
-    }
-    const QString lookupPath = !path.isEmpty() ? path : appId;
-    const bool hasPrefix = tableHasColumn(db, QStringLiteral("heroic_games"), QStringLiteral("wine_prefix"));
-    if (!lookupPath.isEmpty() || (hasPrefix && !prefix.isEmpty())) {
-      QStringList clauses;
-      QVariantList binds;
-      if (!lookupPath.isEmpty()) {
-        clauses << QStringLiteral("directory = ?");
-        binds << lookupPath;
-        if (hasPrefix) {
-          clauses << QStringLiteral("wine_prefix = ?");
-          binds << lookupPath;
-        }
-      }
-      if (hasPrefix && !prefix.isEmpty()) {
-        clauses << QStringLiteral("wine_prefix = ?");
-        binds << prefix;
-      }
-      q.prepare(QStringLiteral("SELECT runner, app_id FROM heroic_games WHERE (%1) AND observed_at > 0 LIMIT 2")
-                    .arg(clauses.join(QStringLiteral(" OR "))));
-      for (const QVariant& b : binds) q.addBindValue(b);
-      if (!q.exec()) return storageErr();
-      if (q.next()) {
-        const QString r = nonNullText(q.value(0).toString());
-        const QString a = nonNullText(q.value(1).toString());
-        if (!q.next()) {
-          return found(r == QLatin1String("gog-direct") ? QStringLiteral("GOG")
-                                                        : QStringLiteral("Heroic"),
-                       r, a);
-        }
-      }
-    }
-    return notFound();
-  }
-  if (source == QLatin1String("Lutris")) {
-    if (!tables.contains(QStringLiteral("lutris_games"))) return notFound();
-    const bool hasPrefix = tableHasColumn(db, QStringLiteral("lutris_games"), QStringLiteral("wine_prefix"));
-    const QString lookupPath = !path.isEmpty() ? path : appId;
-    QStringList clauses{QStringLiteral("id = ?"), QStringLiteral("directory = ?")};
-    QVariantList binds{appId, lookupPath};
-    if (hasPrefix) {
-      clauses << QStringLiteral("wine_prefix = ?");
-      binds << (!prefix.isEmpty() ? prefix : lookupPath);
-    }
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral("SELECT id FROM lutris_games WHERE (%1) AND observed_at > 0 LIMIT 2")
-                  .arg(clauses.join(QStringLiteral(" OR "))));
-    for (const QVariant& b : binds) q.addBindValue(b);
-    if (!q.exec()) return storageErr();
-    if (q.next()) {
-      const QString id = nonNullText(q.value(0).toString());
-      if (!q.next()) return found(source, QStringLiteral(""), id);
-    }
-    return notFound();
-  }
-  if (source == QLatin1String("Battle.net")) {
-    if (!tables.contains(QStringLiteral("battlenet_games"))) return notFound();
-    const QString lookupPath = !path.isEmpty() ? path : appId;
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral(
-        "SELECT COALESCE(runner, ''), game_id FROM battlenet_games "
-        "WHERE (game_id = ? OR install_path = ? OR wine_prefix = ?) AND observed_at > 0 LIMIT 2"));
-    q.addBindValue(appId);
-    q.addBindValue(lookupPath);
-    q.addBindValue(!prefix.isEmpty() ? prefix : lookupPath);
-    if (!q.exec()) return storageErr();
-    if (q.next()) {
-      const QString r = nonNullText(q.value(0).toString());
-      const QString id = nonNullText(q.value(1).toString());
-      if (!q.next()) return found(source, r, id);
-    }
-    return notFound();
-  }
-  if (source == QLatin1String("Faugus")) {
-    if (!tables.contains(QStringLiteral("faugus_games"))) return notFound();
-    const bool hasPrefix = tableHasColumn(db, QStringLiteral("faugus_games"), QStringLiteral("wine_prefix"));
-    const QString lookupPath = !path.isEmpty() ? path : appId;
-    QStringList clauses{QStringLiteral("game_id = ?"), QStringLiteral("executable_path = ?")};
-    QVariantList binds{appId, lookupPath};
-    if (hasPrefix) {
-      clauses << QStringLiteral("wine_prefix = ?");
-      binds << (!prefix.isEmpty() ? prefix : lookupPath);
-    }
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral("SELECT game_id FROM faugus_games WHERE (%1) AND observed_at > 0 LIMIT 2")
-                  .arg(clauses.join(QStringLiteral(" OR "))));
-    for (const QVariant& b : binds) q.addBindValue(b);
-    if (!q.exec()) return storageErr();
-    if (q.next()) {
-      const QString id = nonNullText(q.value(0).toString());
-      if (!q.next()) return found(source, QStringLiteral(""), id);
-    }
-    return notFound();
-  }
-  if (source == QLatin1String("PCSX2")) {
-    if (!tables.contains(QStringLiteral("pcsx2_games"))) return notFound();
-    const QString discPath =
-        appId.startsWith(QStringLiteral("path:")) ? appId.mid(5) : (path.isEmpty() ? appId : path);
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral(
-        "SELECT COALESCE(serial, ''), path FROM pcsx2_games "
-        "WHERE (path = ? OR game_id = ?) AND observed_at > 0 LIMIT 2"));
-    q.addBindValue(discPath);
-    q.addBindValue(appId);
-    if (!q.exec()) return storageErr();
-    if (q.next()) {
-      const QString serial = nonNullText(q.value(0).toString());
-      const QString p = nonNullText(q.value(1).toString());
-      if (!q.next() && !p.isEmpty()) {
-        return found(source, serial, QStringLiteral("path:%1").arg(p));
-      }
-    }
-    return notFound();
-  }
-  if (source == QLatin1String("RPCS3")) {
-    if (!tables.contains(QStringLiteral("rpcs3_games"))) return notFound();
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral(
-        "SELECT COALESCE(title_id, ''), game_id FROM rpcs3_games "
-        "WHERE (title_id = ? OR game_id = ? OR path = ?) AND observed_at > 0 LIMIT 2"));
-    q.addBindValue(appId);
-    q.addBindValue(appId);
-    q.addBindValue(path.isEmpty() ? appId : path);
-    if (!q.exec()) return storageErr();
-    if (q.next()) {
-      const QString tid = nonNullText(q.value(0).toString());
-      const QString gid = nonNullText(q.value(1).toString());
-      if (!q.next()) return found(source, QStringLiteral(""), tid.isEmpty() ? gid : tid);
-    }
-    return notFound();
-  }
-  if (source == QLatin1String("Manual")) {
-    if (!tables.contains(QStringLiteral("manual_games"))) return notFound();
-    QSqlQuery q(db);
-    q.prepare(QStringLiteral("SELECT 1 FROM manual_games WHERE id = ? AND active = 1 LIMIT 1"));
-    q.addBindValue(appId);
-    if (!q.exec()) return storageErr();
-    return q.next() ? found(source, QStringLiteral(""), appId) : notFound();
-  }
-
-  static const QHash<QString, QPair<QString, bool>> kTableForSource{
-      {QStringLiteral("RetroArch"), {QStringLiteral("retroarch_games"), false}},
-      {QStringLiteral("Xodus Nexus"), {QStringLiteral("xodus_games"), false}},
-      {QStringLiteral("Dolphin"), {QStringLiteral("dolphin_games"), true}},
-      {QStringLiteral("Ryujinx"), {QStringLiteral("ryujinx_games"), true}},
-      {QStringLiteral("shadPS4"), {QStringLiteral("shadps4_games"), true}},
-      {QStringLiteral("melonDS"), {QStringLiteral("melonds_games"), true}},
-      {QStringLiteral("PPSSPP"), {QStringLiteral("ppsspp_games"), false}},
-      {QStringLiteral("Cemu"), {QStringLiteral("cemu_games"), false}},
-      {QStringLiteral("Xenia"), {QStringLiteral("xenia_games"), false}},
-      {QStringLiteral("Lichii"), {QStringLiteral("lichii_games"), false}},
-      {QStringLiteral("Epic Games"), {QStringLiteral("epic_games"), false}},
-      {QStringLiteral("Minecraft"), {QStringLiteral("minecraft_games"), false}},
-      {QStringLiteral("GeForce NOW"), {QStringLiteral("geforcenow_games"), false}},
-      {QStringLiteral("Xbox Cloud Gaming"), {QStringLiteral("xboxcloud_games"), false}},
-      {QStringLiteral("Bottles"), {QStringLiteral("bottles_games"), false}},
-      {QStringLiteral("Itch.io"), {QStringLiteral("itch_games"), false}},
-      {QStringLiteral("ScummVM"), {QStringLiteral("scummvm_games"), false}},
-      {QStringLiteral("Game Vibes"), {QStringLiteral("game_vibes_games"), false}},
-      {QStringLiteral("Ports"), {QStringLiteral("native_port_games"), false}},
-      {QStringLiteral("Kyty"), {QStringLiteral("kyty_games"), false}},
-  };
-  const auto it = kTableForSource.constFind(source);
-  if (it == kTableForSource.constEnd() || !tables.contains(it.value().first)) return notFound();
-  const QString table = it.value().first;
-  const bool hasFlatpakRunner = it.value().second;
-  QSqlQuery q(db);
-  if (hasFlatpakRunner) {
-    q.prepare(QStringLiteral(
-                  "SELECT COALESCE(flatpak_app_id, ''), game_id FROM \"%1\" WHERE game_id = ? LIMIT 1")
-                  .arg(table));
-    q.addBindValue(appId);
-    if (!q.exec()) return storageErr();
-    if (q.next()) return found(source, q.value(0).toString(), q.value(1).toString());
-  } else {
-    q.prepare(QStringLiteral("SELECT game_id FROM \"%1\" WHERE game_id = ? LIMIT 1").arg(table));
-    q.addBindValue(appId);
-    if (!q.exec()) return storageErr();
-    if (q.next()) return found(source, QStringLiteral(""), q.value(0).toString());
-  }
-  return notFound();
-}
-
 bool homeButtonOpensGuide() {
   const QString path = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
                        QStringLiteral("/omakade/config.toml");
@@ -845,7 +582,9 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
           socket->write(QJsonDocument(command(data)).toJson(QJsonDocument::Compact) + '\n'); socket->flush(); socket->disconnectFromServer();
         };
         const auto action = data.value("action").toString();
-        const bool reconcile = action == "shortcut" && !m_guide.showing() && !m_guide.hasGame();
+        const bool reconcile =
+            (action == "shortcut" || (action == "toggle" && data.value("guideOnly").toBool())) &&
+            !m_guide.showing() && !m_guide.hasGame();
         if ((!m_ready || reconcile) && !m_environment.value("HYPRLAND_INSTANCE_SIGNATURE").isEmpty() &&
             (action == "shortcut" || action == "toggle")) {
           // A cache miss is reconciled from queries started after this request. An
@@ -886,35 +625,6 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
     m_guide.setAsk(m_ask->guideStatus());
   });
   m_askHistoryPool.setMaxThreadCount(1);
-  const auto enqueueAskHistoryPurge = [this] {
-    (void)QtConcurrent::run(&m_askHistoryPool, [] {
-      const QString dbPath = SessionDatabase::defaultDatabasePath();
-      if (!QFileInfo::exists(dbPath)) return;
-      const QString conn = QStringLiteral("omakade-ask-purge-") +
-                           QUuid::createUuid().toString(QUuid::WithoutBraces);
-      const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
-      {
-        QSqlDatabase db;
-        if (!SessionDatabase::open(db, dbPath, conn)) return;
-        QSqlQuery q(db);
-        if (q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-          QSqlQuery check(db);
-          if (check.exec(QStringLiteral(
-                  "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
-              check.next()) {
-            if (!q.exec(QStringLiteral("DELETE FROM ask_history"))) {
-              qWarning("Guide: failed to purge ask_history");
-              q.exec(QStringLiteral("ROLLBACK"));
-              db.close();
-              return;
-            }
-          }
-          q.exec(QStringLiteral("COMMIT"));
-        }
-        db.close();
-      }
-    });
-  };
   // Reconcile disabled state on startup so Ask history is purged even if Ask was turned off
   // while omakade-sessiond was stopped.
   if (!m_ask->isEnabled()) enqueueAskHistoryPurge();
@@ -1000,7 +710,7 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
       }
     });
   });
-  connect(m_ask.get(), &AskService::disabled, this, enqueueAskHistoryPurge);
+  connect(m_ask.get(), &AskService::disabled, this, &ResidentGuide::enqueueAskHistoryPurge);
   connect(m_ask.get(), &AskService::answerRecorded, this,
           [this](const AskService::Game& game, const QString& question, const QString& answer,
                  const QString& mode) {
@@ -1012,8 +722,10 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
             const QString cleanQ = nonNullText(question).left(400);
             const QString cleanA = nonNullText(answer).left(2000);
             const QString cleanMode = nonNullText(mode);
+            const QString cfgPath = m_ask ? m_ask->configPath() : QString{};
             (void)QtConcurrent::run(
-                &m_askHistoryPool, [source, runner, appId, title, cleanQ, cleanA, cleanMode] {
+                &m_askHistoryPool,
+                [source, runner, appId, title, cleanQ, cleanA, cleanMode, cfgPath] {
               const QString conn = QStringLiteral("omakade-ask-log-") +
                                    QUuid::createUuid().toString(QUuid::WithoutBraces);
               const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
@@ -1030,6 +742,19 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                   rb.exec(QStringLiteral("ROLLBACK"));
                   db.close();
                 };
+                // Re-check consent right before writing so disabling Ask while this write was
+                // queued can never recreate deleted history.
+                if (!cfgPath.isEmpty() && !AskAgent::enabledIn(cfgPath)) {
+                  QSqlQuery check(db);
+                  if (check.exec(QStringLiteral(
+                          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
+                      check.next()) {
+                    q.exec(QStringLiteral("DELETE FROM ask_history"));
+                  }
+                  q.exec(QStringLiteral("COMMIT"));
+                  db.close();
+                  return;
+                }
                 if (!q.exec(QStringLiteral(
                         "CREATE TABLE IF NOT EXISTS ask_history ("
                         "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -1139,13 +864,13 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                 if (!SessionDatabase::open(db, SessionDatabase::defaultDatabasePath(), conn)) {
                   return SaveNoteOutcome::StorageError;
                 }
-                const auto resolved = resolveLibraryNoteIdentity(db, source, runner, rawAppId,
-                                                                 sessionPath, winePrefix);
-                if (resolved.status == LibraryNoteResolveResult::Status::StorageError) {
+                const auto resolved = InGameGuide::resolveLibraryNoteIdentity(
+                    db, source, runner, rawAppId, sessionPath, winePrefix);
+                if (resolved.status == InGameGuide::LibraryNoteResolveResult::Status::StorageError) {
                   db.close();
                   return SaveNoteOutcome::StorageError;
                 }
-                if (resolved.status != LibraryNoteResolveResult::Status::Found) {
+                if (resolved.status != InGameGuide::LibraryNoteResolveResult::Status::Found) {
                   db.close();
                   return SaveNoteOutcome::NotInLibrary;
                 }
@@ -1170,8 +895,9 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                 }
 
                 // Collect linked installation group members (matching UnifiedGameModel::setGameNote)
-                // so linked games never diverge or lose notes across primary/secondary entries.
-                QVector<LibraryNoteKey> targets;
+                // and preserve every distinct pre-existing note across members so linking + Save to
+                // Notes never overwrites a secondary member's unique note.
+                QVector<InGameGuide::LibraryNoteKey> targets;
                 QSqlQuery tblCheck(db);
                 if (tblCheck.exec(QStringLiteral(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='game_link_members'")) &&
@@ -1195,8 +921,11 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                 }
                 if (targets.isEmpty()) targets.append(resolved.key);
 
-                QString existing;
-                for (const LibraryNoteKey& member : targets) {
+                QStringList distinctExisting;
+                bool allMembersSynced = true;
+                QString firstMemberNote;
+                for (qsizetype i = 0; i < targets.size(); ++i) {
+                  const auto& member = targets.at(i);
                   QSqlQuery rq(db);
                   rq.prepare(QStringLiteral(
                       "SELECT note FROM game_notes WHERE source = ? AND runner = ? AND app_id = ? "
@@ -1205,19 +934,21 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                   rq.addBindValue(member.runner);
                   rq.addBindValue(member.appId);
                   if (!rq.exec()) return rollbackAndClose(SaveNoteOutcome::StorageError);
-                  if (rq.next()) {
-                    const QString candidate = nonNullText(rq.value(0).toString());
-                    if (!candidate.trimmed().isEmpty()) {
-                      existing = candidate;
-                      break;
-                    }
+                  const QString candidate = rq.next() ? nonNullText(rq.value(0).toString()).trimmed()
+                                                      : QStringLiteral("");
+                  if (i == 0) firstMemberNote = candidate;
+                  else if (candidate != firstMemberNote) allMembersSynced = false;
+                  if (!candidate.isEmpty() && !distinctExisting.contains(candidate)) {
+                    distinctExisting.append(candidate);
                   }
                 }
+                const QString existing = distinctExisting.join(QStringLiteral(" | "));
 
                 const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("MMM d"));
                 const QString line = QStringLiteral("[%1] %2").arg(stamp, snippet);
-                // Deduplicate rapid double-clicks on Save to Notes.
-                if (existing.trimmed().endsWith(line) || existing.trimmed().endsWith(snippet)) {
+                // Deduplicate rapid double-clicks on Save to Notes only when all members are synced.
+                if (allMembersSynced &&
+                    (existing.endsWith(line) || existing.endsWith(snippet))) {
                   if (!q.exec(QStringLiteral("COMMIT"))) {
                     return rollbackAndClose(SaveNoteOutcome::StorageError);
                   }
@@ -1226,15 +957,15 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                 }
                 // Join with a single-line separator so GameDetails' TextField displays the whole
                 // note cleanly while NotesView wraps it naturally.
-                const QString combined = existing.trimmed().isEmpty()
+                const QString combined = existing.isEmpty()
                                              ? line
-                                             : (existing.trimmed() + QStringLiteral(" | ") + line);
+                                             : (existing + QStringLiteral(" | ") + line);
                 if (combined.size() > PersonalDataRules::kMaxGameNoteLength ||
                     PersonalDataRules::hasDisallowedNoteControlCharacters(combined)) {
                   return rollbackAndClose(SaveNoteOutcome::TooLong);
                 }
                 const qint64 nowSec = QDateTime::currentSecsSinceEpoch();
-                for (const LibraryNoteKey& member : targets) {
+                for (const auto& member : targets) {
                   q.prepare(QStringLiteral(
                       "INSERT INTO game_notes(source, runner, app_id, note, updated_at) "
                       "VALUES(?, ?, ?, ?, ?) "
@@ -1321,6 +1052,36 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
   connectEvents(); refresh();
 }
 
+void ResidentGuide::enqueueAskHistoryPurge() {
+  (void)QtConcurrent::run(&m_askHistoryPool, [] {
+    const QString dbPath = SessionDatabase::defaultDatabasePath();
+    if (!QFileInfo::exists(dbPath)) return;
+    const QString conn = QStringLiteral("omakade-ask-purge-") +
+                         QUuid::createUuid().toString(QUuid::WithoutBraces);
+    const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+    {
+      QSqlDatabase db;
+      if (!SessionDatabase::open(db, dbPath, conn)) return;
+      QSqlQuery q(db);
+      if (q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+        QSqlQuery check(db);
+        if (check.exec(QStringLiteral(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
+            check.next()) {
+          if (!q.exec(QStringLiteral("DELETE FROM ask_history"))) {
+            qWarning("Guide: failed to purge ask_history");
+            q.exec(QStringLiteral("ROLLBACK"));
+            db.close();
+            return;
+          }
+        }
+        q.exec(QStringLiteral("COMMIT"));
+      }
+      db.close();
+    }
+  });
+}
+
 void ResidentGuide::connectEvents() {
   if (m_resolving || m_events.state() == QLocalSocket::ConnectedState) return;
   m_resolving = true;
@@ -1380,6 +1141,10 @@ QJsonObject ResidentGuide::command(const QJsonObject& data) {
   else if (action == "close") m_guide.close();
   else if (action == "refresh-highlights") {
     if (m_highlights) m_highlights->refreshRecorder();
+  }
+  else if (action == "ask-disabled") {
+    if (m_ask) m_ask->forceReload();
+    enqueueAskHistoryPurge();
   }
   else if (action == "clip") {
     if (!m_highlights) return {{"result", "unavailable"}, {"reason", "The in-game guide is not available"}};

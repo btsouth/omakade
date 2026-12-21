@@ -396,7 +396,7 @@ class PackageLayoutTests(unittest.TestCase):
             con = sqlite3.connect(str(db_path))
             con.executescript("""
                 CREATE TABLE games (app_id TEXT PRIMARY KEY, title TEXT, favorite INTEGER, hidden INTEGER);
-                CREATE TABLE installations (app_id TEXT PRIMARY KEY, last_played INTEGER);
+                CREATE TABLE installations (app_id TEXT PRIMARY KEY, library_path TEXT, install_dir TEXT, last_played INTEGER);
                 CREATE TABLE heroic_games (app_id TEXT, runner TEXT, name TEXT, directory TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, installed INTEGER, observed_at INTEGER);
                 CREATE TABLE lutris_games (id TEXT PRIMARY KEY, runner TEXT, name TEXT, directory TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
                 CREATE TABLE battlenet_games (game_id TEXT PRIMARY KEY, runner TEXT, name TEXT, install_path TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
@@ -409,17 +409,18 @@ class PackageLayoutTests(unittest.TestCase):
                 CREATE TABLE user_game_flags (source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, favorite INTEGER, hidden INTEGER, PRIMARY KEY(source, runner, app_id));
                 CREATE TABLE launch_activity (source TEXT, runner TEXT, app_id TEXT, last_launched INTEGER);
                 INSERT INTO games VALUES ('1284210', 'Guild Wars 2', 1, 0);
-                INSERT INTO installations VALUES ('1284210', 1700000300);
+                INSERT INTO installations VALUES ('1284210', '/steam', 'Guild Wars 2', 1700000300);
                 INSERT INTO games VALUES ('9999', 'Hidden Game', 0, 1);
-                INSERT INTO installations VALUES ('9999', 1700000999);
+                INSERT INTO installations VALUES ('9999', '/steam', 'Hidden', 1700000999);
                 INSERT INTO games VALUES ('7777', 'Flag Hidden Steam', 0, 0);
-                INSERT INTO installations VALUES ('7777', 1700000950);
+                INSERT INTO installations VALUES ('7777', '/steam', 'FlagHidden', 1700000950);
                 INSERT INTO user_game_flags VALUES ('Steam', '', '7777', NULL, 1);
                 INSERT INTO games VALUES ('8888', 'Uninstalled Game', 0, 0);
                 INSERT INTO heroic_games VALUES ('hades', 'legendary', 'Hades', '/games/hades', 1700000550, 0, 0, 1, 100);
                 INSERT INTO heroic_games VALUES ('cyber', 'gog-direct', 'Cyberpunk 2077', '/games/cyber', 0, 1, 0, 1, 100);
                 INSERT INTO heroic_games VALUES ('notinst', 'legendary', 'Not Installed', '/games/ni', 0, 0, 0, 0, 100);
                 INSERT INTO lutris_games VALUES ('lut-1', 'wine', 'Lutris RPG', '/games/lut1', 1700000450, 0, 0, 100);
+                INSERT INTO lutris_games VALUES ('70', 'wine', 'Never Played Lutris 70', '/games/lut70', 0, 0, 0, 100);
                 INSERT INTO battlenet_games VALUES ('wow', 'proton', 'World of Warcraft', '/games/wow', 1700000420, 0, 0, 100);
                 INSERT INTO pcsx2_games VALUES ('g1', 'Shadow of the Colossus', '/roms/sotc.chd', 'SCUS-97472', 1700000410, 0, 0, 100);
                 INSERT INTO rpcs3_games VALUES ('rp1', 'Demon Souls', '/roms/ds', 'BLUS30443', 1, 0, 0, 100);
@@ -429,7 +430,10 @@ class PackageLayoutTests(unittest.TestCase):
                 INSERT INTO manual_games VALUES ('m-del', '{"title": "Deleted Manual"}', 0, 0, 0);
                 INSERT INTO manual_games VALUES ('bad\nkey', '{"title": "Bad Key"}', 0, 0, 1);
                 INSERT INTO minecraft_games VALUES ('prism-main', '{"title": "Minecraft 1.21", "lastPlayed": 1700000600}', 0, 0, 100);
+                INSERT INTO minecraft_games VALUES ('prism-bad', '{"title": "Corrupt Timestamp", "lastPlayed": "not-a-number"}', 0, 0, 100);
                 INSERT INTO play_sessions VALUES (1, '/roms/ww.rvz', 'Dolphin', 1700000400, 1700000480);
+                INSERT INTO play_sessions VALUES (2, '/steam/steamapps/common/Guild Wars 2', 'Steam', 1700000700, 1700000750);
+                INSERT INTO play_sessions VALUES (3, '70', 'Steam', 1700000900, 1700000910);
                 INSERT INTO launch_activity VALUES ('GOG', 'gog-direct', 'cyber', 1700000500);
                 INSERT INTO launch_activity VALUES ('Heroic', 'legendary', 'hades', 1700000100);
                 INSERT INTO launch_activity VALUES ('RPCS3', '', 'BLUS30443', 1700000405);
@@ -437,14 +441,14 @@ class PackageLayoutTests(unittest.TestCase):
             con.commit()
             con.close()
 
-            games, label = mod.bar_recent_games(db_path=db_path, limit=10)
+            games, label = mod.bar_recent_games(db_path=db_path, limit=12)
             self.assertEqual(label, "RECENT GAMES")
-            # Sorted by newest played/launched (including launcher lastPlayed, Heroic last_played,
-            # and play_sessions); hidden (table & user_game_flags), inactive manual, uninstalled,
-            # and control-char keys excluded; all playKeys match model LaunchKeys.
+            # Steam play_sessions (install path!) ranks GW2 first; Steam '70' never leaks into
+            # Lutris '70'; corrupt lastPlayed string does not crash; hidden & inactive excluded.
             self.assertEqual(
                 [(g["title"], g["source"], g["playKey"]) for g in games],
                 [
+                    ("Guild Wars 2", "Steam", "Steam::1284210"),
                     ("Minecraft 1.21", "Minecraft", "Minecraft::prism-main"),
                     ("Hades", "Heroic", "Heroic:legendary:hades"),
                     ("Cyberpunk 2077", "GOG", "GOG:gog-direct:cyber"),
@@ -453,7 +457,6 @@ class PackageLayoutTests(unittest.TestCase):
                     ("World of Warcraft", "Battle.net", "Battle.net:proton:wow"),
                     ("Shadow of the Colossus", "PCSX2", "PCSX2:SCUS-97472:path:/roms/sotc.chd"),
                     ("Demon Souls", "RPCS3", "RPCS3::BLUS30443"),
-                    ("Guild Wars 2", "Steam", "Steam::1284210"),
                 ],
             )
 

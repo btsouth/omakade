@@ -300,6 +300,13 @@ void AskService::follow(const Game& game) {
   if (changed) emit statusChanged();
 }
 
+void AskService::forceReload() {
+  const bool before = available();
+  const auto agent = m_agent;
+  reload();
+  if (before != available() || agent != m_agent) emit statusChanged();
+}
+
 void AskService::reload() {
   const bool wasEnabled = m_enabled;
   m_enabled = AskAgent::enabledIn(m_environment.configPath);
@@ -472,6 +479,16 @@ void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackErr
   m_deadline.stop();
   const bool succeeded = reply.error.isEmpty() && !reply.answer.isEmpty() && !reply.policyViolation;
   stopProcess(!succeeded);
+  // Re-verify Ask consent before committing turns or recording history so disabling Ask
+  // while an answer is in flight can never resurrect deleted ask_history.
+  if (!AskAgent::enabledIn(m_environment.configPath)) {
+    const bool wasEnabled = m_enabled;
+    m_enabled = false;
+    reset();
+    if (wasEnabled) emit disabled();
+    emit statusChanged();
+    return;
+  }
   if (succeeded) {
     m_state = QStringLiteral("answer");
     m_text = reply.answer;

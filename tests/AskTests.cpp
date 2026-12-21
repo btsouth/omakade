@@ -890,6 +890,20 @@ void AskTests::followUpAndConversationClearing() {
   setEnabled(false);
   service.follow(g);
   QCOMPARE(disabledSpy.count(), 1);
+
+  // Disabling Ask mid-flight prevents answerRecorded from firing when the answer finishes.
+  setEnabled(true);
+  AskService midFlight(environment(QStringLiteral("linger")));
+  midFlight.follow(g);
+  QSignalSpy midRecorded(&midFlight, &AskService::answerRecorded);
+  QSignalSpy midDisabled(&midFlight, &AskService::disabled);
+  const QString mfShot = shot(midFlight, QStringLiteral("ask-20261220-120000-000013.jpg"));
+  QVERIFY(midFlight.ask(QStringLiteral("next"), mfShot));
+  setEnabled(false);
+  QTRY_VERIFY_WITH_TIMEOUT(midDisabled.count() >= 1, 5000);
+  QCOMPARE(midRecorded.count(), 0);
+  QVERIFY(midFlight.guideStatus().isEmpty());
+  QVERIFY(!QFileInfo::exists(mfShot));
 }
 
 QTEST_GUILESS_MAIN(AskTests)

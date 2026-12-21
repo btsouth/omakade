@@ -1029,18 +1029,24 @@ void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
                    "PRIMARY KEY(source, runner, app_id))"));
     QVERIFY(q.exec("INSERT INTO games VALUES('1284210', 'Guild Wars 2', 1, 0)"));
     QVERIFY(q.exec("INSERT INTO installations VALUES('1284210', '/steam', 'GW2', '', '', '', 120)"));
-    // Link Steam GW2 with a secondary Heroic member that already holds the group note so
-    // Save to Notes proves linked-group read + write consistency across all members.
+    // Link Steam GW2 with a secondary Heroic member where BOTH members already hold distinct
+    // notes so Save to Notes proves it preserves BOTH distinct notes without overwriting either.
     QVERIFY(q.exec("INSERT INTO game_link_members VALUES('grp-gw2', 'Heroic', 'legendary', 'gw2-epic', 1)"));
     QVERIFY(q.exec("INSERT INTO game_link_members VALUES('grp-gw2', 'Steam', '', '1284210', 0)"));
-    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Heroic', 'legendary', 'gw2-epic', 'Existing linked note', 50)"));
-    // Also create real Lutris & Faugus tables matching production column names (directory / executable_path).
+    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Heroic', 'legendary', 'gw2-epic', 'Primary Heroic note', 50)"));
+    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Steam', '', '1284210', 'Secondary Steam note', 60)"));
+    // Also create real Lutris, Faugus, and multi-game shared-prefix Battle.net tables matching
+    // production schemas.
     QVERIFY(q.exec("CREATE TABLE lutris_games (id TEXT PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, "
-                   "runner TEXT, directory TEXT, observed_at INTEGER NOT NULL)"));
-    QVERIFY(q.exec("INSERT INTO lutris_games VALUES('lut-42', 'lut-42', 'Lutris Test', 'wine', '/games/lutris/t', 100)"));
+                   "runner TEXT, directory TEXT, wine_prefix TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO lutris_games VALUES('lut-42', 'lut-42', 'Lutris Test', 'wine', '/games/lutris/t', '/pfx/lut', 100)"));
     QVERIFY(q.exec("CREATE TABLE faugus_games (game_id TEXT PRIMARY KEY, name TEXT NOT NULL, "
-                   "executable_path TEXT, observed_at INTEGER NOT NULL)"));
-    QVERIFY(q.exec("INSERT INTO faugus_games VALUES('faug-7', 'Faugus Test', '/games/faugus/run.exe', 100)"));
+                   "executable_path TEXT, wine_prefix TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO faugus_games VALUES('faug-7', 'Faugus Test', '/games/faugus/run.exe', '/pfx/faug', 100)"));
+    QVERIFY(q.exec("CREATE TABLE battlenet_games (game_id TEXT PRIMARY KEY, product_id TEXT NOT NULL, "
+                   "name TEXT NOT NULL, install_path TEXT, wine_prefix TEXT, runner TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO battlenet_games VALUES('bnet:wow', 'wow', 'World of Warcraft', '/bnet/wow', '/bnet/shared-pfx', 'proton', 100)"));
+    QVERIFY(q.exec("INSERT INTO battlenet_games VALUES('bnet:fenris', 'fenris', 'Diablo IV', '/bnet/d4', '/bnet/shared-pfx', 'proton', 100)"));
     QVERIFY(SessionDatabase::beginSession(db, "1284210", "Steam",
                                           QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
     db.close();
@@ -1080,6 +1086,13 @@ echo ok
                 true));
   QVERIFY(write(bin + "/omakade",
                 QString("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '%1'\n").arg(fallbackLog).toUtf8(),
+                true));
+  QVERIFY(write(bin + "/codex",
+                "#!/bin/sh\n"
+                "if [ \"$1\" = --version ]; then echo 'codex-cli 0.179.0'; exit 0; fi\n"
+                "cat >/dev/null\n"
+                "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Check the north shrine.\"}}'\n"
+                "echo '{\"type\":\"turn.completed\"}'\n",
                 true));
 
   auto env = QProcessEnvironment::systemEnvironment();
@@ -1173,7 +1186,8 @@ echo ok
   }()), 5000);
   QCOMPARE(receivedNote.count(QStringLiteral("Follow the green story star.")), 1);
 
-  // Verify database rows stored runner == "" (non-null) for Steam AND synced across linked group!
+  // Verify database rows stored runner == "" (non-null) for Steam AND preserved BOTH distinct
+  // linked-group notes (Primary Heroic note + Secondary Steam note) across both members!
   {
     QSqlDatabase db;
     QVERIFY(SessionDatabase::open(db, dbPath, "resident-steam-verify"));
@@ -1182,41 +1196,103 @@ echo ok
     QVERIFY(q.next());
     QCOMPARE(q.value(0).toString(), QStringLiteral(""));
     QVERIFY(!q.value(0).isNull());
-    QVERIFY(q.value(1).toString().contains(QStringLiteral("Existing linked note")));
+    QVERIFY(q.value(1).toString().contains(QStringLiteral("Primary Heroic note")));
+    QVERIFY(q.value(1).toString().contains(QStringLiteral("Secondary Steam note")));
     QVERIFY(q.value(1).toString().contains(QStringLiteral("Follow the green story star.")));
     QVERIFY(q.exec("SELECT note FROM game_notes WHERE source = 'Heroic' AND runner = 'legendary' AND app_id = 'gw2-epic'"));
     QVERIFY(q.next());
+    QVERIFY(q.value(0).toString().contains(QStringLiteral("Primary Heroic note")));
+    QVERIFY(q.value(0).toString().contains(QStringLiteral("Secondary Steam note")));
     QVERIFY(q.value(0).toString().contains(QStringLiteral("Follow the green story star.")));
-    // Verify InGameGuide::gameNoteFor resolves path-based Lutris and Faugus notes using real columns.
+    // Verify shared tiered resolver handles multi-game shared-prefix Battle.net unambiguously by
+    // exact ID or install_path, while refusing ambiguous prefix-only lookups.
+    const auto bnetById = InGameGuide::resolveLibraryNoteIdentity(
+        db, QStringLiteral("Battle.net"), QStringLiteral(""), QStringLiteral("bnet:wow"),
+        QStringLiteral("/bnet/wow"), QStringLiteral("/bnet/shared-pfx"));
+    QCOMPARE(bnetById.status, InGameGuide::LibraryNoteResolveResult::Status::Found);
+    QCOMPARE(bnetById.key.runner, QStringLiteral("proton"));
+    QCOMPARE(bnetById.key.appId, QStringLiteral("bnet:wow"));
+    const auto bnetByPath = InGameGuide::resolveLibraryNoteIdentity(
+        db, QStringLiteral("Battle.net"), QStringLiteral(""), QStringLiteral("/bnet/d4"),
+        QStringLiteral("/bnet/d4"), QStringLiteral("/bnet/shared-pfx"));
+    QCOMPARE(bnetByPath.status, InGameGuide::LibraryNoteResolveResult::Status::Found);
+    QCOMPARE(bnetByPath.key.appId, QStringLiteral("bnet:fenris"));
+    const auto bnetPrefixOnly = InGameGuide::resolveLibraryNoteIdentity(
+        db, QStringLiteral("Battle.net"), QStringLiteral(""), QStringLiteral("/bnet/shared-pfx"),
+        QStringLiteral("/bnet/shared-pfx"), QStringLiteral("/bnet/shared-pfx"));
+    QCOMPARE(bnetPrefixOnly.status, InGameGuide::LibraryNoteResolveResult::Status::NotFound);
+    // Verify InGameGuide::gameNoteFor resolves path-based and unique-prefix Lutris, Faugus, and Battle.net notes.
     QVERIFY(q.exec("INSERT INTO game_notes VALUES('Lutris', '', 'lut-42', 'Lutris boss tip', 100)"));
     QVERIFY(q.exec("INSERT INTO game_notes VALUES('Faugus', '', 'faug-7', 'Faugus keybind', 100)"));
+    QVERIFY(q.exec("INSERT INTO game_notes VALUES('Battle.net', 'proton', 'bnet:fenris', 'D4 build note', 100)"));
     db.close();
   }
   QSqlDatabase::removeDatabase("resident-steam-verify");
   QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Lutris"), QStringLiteral(""),
                                     QStringLiteral("/games/lutris/t"), dbPath),
            QStringLiteral("Lutris boss tip"));
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Lutris"), QStringLiteral(""),
+                                    QStringLiteral("/pfx/lut"), dbPath, QStringLiteral("/pfx/lut"),
+                                    QStringLiteral("/pfx/lut")),
+           QStringLiteral("Lutris boss tip"));
   QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Faugus"), QStringLiteral(""),
                                     QStringLiteral("/games/faugus/run.exe"), dbPath),
            QStringLiteral("Faugus keybind"));
+  QCOMPARE(InGameGuide::gameNoteFor(QStringLiteral("Battle.net"), QStringLiteral(""),
+                                    QStringLiteral("/bnet/d4"), dbPath, QStringLiteral("/bnet/d4"),
+                                    QStringLiteral("/bnet/shared-pfx")),
+           QStringLiteral("D4 build note"));
 
   {
     QSqlDatabase db;
     QVERIFY(SessionDatabase::open(db, dbPath, "resident-steam-verify-2"));
     QSqlQuery q(db);
-    // Seed ask_history for Steam (runner == "") and verify ask-clear deletes that game's rows.
+    // Seed 20 older ask_history rows for Steam (runner == "") plus 1 row for another game,
+    // then trigger a real Ask follow-up via fake codex to prove actual insert + 20-row pruning.
     QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS ask_history ("
                    "id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, "
                    "runner TEXT NOT NULL DEFAULT '', app_id TEXT NOT NULL, "
                    "title TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, "
                    "answer TEXT NOT NULL, mode TEXT NOT NULL, created_at INTEGER NOT NULL)"));
-    QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
-                   "VALUES('Steam', '', '1284210', 'Guild Wars 2', 'What now?', 'Go north.', 'next', 100)"));
+    for (int i = 1; i <= 20; ++i) {
+      q.prepare("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                "VALUES('Steam', '', '1284210', 'Guild Wars 2', ?, ?, 'next', ?)");
+      q.addBindValue(QStringLiteral("Old Q%1").arg(i));
+      q.addBindValue(QStringLiteral("Old A%1").arg(i));
+      q.addBindValue(100 + i);
+      QVERIFY(q.exec());
+    }
     QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
                    "VALUES('Steam', '', '999999', 'Other Game', 'Hi?', 'Hello.', 'next', 100)"));
     db.close();
   }
   QSqlDatabase::removeDatabase("resident-steam-verify-2");
+
+  // Trigger a real follow-up answer and verify insert + 20-row rolling cap + newest answer present.
+  sendGuide(QStringLiteral("ask"), QJsonObject{{"mode", "followup"}, {"question", "Where is the shrine?"}});
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    int gw2Count = 0;
+    bool hasNewAnswer = false;
+    bool hasOldest = true;
+    {
+      QSqlDatabase db;
+      if (SessionDatabase::open(db, dbPath, "resident-ask-insert-check")) {
+        QSqlQuery q(db);
+        if (q.exec("SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'") && q.next()) {
+          gw2Count = q.value(0).toInt();
+        }
+        if (q.exec("SELECT 1 FROM ask_history WHERE answer = 'Check the north shrine.' LIMIT 1") && q.next()) {
+          hasNewAnswer = true;
+        }
+        if (q.exec("SELECT COUNT(*) FROM ask_history WHERE question = 'Old Q1'") && q.next()) {
+          hasOldest = q.value(0).toInt() > 0;
+        }
+        db.close();
+      }
+    }
+    QSqlDatabase::removeDatabase("resident-ask-insert-check");
+    return hasNewAnswer && gw2Count == 20 && !hasOldest;
+  }()), 5000);
 
   sendGuide(QStringLiteral("ask-clear"), {});
   QTRY_VERIFY_WITH_TIMEOUT(([&] {
@@ -1235,10 +1311,11 @@ echo ok
     return count == 0;
   }()), 5000);
 
-  // Turning Ask off purges all remaining ask_history rows (including other games).
+  // Turning Ask off via config + ask-disabled IPC purges all remaining ask_history rows.
   sendGuide(QStringLiteral("closed"), {});
   QVERIFY(write(config + "/omakade/config.toml", "ask = false\n"));
-  sendControl({{"action", "publish"}, {"context", QJsonObject{{"gameModeParked", false}}}});
+  QCOMPARE(sendControl({{"action", "ask-disabled"}}).value("result").toString(),
+           QStringLiteral("handled"));
   QTRY_VERIFY_WITH_TIMEOUT(([&] {
     int total = -1;
     {

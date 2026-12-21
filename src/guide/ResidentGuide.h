@@ -91,6 +91,7 @@ private:
   // The game is the focused window, so it is in view even while Game Mode is parked.
   bool m_gameFocused = false;
   QJsonObject command(const QJsonObject& command);
+  void enqueueAskHistoryPurge();
   void fallback();
   // Runs the omakade command line in the desktop session, outside this service.
   void launch(const QString& argument);

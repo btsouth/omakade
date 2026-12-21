@@ -22,6 +22,7 @@ class GameModeSession;
 class GameLauncher;
 class HyprlandGameModeCompositor;
 class PlaySessionStore;
+class QSqlDatabase;
 class UnifiedGameModel;
 
 class InGameGuide final : public QObject {
@@ -76,6 +77,24 @@ public:
   void setAsk(const QJsonObject& status);
   // A short message on the open card, such as a clip's result. Nothing when it is closed.
   void notice(const QString& title, const QString& detail = {}) { if (m_opened) toast(title, detail); }
+  struct LibraryNoteKey {
+    QString source;
+    QString runner;
+    QString appId;
+  };
+  struct LibraryNoteResolveResult {
+    enum class Status { Found, NotFound, StorageError };
+    Status status = Status::NotFound;
+    LibraryNoteKey key;
+  };
+  // Shared tiered identity resolver (exact ID -> unique install/ROM path -> unique Wine prefix)
+  // used by both the Guide Notes reader and Save to Notes writer so they always agree.
+  static LibraryNoteResolveResult resolveLibraryNoteIdentity(QSqlDatabase& db,
+                                                             const QString& source,
+                                                             const QString& runner,
+                                                             const QString& appId,
+                                                             const QString& sessionPath = {},
+                                                             const QString& winePrefix = {});
 signals:
   void changed();
   // The shell could not show the guide. The game is already resumed and the pads released.
@@ -145,7 +164,8 @@ private:
   QString m_achievementDatabase;
   static AchievementSnapshot achievementSnapshot(const QString& appId, const QString& path);
   static QString gameNoteFor(const QString& source, const QString& runner, const QString& appId,
-                             const QString& path);
+                             const QString& path, const QString& sessionPath = {},
+                             const QString& winePrefix = {});
   static QJsonArray achievementItems(const QString& appId, const QString& path);
   GameModeWindow gameWindow(const QVariantMap& session) const;
   int m_testPadWriter = -1;

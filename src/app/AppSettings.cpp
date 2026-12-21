@@ -1,8 +1,10 @@
 #include "app/AppSettings.h"
 #include "ask/AskAgent.h"
+#include "guide/GuideClient.h"
 #include "guide/GuidePlugin.h"
 
 #include <QCoreApplication>
+#include <QtConcurrent>
 #include "launch/GamingTools.h"
 
 #include "highlights/HighlightSettings.h"
@@ -1178,28 +1180,49 @@ void AppSettings::setAsk(bool value) {
   m_ask = value;
   save();
   if (!m_ask) {
-    // Purge saved Ask history immediately even if omakade-sessiond is stopped.
+    // Notify any running daemon immediately so in-flight Ask requests cancel and serialize
+    // their purge through m_askHistoryPool.
+    GuideClient::request({{"action", "ask-disabled"}}, this);
+    // Also purge off the GUI thread so turning Ask off works even when omakade-sessiond is
+    // stopped without stalling Settings on SQLite busy timeouts.
     const QString dbPath = SessionDatabase::defaultDatabasePath();
     if (QFileInfo::exists(dbPath)) {
-      const QString conn = QStringLiteral("omakade-ask-disable-purge-") +
-                           QUuid::createUuid().toString(QUuid::WithoutBraces);
-      const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
-      {
-        QSqlDatabase db;
-        if (SessionDatabase::open(db, dbPath, conn)) {
+      (void)QtConcurrent::run([dbPath] {
+        const QString conn = QStringLiteral("omakade-ask-disable-purge-") +
+                             QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto cleanup = qScopeGuard([conn] { QSqlDatabase::removeDatabase(conn); });
+        {
+          QSqlDatabase db;
+          if (!SessionDatabase::open(db, dbPath, conn)) {
+            qWarning("Ask: could not open library database to purge Ask history");
+            return;
+          }
           QSqlQuery q(db);
-          if (q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-            QSqlQuery check(db);
-            if (check.exec(QStringLiteral(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'")) &&
-                check.next()) {
-              q.exec(QStringLiteral("DELETE FROM ask_history"));
-            }
-            q.exec(QStringLiteral("COMMIT"));
+          if (!q.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+            qWarning("Ask: could not begin transaction to purge Ask history");
+            db.close();
+            return;
+          }
+          QSqlQuery check(db);
+          if (!check.exec(QStringLiteral(
+                  "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ask_history'"))) {
+            q.exec(QStringLiteral("ROLLBACK"));
+            db.close();
+            return;
+          }
+          if (check.next() && !q.exec(QStringLiteral("DELETE FROM ask_history"))) {
+            qWarning("Ask: failed to delete ask_history rows on disable");
+            q.exec(QStringLiteral("ROLLBACK"));
+            db.close();
+            return;
+          }
+          if (!q.exec(QStringLiteral("COMMIT"))) {
+            qWarning("Ask: failed to commit ask_history purge on disable");
+            q.exec(QStringLiteral("ROLLBACK"));
           }
           db.close();
         }
-      }
+      });
     }
   }
   emit askChanged();

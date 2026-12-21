@@ -70,6 +70,8 @@ public:
 
   [[nodiscard]] QString shotFolder() const;
   [[nodiscard]] bool isEnabled() const { return m_enabled; }
+  [[nodiscard]] QString configPath() const { return m_environment.configPath; }
+  void forceReload();
   void follow(const Game& game);
   bool ask(const QString& mode, const QString& image = {}, const QString& question = {});
   void clearConversation();

@@ -392,10 +392,333 @@ QJsonArray InGameGuide::achievementItems(const QString& appId, const QString& pa
   return achievementSnapshot(appId, path).items;
 }
 
+namespace {
+QString nonNullNoteText(const QString& value) {
+  return value.isNull() ? QStringLiteral("") : value;
+}
+
+bool noteTableHasColumn(QSqlDatabase& db, const QString& table, const QString& column) {
+  QSqlQuery q(db);
+  if (!q.exec(QStringLiteral("PRAGMA table_info(\"%1\")").arg(table))) return false;
+  while (q.next()) {
+    if (q.value(1).toString() == column) return true;
+  }
+  return false;
+}
+} // namespace
+
+InGameGuide::LibraryNoteResolveResult InGameGuide::resolveLibraryNoteIdentity(
+    QSqlDatabase& db, const QString& rawSource, const QString& rawRunner, const QString& rawAppId,
+    const QString& rawSessionPath, const QString& rawWinePrefix) {
+  const QString source = nonNullNoteText(rawSource.trimmed());
+  const QString runner = nonNullNoteText(rawRunner.trimmed());
+  const QString appId = nonNullNoteText(rawAppId.trimmed());
+  const QString path = nonNullNoteText(rawSessionPath.trimmed());
+  const QString prefix = nonNullNoteText(rawWinePrefix.trimmed());
+  const QString pathCandidate = !path.isEmpty() ? path : appId;
+  const QString prefixCandidate = !prefix.isEmpty() ? prefix : pathCandidate;
+
+  const auto found = [](const QString& s, const QString& r, const QString& a) {
+    return LibraryNoteResolveResult{LibraryNoteResolveResult::Status::Found,
+                                    {nonNullNoteText(s), nonNullNoteText(r), nonNullNoteText(a)}};
+  };
+  const auto storageErr = []() {
+    return LibraryNoteResolveResult{LibraryNoteResolveResult::Status::StorageError, {}};
+  };
+  const auto notFound = []() {
+    return LibraryNoteResolveResult{LibraryNoteResolveResult::Status::NotFound, {}};
+  };
+
+  if (source.isEmpty() || (appId.isEmpty() && path.isEmpty() && prefix.isEmpty())) {
+    return notFound();
+  }
+
+  QSet<QString> tables;
+  {
+    QSqlQuery tq(db);
+    if (!tq.exec(QStringLiteral("SELECT name FROM sqlite_master WHERE type='table'"))) {
+      return storageErr();
+    }
+    while (tq.next()) tables.insert(tq.value(0).toString());
+  }
+
+  // Runs a single-tier query returning (runner, appId). Returns StorageError on SQL error,
+  // Found only when exactly one row matches, NotFound when zero or ambiguous (>1).
+  const auto queryUnique = [&](const QString& sql, const QVariantList& binds,
+                               const QString& outSource) -> LibraryNoteResolveResult {
+    QSqlQuery q(db);
+    q.prepare(sql);
+    for (const QVariant& b : binds) q.addBindValue(b);
+    if (!q.exec()) return storageErr();
+    if (!q.next()) return notFound();
+    const QString r = nonNullNoteText(q.value(0).toString());
+    const QString a = nonNullNoteText(q.value(1).toString());
+    if (q.next() || a.isEmpty()) return notFound();
+    return found(outSource, r, a);
+  };
+
+  // Tiered resolver: Tier 1 exact ID -> Tier 2 unique install/ROM path -> Tier 3 unique prefix.
+  if (source == QLatin1String("Steam")) {
+    if (!tables.contains(QStringLiteral("games"))) return notFound();
+    if (!appId.isEmpty()) {
+      const auto res = queryUnique(QStringLiteral("SELECT '', app_id FROM games WHERE app_id = ? LIMIT 2"),
+                                   {appId}, source);
+      if (res.status != LibraryNoteResolveResult::Status::NotFound) return res;
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("Heroic") || source == QLatin1String("GOG")) {
+    if (!tables.contains(QStringLiteral("heroic_games"))) return notFound();
+    const auto resolveHeroic = [&](const QString& sql, const QVariantList& binds) {
+      auto res = queryUnique(sql, binds, source);
+      if (res.status == LibraryNoteResolveResult::Status::Found) {
+        res.key.source = res.key.runner == QLatin1String("gog-direct")
+                             ? QStringLiteral("GOG")
+                             : QStringLiteral("Heroic");
+      }
+      return res;
+    };
+    // Tier 1: exact (runner, app_id), or unique app_id when runner is absent.
+    if (!runner.isEmpty() && !appId.isEmpty()) {
+      const auto r1 = resolveHeroic(
+          QStringLiteral("SELECT runner, app_id FROM heroic_games WHERE runner = ? AND app_id = ? LIMIT 2"),
+          {runner, appId});
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+    } else if (!appId.isEmpty()) {
+      const auto r1 = resolveHeroic(
+          QStringLiteral("SELECT runner, app_id FROM heroic_games WHERE app_id = ? AND observed_at > 0 LIMIT 2"),
+          {appId});
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+    }
+    // Tier 2: unique directory match.
+    if (!pathCandidate.isEmpty()) {
+      const auto r2 = resolveHeroic(
+          QStringLiteral("SELECT runner, app_id FROM heroic_games WHERE directory = ? AND observed_at > 0 LIMIT 2"),
+          {pathCandidate});
+      if (r2.status != LibraryNoteResolveResult::Status::NotFound) return r2;
+    }
+    // Tier 3: unique Wine prefix fallback.
+    if (!prefixCandidate.isEmpty() &&
+        noteTableHasColumn(db, QStringLiteral("heroic_games"), QStringLiteral("wine_prefix"))) {
+      return resolveHeroic(
+          QStringLiteral("SELECT runner, app_id FROM heroic_games WHERE wine_prefix = ? AND observed_at > 0 LIMIT 2"),
+          {prefixCandidate});
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("Lutris")) {
+    if (!tables.contains(QStringLiteral("lutris_games"))) return notFound();
+    if (!appId.isEmpty()) {
+      const auto r1 = queryUnique(
+          QStringLiteral("SELECT '', id FROM lutris_games WHERE id = ? AND observed_at > 0 LIMIT 2"),
+          {appId}, source);
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+    }
+    if (!pathCandidate.isEmpty()) {
+      const auto r2 = queryUnique(
+          QStringLiteral("SELECT '', id FROM lutris_games WHERE directory = ? AND observed_at > 0 LIMIT 2"),
+          {pathCandidate}, source);
+      if (r2.status != LibraryNoteResolveResult::Status::NotFound) return r2;
+    }
+    if (!prefixCandidate.isEmpty() &&
+        noteTableHasColumn(db, QStringLiteral("lutris_games"), QStringLiteral("wine_prefix"))) {
+      return queryUnique(
+          QStringLiteral("SELECT '', id FROM lutris_games WHERE wine_prefix = ? AND observed_at > 0 LIMIT 2"),
+          {prefixCandidate}, source);
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("Battle.net")) {
+    if (!tables.contains(QStringLiteral("battlenet_games"))) return notFound();
+    if (!appId.isEmpty()) {
+      const auto r1 = queryUnique(
+          QStringLiteral("SELECT COALESCE(runner, ''), game_id FROM battlenet_games "
+                         "WHERE game_id = ? AND observed_at > 0 LIMIT 2"),
+          {appId}, source);
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+    }
+    if (!pathCandidate.isEmpty()) {
+      const auto r2 = queryUnique(
+          QStringLiteral("SELECT COALESCE(runner, ''), game_id FROM battlenet_games "
+                         "WHERE install_path = ? AND observed_at > 0 LIMIT 2"),
+          {pathCandidate}, source);
+      if (r2.status != LibraryNoteResolveResult::Status::NotFound) return r2;
+    }
+    if (!prefixCandidate.isEmpty() &&
+        noteTableHasColumn(db, QStringLiteral("battlenet_games"), QStringLiteral("wine_prefix"))) {
+      return queryUnique(
+          QStringLiteral("SELECT COALESCE(runner, ''), game_id FROM battlenet_games "
+                         "WHERE wine_prefix = ? AND observed_at > 0 LIMIT 2"),
+          {prefixCandidate}, source);
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("Faugus")) {
+    if (!tables.contains(QStringLiteral("faugus_games"))) return notFound();
+    if (!appId.isEmpty()) {
+      const auto r1 = queryUnique(
+          QStringLiteral("SELECT '', game_id FROM faugus_games WHERE game_id = ? AND observed_at > 0 LIMIT 2"),
+          {appId}, source);
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+    }
+    if (!pathCandidate.isEmpty()) {
+      const auto r2 = queryUnique(
+          QStringLiteral("SELECT '', game_id FROM faugus_games WHERE executable_path = ? AND observed_at > 0 LIMIT 2"),
+          {pathCandidate}, source);
+      if (r2.status != LibraryNoteResolveResult::Status::NotFound) return r2;
+    }
+    if (!prefixCandidate.isEmpty() &&
+        noteTableHasColumn(db, QStringLiteral("faugus_games"), QStringLiteral("wine_prefix"))) {
+      return queryUnique(
+          QStringLiteral("SELECT '', game_id FROM faugus_games WHERE wine_prefix = ? AND observed_at > 0 LIMIT 2"),
+          {prefixCandidate}, source);
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("PCSX2")) {
+    if (!tables.contains(QStringLiteral("pcsx2_games"))) return notFound();
+    const QString discPath =
+        appId.startsWith(QStringLiteral("path:")) ? appId.mid(5) : pathCandidate;
+    if (!discPath.isEmpty()) {
+      const auto r1 = queryUnique(
+          QStringLiteral("SELECT COALESCE(serial, ''), 'path:' || path FROM pcsx2_games "
+                         "WHERE path = ? AND observed_at > 0 LIMIT 2"),
+          {discPath}, source);
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+    }
+    if (!appId.isEmpty()) {
+      return queryUnique(
+          QStringLiteral("SELECT COALESCE(serial, ''), 'path:' || path FROM pcsx2_games "
+                         "WHERE game_id = ? AND observed_at > 0 LIMIT 2"),
+          {appId}, source);
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("RPCS3")) {
+    if (!tables.contains(QStringLiteral("rpcs3_games"))) return notFound();
+    if (!appId.isEmpty()) {
+      const auto r1 = queryUnique(
+          QStringLiteral("SELECT '', COALESCE(NULLIF(title_id, ''), game_id) FROM rpcs3_games "
+                         "WHERE title_id = ? AND observed_at > 0 LIMIT 2"),
+          {appId}, source);
+      if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+      const auto r2 = queryUnique(
+          QStringLiteral("SELECT '', COALESCE(NULLIF(title_id, ''), game_id) FROM rpcs3_games "
+                         "WHERE game_id = ? AND observed_at > 0 LIMIT 2"),
+          {appId}, source);
+      if (r2.status != LibraryNoteResolveResult::Status::NotFound) return r2;
+    }
+    if (!pathCandidate.isEmpty()) {
+      return queryUnique(
+          QStringLiteral("SELECT '', COALESCE(NULLIF(title_id, ''), game_id) FROM rpcs3_games "
+                         "WHERE path = ? AND observed_at > 0 LIMIT 2"),
+          {pathCandidate}, source);
+    }
+    return notFound();
+  }
+
+  if (source == QLatin1String("Manual")) {
+    if (!tables.contains(QStringLiteral("manual_games")) || appId.isEmpty()) return notFound();
+    return queryUnique(QStringLiteral("SELECT '', id FROM manual_games WHERE id = ? AND active = 1 LIMIT 2"),
+                       {appId}, source);
+  }
+
+  struct GenericTableSpec {
+    QString table;
+    bool hasFlatpakRunner;
+    QString pathColumn;
+  };
+  static const QHash<QString, GenericTableSpec> kTableForSource{
+      {QStringLiteral("RetroArch"), {QStringLiteral("retroarch_games"), false, QStringLiteral("content_path")}},
+      {QStringLiteral("Xodus Nexus"), {QStringLiteral("xodus_games"), false, QStringLiteral("install_path")}},
+      {QStringLiteral("Dolphin"), {QStringLiteral("dolphin_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("Ryujinx"), {QStringLiteral("ryujinx_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("shadPS4"), {QStringLiteral("shadps4_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("melonDS"), {QStringLiteral("melonds_games"), true, QStringLiteral("path")}},
+      {QStringLiteral("PPSSPP"), {QStringLiteral("ppsspp_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Cemu"), {QStringLiteral("cemu_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Xenia"), {QStringLiteral("xenia_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Lichii"), {QStringLiteral("lichii_games"), false, QStringLiteral("path")}},
+      {QStringLiteral("Epic Games"), {QStringLiteral("epic_games"), false, {}}},
+      {QStringLiteral("Minecraft"), {QStringLiteral("minecraft_games"), false, {}}},
+      {QStringLiteral("GeForce NOW"), {QStringLiteral("geforcenow_games"), false, {}}},
+      {QStringLiteral("Xbox Cloud Gaming"), {QStringLiteral("xboxcloud_games"), false, {}}},
+      {QStringLiteral("Bottles"), {QStringLiteral("bottles_games"), false, {}}},
+      {QStringLiteral("Itch.io"), {QStringLiteral("itch_games"), false, {}}},
+      {QStringLiteral("ScummVM"), {QStringLiteral("scummvm_games"), false, {}}},
+      {QStringLiteral("Game Vibes"), {QStringLiteral("game_vibes_games"), false, {}}},
+      {QStringLiteral("Ports"), {QStringLiteral("native_port_games"), false, {}}},
+      {QStringLiteral("Kyty"), {QStringLiteral("kyty_games"), false, {}}},
+  };
+  const auto it = kTableForSource.constFind(source);
+  if (it == kTableForSource.constEnd() || !tables.contains(it.value().table)) return notFound();
+  const auto& spec = it.value();
+  const QString runnerExpr =
+      spec.hasFlatpakRunner ? QStringLiteral("COALESCE(flatpak_app_id, '')") : QStringLiteral("''");
+  // Tier 1: exact game_id match.
+  if (!appId.isEmpty()) {
+    const auto r1 = queryUnique(
+        QStringLiteral("SELECT %1, game_id FROM \"%2\" WHERE game_id = ? AND observed_at > 0 LIMIT 2")
+            .arg(runnerExpr, spec.table),
+        {appId}, source);
+    if (r1.status != LibraryNoteResolveResult::Status::NotFound) return r1;
+  }
+  // Tier 2: unique ROM / install path match for emulators and Xodus.
+  if (!spec.pathColumn.isEmpty() && !pathCandidate.isEmpty() &&
+      noteTableHasColumn(db, spec.table, spec.pathColumn)) {
+    const auto r2 = queryUnique(
+        QStringLiteral("SELECT %1, game_id FROM \"%2\" WHERE \"%3\" = ? AND observed_at > 0 LIMIT 2")
+            .arg(runnerExpr, spec.table, spec.pathColumn),
+        {pathCandidate}, source);
+    if (r2.status != LibraryNoteResolveResult::Status::NotFound) return r2;
+  }
+  // Dolphin sessions may carry disc_id when launched outside Omakade.
+  if (source == QLatin1String("Dolphin") && !appId.isEmpty() &&
+      noteTableHasColumn(db, spec.table, QStringLiteral("disc_id"))) {
+    const auto r3 = queryUnique(
+        QStringLiteral("SELECT %1, game_id FROM \"%2\" WHERE disc_id = ? AND observed_at > 0 LIMIT 2")
+            .arg(runnerExpr, spec.table),
+        {appId}, source);
+    if (r3.status != LibraryNoteResolveResult::Status::NotFound) return r3;
+  }
+  // LauncherGameModel tables store path/directory inside JSON `record`; match exact path if needed.
+  if (spec.pathColumn.isEmpty() && !pathCandidate.isEmpty() &&
+      noteTableHasColumn(db, spec.table, QStringLiteral("record"))) {
+    QSqlQuery q(db);
+    if (!q.exec(QStringLiteral("SELECT game_id, record FROM \"%1\" WHERE observed_at > 0")
+                    .arg(spec.table))) {
+      return storageErr();
+    }
+    QString matchedId;
+    while (q.next()) {
+      const QJsonObject rec = QJsonDocument::fromJson(q.value(1).toByteArray()).object();
+      const QString recPath = rec.value(QStringLiteral("path")).toString();
+      const QString recDir = rec.value(QStringLiteral("directory")).toString();
+      if ((!recPath.isEmpty() && recPath == pathCandidate) ||
+          (!recDir.isEmpty() && recDir == pathCandidate)) {
+        if (!matchedId.isEmpty()) return notFound();
+        matchedId = nonNullNoteText(q.value(0).toString());
+      }
+    }
+    if (!matchedId.isEmpty()) return found(source, QStringLiteral(""), matchedId);
+  }
+  return notFound();
+}
+
 QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
-                                 const QString& appId, const QString& path) {
-  if (source.isEmpty() || appId.isEmpty() || path.isEmpty() || !QFileInfo::exists(path)) return {};
-  const QString normRunner = runner.isNull() ? QStringLiteral("") : runner;
+                                 const QString& appId, const QString& path,
+                                 const QString& sessionPath, const QString& winePrefix) {
+  if (source.isEmpty() || (appId.isEmpty() && sessionPath.isEmpty() && winePrefix.isEmpty()) ||
+      path.isEmpty() || !QFileInfo::exists(path)) {
+    return {};
+  }
+  const QString normRunner = nonNullNoteText(runner);
   const auto connection = QStringLiteral("omakade-guide-note-") + QUuid::createUuid().toString();
   const auto cleanup = qScopeGuard([connection] { QSqlDatabase::removeDatabase(connection); });
   {
@@ -407,6 +730,21 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
     if (!database.isOpen() && !database.open()) return {};
 
     const auto lookupDirect = [&](const QString& s, const QString& r, const QString& a) -> QString {
+      if (s.isEmpty() || a.isEmpty()) return {};
+      // Check linked group members primary-first (matching UnifiedGameModel & Save to Notes),
+      // falling back to the single installation's row.
+      QSqlQuery grp(database);
+      grp.prepare(QStringLiteral(
+          "SELECT gn.note FROM game_link_members m1 "
+          "JOIN game_link_members m2 ON m1.group_id = m2.group_id "
+          "JOIN game_notes gn ON gn.source = m2.source AND gn.runner = m2.runner AND gn.app_id = m2.app_id "
+          "WHERE m1.source = ? AND m1.runner = ? AND m1.app_id = ? AND gn.note != '' "
+          "ORDER BY m2.is_primary DESC, m2.source, m2.runner, m2.app_id LIMIT 1"));
+      grp.addBindValue(s);
+      grp.addBindValue(r);
+      grp.addBindValue(a);
+      if (grp.exec() && grp.next()) return grp.value(0).toString();
+
       QSqlQuery query(database);
       query.prepare(QStringLiteral(
           "SELECT note FROM game_notes WHERE source = ? AND runner = ? AND app_id = ? AND note != '' LIMIT 1"));
@@ -424,91 +762,21 @@ QString InGameGuide::gameNoteFor(const QString& source, const QString& runner,
           if (!query.next()) return first;
         }
       }
-      // Also check linked installations in game_link_members so a note saved on a linked
-      // primary/secondary installation is visible here too.
-      QSqlQuery grp(database);
-      grp.prepare(QStringLiteral(
-          "SELECT gn.note FROM game_link_members m1 "
-          "JOIN game_link_members m2 ON m1.group_id = m2.group_id "
-          "JOIN game_notes gn ON gn.source = m2.source AND gn.runner = m2.runner AND gn.app_id = m2.app_id "
-          "WHERE m1.source = ? AND m1.runner = ? AND m1.app_id = ? AND gn.note != '' "
-          "ORDER BY m2.is_primary DESC LIMIT 1"));
-      grp.addBindValue(s);
-      grp.addBindValue(r);
-      grp.addBindValue(a);
-      if (grp.exec() && grp.next()) return grp.value(0).toString();
       return {};
     };
 
-    if (const QString direct = lookupDirect(source, normRunner, appId); !direct.isEmpty()) {
-      return direct;
-    }
-
-    // Fallback for path-based sessions (e.g. Battle.net, Lutris, Faugus, PCSX2, RPCS3, Heroic)
-    // where the session key is an install directory or disc path rather than the library row id.
-    QSet<QString> tables;
-    {
-      QSqlQuery tq(database);
-      if (tq.exec(QStringLiteral("SELECT name FROM sqlite_master WHERE type='table'"))) {
-        while (tq.next()) tables.insert(tq.value(0).toString());
+    // Resolve through the same shared tiered resolver Save to Notes uses first, then fall back to
+    // the raw key for synthetic test fixtures that populate game_notes directly without catalog rows.
+    const auto resolved = resolveLibraryNoteIdentity(database, source, normRunner, appId,
+                                                     sessionPath, winePrefix);
+    if (resolved.status == LibraryNoteResolveResult::Status::Found) {
+      if (const QString n = lookupDirect(resolved.key.source, resolved.key.runner, resolved.key.appId);
+          !n.isEmpty()) {
+        return n;
       }
     }
-    const auto resolveSingle = [&](const QString& table, const QString& sql,
-                                   const QVariantList& binds) -> QPair<QString, QString> {
-      if (!tables.contains(table)) return {};
-      QSqlQuery q(database);
-      q.prepare(sql);
-      for (const QVariant& b : binds) q.addBindValue(b);
-      if (!q.exec() || !q.next()) return {};
-      const QString r = q.value(0).toString();
-      const QString a = q.value(1).toString();
-      if (q.next()) return {};
-      return {r.isNull() ? QStringLiteral("") : r, a};
-    };
-
-    QPair<QString, QString> mapped;
-    QString mappedSource = source;
-    if ((source == QLatin1String("Heroic") || source == QLatin1String("GOG")) &&
-        tables.contains(QStringLiteral("heroic_games"))) {
-      mapped = resolveSingle(QStringLiteral("heroic_games"),
-                             QStringLiteral("SELECT runner, app_id FROM heroic_games "
-                                            "WHERE directory = ? AND observed_at > 0 LIMIT 2"),
-                             {appId});
-      if (!mapped.second.isEmpty() && mapped.first == QLatin1String("gog-direct")) {
-        mappedSource = QStringLiteral("GOG");
-      }
-    } else if (source == QLatin1String("Lutris")) {
-      mapped = resolveSingle(QStringLiteral("lutris_games"),
-                             QStringLiteral("SELECT '', id FROM lutris_games "
-                                            "WHERE directory = ? AND observed_at > 0 LIMIT 2"),
-                             {appId});
-    } else if (source == QLatin1String("Faugus")) {
-      mapped = resolveSingle(QStringLiteral("faugus_games"),
-                             QStringLiteral("SELECT '', game_id FROM faugus_games "
-                                            "WHERE executable_path = ? AND observed_at > 0 LIMIT 2"),
-                             {appId});
-    } else if (source == QLatin1String("Battle.net")) {
-      mapped = resolveSingle(QStringLiteral("battlenet_games"),
-                             QStringLiteral("SELECT COALESCE(runner, ''), game_id FROM battlenet_games "
-                                            "WHERE install_path = ? AND observed_at > 0 LIMIT 2"),
-                             {appId});
-    } else if (source == QLatin1String("PCSX2")) {
-      const QString discPath = appId.startsWith(QStringLiteral("path:")) ? appId.mid(5) : appId;
-      mapped = resolveSingle(QStringLiteral("pcsx2_games"),
-                             QStringLiteral("SELECT COALESCE(serial, ''), 'path:' || path FROM pcsx2_games "
-                                            "WHERE path = ? AND observed_at > 0 LIMIT 2"),
-                             {discPath});
-    } else if (source == QLatin1String("RPCS3")) {
-      mapped = resolveSingle(QStringLiteral("rpcs3_games"),
-                             QStringLiteral("SELECT '', COALESCE(NULLIF(title_id, ''), game_id) FROM rpcs3_games "
-                                            "WHERE path = ? AND observed_at > 0 LIMIT 2"),
-                             {appId});
-    }
-    if (!mapped.second.isEmpty()) {
-      return lookupDirect(mappedSource, mapped.first, mapped.second);
-    }
+    return lookupDirect(source, normRunner, appId);
   }
-  return {};
 }
 
 // Where the running game's achievements are cached: Steam by app ID, RetroAchievements by
@@ -545,7 +813,10 @@ void InGameGuide::cacheAchievements() {
   const auto noteAppId = m_metadata.value("appId").toString().isEmpty()
                              ? m_session.value("path").toString()
                              : m_metadata.value("appId").toString();
-  const auto noteKey = source + QChar::Null + runner + QChar::Null + noteAppId;
+  const auto sessionPath = m_session.value("path").toString();
+  const auto winePrefix = m_session.value("winePrefix").toString();
+  const auto noteKey = source + QChar::Null + runner + QChar::Null + noteAppId + QChar::Null +
+                       sessionPath + QChar::Null + winePrefix;
   const auto stamp = achievementDatabaseStamp(m_achievementDatabase);
   if (id == m_achievementKey && noteKey == m_noteKey && stamp == m_achievementStamp) return;
   const bool gameChanged = id != m_achievementKey || noteKey != m_noteKey;
@@ -558,7 +829,7 @@ void InGameGuide::cacheAchievements() {
     m_achievementsUnlocked = 0;
     m_note.clear();
   }
-  if (id.isEmpty() && noteAppId.isEmpty()) return;
+  if (id.isEmpty() && noteAppId.isEmpty() && sessionPath.isEmpty() && winePrefix.isEmpty()) return;
   struct GuideDbSnap {
     AchievementSnapshot achievements;
     QString note;
@@ -575,9 +846,11 @@ void InGameGuide::cacheAchievements() {
     }
     watcher->deleteLater();
   });
-  watcher->setFuture(QtConcurrent::run([id, source, runner, noteAppId, path = m_achievementDatabase] {
-    return GuideDbSnap{achievementSnapshot(id, path), gameNoteFor(source, runner, noteAppId, path)};
-  }));
+  watcher->setFuture(
+      QtConcurrent::run([id, source, runner, noteAppId, sessionPath, winePrefix, path = m_achievementDatabase] {
+        return GuideDbSnap{achievementSnapshot(id, path),
+                           gameNoteFor(source, runner, noteAppId, path, sessionPath, winePrefix)};
+      }));
 }
 
 // The game's window: by its process, or for Steam games by the steam_app_<id> class.
