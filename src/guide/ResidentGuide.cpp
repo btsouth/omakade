@@ -402,10 +402,24 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
         } else if (source == QLatin1String("Heroic") && !id.isEmpty()) {
           // When Heroic hands off a launch to an already-running instance and the stub exits,
           // the recorder matches by install directory without app_id or runner. Resolve the
-          // unique installed heroic_games record so notes and metadata keep exact identity.
+          // unique active installed heroic_games record (ignoring retired, uninstalled, and
+          // gog-direct entries) so notes and metadata keep exact identity.
+          bool hasInstalled = false;
+          QSqlQuery pragma(database);
+          if (pragma.exec(QStringLiteral("PRAGMA table_info(heroic_games)"))) {
+            while (pragma.next()) {
+              if (pragma.value(1).toString() == QLatin1String("installed")) {
+                hasInstalled = true;
+                break;
+              }
+            }
+          }
           QSqlQuery hq(database);
-          hq.prepare("SELECT app_id, runner, name FROM heroic_games "
-                     "WHERE (app_id = ? AND (? = '' OR runner = ?)) OR directory = ? LIMIT 2");
+          hq.prepare(QStringLiteral(
+                         "SELECT app_id, runner, name FROM heroic_games "
+                         "WHERE observed_at > 0 %1 AND runner <> 'gog-direct' "
+                         "AND ((app_id = ? AND (? = '' OR runner = ?)) OR directory = ?) LIMIT 2")
+                         .arg(hasInstalled ? QStringLiteral("AND installed = 1") : QString{}));
           hq.addBindValue(id);
           hq.addBindValue(runner);
           hq.addBindValue(runner);
@@ -810,44 +824,58 @@ void ResidentGuide::refresh() {
         if (m_guide.hasGame()) m_refresh.start(); else m_refresh.stop();
         emit snapshotReady();
         if (m_refreshPending) { m_refreshPending = false; m_debounce.start(); }
-        // This is the only provisioning path. Never mutate a plugin directory mid-game.
-        const auto pluginPaths = GuidePlugin::defaultPaths(
-            QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
-            QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation),
-            QCoreApplication::applicationDirPath());
-        const bool hasMarker = QFileInfo::exists(pluginPaths.markerPath);
-        if (hasMarker && !GuidePlugin::usable(pluginPaths)) {
-          // User explicitly disabled the plugin; stop polling.
-          m_provisioned = true;
-        }
-        const bool canRetry = hasMarker || m_provisionRetry->pendingBarStrip
-                                  ? (m_provisionRetry->reloadAttempts < 3)
-                                  : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3);
-        const bool provision = !m_provisioned && !m_provisioning && canRetry && result.session.isEmpty() &&
-                               !m_environment.value("HYPRLAND_INSTANCE_SIGNATURE").isEmpty();
-        if (provision) {
-          m_provisioning = true;
-          GuidePlugin::ensureAsync(pluginPaths, this, [this, pluginPaths](bool ok) {
-              m_provisioned = ok;
-              const bool marked = QFileInfo::exists(pluginPaths.markerPath);
-              const bool userDisabled = marked && !GuidePlugin::usable(pluginPaths);
-              const bool stillCanRetry = marked || m_provisionRetry->pendingBarStrip
-                                             ? (m_provisionRetry->reloadAttempts < 3)
-                                             : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3);
-              if (ok || userDisabled || !stillCanRetry) {
-                if (userDisabled) m_provisioned = true;
-                m_provisioning = false;
-              } else {
-                const int delayMs = m_provisionRetry->lastLocked ? 30000 : 5000;
-                QTimer::singleShot(delayMs, this, [this] { m_provisioning = false; refresh(); });
-              }
-            }, m_provisionRetry, m_environment, [environment = m_environment, published = m_published,
-                liveSessions = m_liveSessions,
-                generation = m_desktopGeneration, observed = m_desktopGeneration->load()] {
-              // A new GUI publication or window event invalidates the captured sessions.
-              const auto live = liveSessions ? liveSessions->entries() : QVector<LiveSessions::Entry>{};
-              return calmDesktop(environment, published, live) && generation->load() == observed;
-            });
+        // This is the only provisioning path. Never mutate a plugin directory mid-game, and
+        // never read shared retry state while a worker is already active.
+        if (!m_provisioned && !m_provisioning && result.session.isEmpty() &&
+            !m_environment.value("HYPRLAND_INSTANCE_SIGNATURE").isEmpty()) {
+          const auto pluginPaths = GuidePlugin::defaultPaths(
+              QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
+              QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation),
+              QCoreApplication::applicationDirPath());
+          const bool hasMarker = QFileInfo::exists(pluginPaths.markerPath);
+          const bool canRetry =
+              m_provisionRetry->pendingBarStrip
+                  ? (m_provisionRetry->barStripAttempts < 3)
+                  : (hasMarker ? (m_provisionRetry->reloadAttempts < 3)
+                               : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3));
+          if (canRetry) {
+            m_provisioning = true;
+            GuidePlugin::ensureAsync(pluginPaths, this, [this, pluginPaths](bool ok) {
+                m_provisioned = ok;
+                const bool marked = QFileInfo::exists(pluginPaths.markerPath);
+                bool explicitlyDisabled = false;
+                if (marked &&
+                    QFileInfo::exists(pluginPaths.pluginsDir + QLatin1Char('/') + GuidePlugin::kId +
+                                      QStringLiteral("/manifest.json")) &&
+                    !GuidePlugin::usable(pluginPaths)) {
+                  QFile cfg(pluginPaths.shellConfig);
+                  QJsonParseError err;
+                  if (cfg.open(QIODevice::ReadOnly) &&
+                      QJsonDocument::fromJson(cfg.readAll(), &err).isObject() &&
+                      err.error == QJsonParseError::NoError) {
+                    explicitlyDisabled = true;
+                  }
+                }
+                const bool stillCanRetry =
+                    m_provisionRetry->pendingBarStrip
+                        ? (m_provisionRetry->barStripAttempts < 3)
+                        : (marked ? (m_provisionRetry->reloadAttempts < 3)
+                                  : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3));
+                if (ok || explicitlyDisabled || !stillCanRetry) {
+                  if (explicitlyDisabled) m_provisioned = true;
+                  m_provisioning = false;
+                } else {
+                  const int delayMs = m_provisionRetry->lastLocked ? 30000 : 5000;
+                  QTimer::singleShot(delayMs, this, [this] { m_provisioning = false; refresh(); });
+                }
+              }, m_provisionRetry, m_environment, [environment = m_environment, published = m_published,
+                  liveSessions = m_liveSessions,
+                  generation = m_desktopGeneration, observed = m_desktopGeneration->load()] {
+                // A new GUI publication or window event invalidates the captured sessions.
+                const auto live = liveSessions ? liveSessions->entries() : QVector<LiveSessions::Entry>{};
+                return calmDesktop(environment, published, live) && generation->load() == observed;
+              });
+          }
         }
       });
       const auto live = m_liveSessions ? m_liveSessions->entries() : QVector<LiveSessions::Entry>{};

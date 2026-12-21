@@ -513,6 +513,7 @@ void AskTests::refusesEmptyOrSymlinkRuntimeDir() {
     auto env = environment();
     env.folder = realRoot;
     AskService service(env);
+    service.follow(game());
     QVERIFY(QFileInfo::exists(unrelatedPhoto));
     QVERIFY(!QFileInfo::exists(staleCapture));
     QVERIFY(!service.ask(QStringLiteral("next"), unrelatedPhoto));

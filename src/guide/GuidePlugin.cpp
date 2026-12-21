@@ -69,17 +69,10 @@ RestartResult restartShell(const Paths& paths, const QProcessEnvironment& enviro
   QProcess process;
   process.setProcessEnvironment(environment);
   process.start(program, {});
-  // omarchy-restart-shell enforces its own internal deadlines (up to 30+30+30+5s teardown +
-  // 60s readiness + 2s notifications = 157s worst-case). Never kill the wrapper mid-teardown
-  // before it can launch the replacement shell; wait 180s for it to finish cleanly.
-  if (!process.waitForFinished(180000)) {
-    const QSet<qint64> afterPids = runningQuickshellPids();
-    if (!afterPids.isEmpty() && afterPids != beforePids &&
-        shellReply(paths, {"shell", "ping"}, environment) == "ok") {
-      return RestartResult::Succeeded;
-    }
-    return RestartResult::Failed;
-  }
+  // omarchy-restart-shell enforces its own internal deadlines on teardown, relaunch, and
+  // notification recovery. Wait until it exits rather than letting QProcess's destructor send
+  // SIGKILL between teardown and relaunch (always invoked off the main thread via ensureAsync).
+  process.waitForFinished(-1);
   if (process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
     return RestartResult::Succeeded;
   }
@@ -311,13 +304,16 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     // and bar removal is confirmed, so a slow write or failed backup never leaves the opt-in
     // bar widget enabled by accident.
     if (state->pendingBarStrip) {
-      if (QFileInfo::exists(paths.shellConfig)) {
-        for (int wait = 0; wait < 20 && !usable(paths); ++wait) QThread::msleep(50);
-        if (!usable(paths)) return false;
-        if (barWidgetEnabled(paths) && !setBarWidgetEnabled(paths, false)) {
-          qWarning("Guide: could not keep bar widget opt-in after enabling %s", kId);
-          return false;
-        }
+      if (state->barStripAttempts >= 3) return false;
+      for (int wait = 0; wait < 20 && !usable(paths); ++wait) QThread::msleep(50);
+      if (!usable(paths)) {
+        ++state->barStripAttempts;
+        return false;
+      }
+      if (barWidgetEnabled(paths) && !setBarWidgetEnabled(paths, false)) {
+        qWarning("Guide: could not keep bar widget opt-in after enabling %s", kId);
+        ++state->barStripAttempts;
+        return false;
       }
       state->pendingBarStrip = false;
     }

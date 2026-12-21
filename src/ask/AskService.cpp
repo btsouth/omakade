@@ -478,10 +478,6 @@ void AskService::reset() {
 void AskService::dropImage() {
   m_shotTtl.stop();
   removeOwnedAskCaptures(m_environment.folder, shotFolder());
-  if (!m_image.isEmpty()) {
-    const QString valid = acceptedImage(m_image);
-    if (!valid.isEmpty()) QFile::remove(valid);
-  }
   m_image.clear();
 }
 

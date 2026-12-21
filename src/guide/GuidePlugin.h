@@ -35,12 +35,14 @@ bool setBarWidgetEnabled(const Paths& paths, bool enabled);
 
 // Links the packaged plugin when nothing occupies its folder (a user's own copy or link is
 // never replaced) and enables it once. Without Omarchy's shell running it enables nothing
-// and tries again on the next launch. Blocks for at most a few seconds. Returns usable().
+// and tries again on the next launch. May wait for a shell restart when plugin files changed;
+// call ensureAsync() from UI or resident threads. Returns true once enabled and reloaded.
 struct RetryState {
   bool rescanned = false;
   bool pendingBarStrip = false;
   bool lastLocked = false;
   int attempts = 0;
+  int barStripAttempts = 0;
   int reloadAttempts = 0;
 };
 bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry = {},

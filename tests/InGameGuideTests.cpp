@@ -1533,18 +1533,15 @@ void InGameGuideTests::barWidgetShellLayoutOptIn() {
   QVERIFY(GuidePlugin::usable(autoEnable.paths));
   QVERIFY(!GuidePlugin::barWidgetEnabled(autoEnable.paths));
 
-  // If shell.json lands after enablePlugin returns "ok" (delayed async write), pendingBarStrip
-  // stays set and strips bar.layout on the next retry before marking provisioned.
+  // If shell.json does not exist yet when enablePlugin returns "ok" (delayed fresh-install write),
+  // pendingBarStrip stays set, strips bar.layout once shell.json lands, and bounds retries if it
+  // never appears.
   PluginFixture delayedEnable;
   delayedEnable.fakeShell("ok", false);
-  {
-    QFile f(delayedEnable.paths.shellConfig);
-    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    f.write(R"({"plugins":[],"bar":{"layout":{"right":[{"id":"clock"}]}}})");
-  }
   auto delayedRetry = std::make_shared<GuidePlugin::RetryState>();
   QVERIFY(!GuidePlugin::ensure(delayedEnable.paths, delayedRetry));
   QVERIFY(delayedRetry->pendingBarStrip);
+  QCOMPARE(delayedRetry->barStripAttempts, 1);
   QVERIFY(!QFileInfo::exists(delayedEnable.paths.markerPath));
   {
     QFile f(delayedEnable.paths.shellConfig);
@@ -1556,6 +1553,12 @@ void InGameGuideTests::barWidgetShellLayoutOptIn() {
   QVERIFY(GuidePlugin::usable(delayedEnable.paths));
   QVERIFY(!GuidePlugin::barWidgetEnabled(delayedEnable.paths));
   QVERIFY(QFileInfo::exists(delayedEnable.paths.markerPath));
+
+  PluginFixture neverWrites;
+  neverWrites.fakeShell("ok", false);
+  auto neverRetry = std::make_shared<GuidePlugin::RetryState>();
+  for (int i = 0; i < 5; ++i) QVERIFY(!GuidePlugin::ensure(neverWrites.paths, neverRetry));
+  QCOMPARE(neverRetry->barStripAttempts, 3);
 }
 
 void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {

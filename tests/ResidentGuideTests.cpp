@@ -535,7 +535,16 @@ void ResidentGuideTests::failedProvisionRetries() {
   QFile::remove(fixture.config + "/omarchy/shell.json");
   const auto log = fixture.root.filePath("ensure.log"), ready = fixture.root.filePath("shell-ready");
   QVERIFY(writeTestFile(fixture.bin + "/hyprctl", "#!/bin/sh\n[ \"$2\" = activewindow ] && echo '{}' || echo '[]'\n", true));
-  QVERIFY(writeTestFile(fixture.bin + "/omarchy-shell", "#!/bin/sh\n[ -f '" + ready.toUtf8() + "' ] && { echo ok; exit 0; }\necho failed >> '" + log.toUtf8() + "'\nexit 1\n", true));
+  QVERIFY(writeTestFile(
+      fixture.bin + "/omarchy-shell",
+      "#!/bin/sh\n"
+      "if [ -f '" + ready.toUtf8() + "' ]; then\n"
+      "  [ \"$2\" = enablePlugin ] && echo '{\"plugins\":[{\"id\":\"omakade.guide\"}]}' > '" +
+          fixture.config.toUtf8() + "/omarchy/shell.json'\n"
+      "  echo ok; exit 0\n"
+      "fi\n"
+      "echo failed >> '" + log.toUtf8() + "'\nexit 1\n",
+      true));
   QProcess daemon; daemon.setProcessEnvironment(fixture.environment); daemon.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
   QVERIFY(daemon.waitForStarted()); const auto cleanup = qScopeGuard([&] { daemon.kill(); daemon.waitForFinished(); });
   // The marker is written only once the shell has decided to fail the first attempt.
@@ -808,10 +817,23 @@ void ResidentGuideTests::resolvesHeroicDirectoryHandoffAndRetroArchIds() {
         "CREATE TABLE heroic_games (game_key TEXT PRIMARY KEY, app_id TEXT NOT NULL, "
         "runner TEXT NOT NULL, name TEXT NOT NULL, directory TEXT, cover_path TEXT, "
         "hero_path TEXT, flatpak INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, "
-        "hidden INTEGER NOT NULL DEFAULT 0, observed_at INTEGER NOT NULL)"));
+        "hidden INTEGER NOT NULL DEFAULT 0, installed INTEGER NOT NULL DEFAULT 1, "
+        "observed_at INTEGER NOT NULL)"));
+    // Active installed Legendary game plus retired, uninstalled, and gog-direct entries at the
+    // same directory: the guide must ignore the inactive/direct-GOG rows and resolve the unique
+    // active Heroic record.
     QVERIFY(q.exec(
         "INSERT INTO heroic_games VALUES('legendary:hades-epic', 'hades-epic', 'legendary', "
-        "'Hades', '/games/heroic/hades', '', '', 0, 0, 0, 100)"));
+        "'Hades', '/games/heroic/hades', '', '', 0, 0, 0, 1, 100)"));
+    QVERIFY(q.exec(
+        "INSERT INTO heroic_games VALUES('sideload:old-hades', 'old-hades', 'sideload', "
+        "'Hades Old', '/games/heroic/hades', '', '', 0, 0, 0, 1, 0)"));
+    QVERIFY(q.exec(
+        "INSERT INTO heroic_games VALUES('gog:uninstalled-hades', 'hades-gog', 'gog', "
+        "'Hades Uninstalled', '/games/heroic/hades', '', '', 0, 0, 0, 0, 100)"));
+    QVERIFY(q.exec(
+        "INSERT INTO heroic_games VALUES('gog-direct:direct-hades', 'hades-direct', 'gog-direct', "
+        "'Hades Direct', '/games/heroic/hades', '', '', 0, 0, 0, 1, 100)"));
     QVERIFY(q.exec(
         "CREATE TABLE game_notes (source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, "
         "note TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source, runner, app_id))"));
