@@ -71,7 +71,8 @@ private:
   AskService::Environment environment(const QString& mode = QStringLiteral("answer")) const;
   void setAgent(const QString& id) const;
   void setEnabled(bool on) const;
-  QString shot(const AskService& service, const QString& name = QStringLiteral("shot.jpg")) const;
+  QString shot(const AskService& service,
+               const QString& name = QStringLiteral("ask-20261220-120000-000001.jpg")) const;
   QString log() const { return m_root->filePath(QStringLiteral("log")); }
   static AskService::Game game(qint64 pid = 100) {
     return {pid, 7, QStringLiteral("Ratchet & Clank"), QStringLiteral("PS4")};
@@ -454,7 +455,7 @@ void AskTests::refusesEmptyOrSymlinkRuntimeDir() {
     // startup or reset cleanup to delete unrelated files, even when Ask is disabled.
     const QString victimDir = m_root->filePath(QStringLiteral("victim-photos"));
     const QString sentinelTxt = victimDir + QStringLiteral("/important.txt");
-    const QString sentinelJpg = victimDir + QStringLiteral("/vacation.jpg");
+    const QString sentinelJpg = victimDir + QStringLiteral("/ask-20261220-120000-999999.jpg");
     write(sentinelTxt, QByteArrayLiteral("do not delete"));
     write(sentinelJpg, QByteArrayLiteral("\xff\xd8 vacation photo"));
 
@@ -475,6 +476,47 @@ void AskTests::refusesEmptyOrSymlinkRuntimeDir() {
     QVERIFY(QFileInfo::exists(sentinelTxt));
     QVERIFY(QFileInfo::exists(sentinelJpg));
     setEnabled(true);
+  }
+  {
+    // A symlinked parent directory ($XDG_RUNTIME_DIR/omakade -> victim) containing real
+    // ask/shots directories must also fail closed and leave every file untouched.
+    const QString victimParent = m_root->filePath(QStringLiteral("victim-parent"));
+    const QString victimAskShot =
+        victimParent + QStringLiteral("/ask/shots/ask-20261220-120000-888888.jpg");
+    const QString victimPhoto = victimParent + QStringLiteral("/ask/shots/vacation.jpg");
+    write(victimAskShot, QByteArrayLiteral("\xff\xd8 keep ask name"));
+    write(victimPhoto, QByteArrayLiteral("\xff\xd8 keep photo"));
+
+    const QString linkedParent = m_root->filePath(QStringLiteral("linked-omakade"));
+    QCOMPARE(::symlink(victimParent.toUtf8().constData(), linkedParent.toUtf8().constData()), 0);
+
+    setEnabled(false);
+    auto env = environment();
+    env.folder = linkedParent + QStringLiteral("/ask");
+    {
+      AskService service(env);
+      service.follow(game());
+      QVERIFY(service.guideStatus().isEmpty());
+    }
+    QVERIFY(QFileInfo::exists(victimAskShot));
+    QVERIFY(QFileInfo::exists(victimPhoto));
+    setEnabled(true);
+  }
+  {
+    // Even inside a real shots directory, cleanup deletes only generated ask-*.jpg captures and
+    // leaves unrelated JPEGs untouched.
+    const QString realRoot = m_root->filePath(QStringLiteral("real-runtime/ask"));
+    const QString unrelatedPhoto = realRoot + QStringLiteral("/shots/vacation.jpg");
+    const QString staleCapture = realRoot + QStringLiteral("/shots/ask-20261220-120000-777777.jpg");
+    write(unrelatedPhoto, QByteArrayLiteral("\xff\xd8 vacation"));
+    write(staleCapture, QByteArrayLiteral("\xff\xd8 stale"));
+    auto env = environment();
+    env.folder = realRoot;
+    AskService service(env);
+    QVERIFY(QFileInfo::exists(unrelatedPhoto));
+    QVERIFY(!QFileInfo::exists(staleCapture));
+    QVERIFY(!service.ask(QStringLiteral("next"), unrelatedPhoto));
+    QVERIFY(QFileInfo::exists(unrelatedPhoto));
   }
 }
 
@@ -554,8 +596,8 @@ void AskTests::takesOnlyItsOwnPictures() {
 void AskTests::oneQuestionAtATime() {
   AskService service(environment(QStringLiteral("hang")));
   service.follow(game());
-  const auto first = shot(service, QStringLiteral("a.jpg"));
-  const auto second = shot(service, QStringLiteral("b.jpg"));
+  const auto first = shot(service, QStringLiteral("ask-20261220-120000-000001.jpg"));
+  const auto second = shot(service, QStringLiteral("ask-20261220-120000-000002.jpg"));
   QVERIFY(service.ask(QStringLiteral("next"), first));
   QVERIFY(!service.ask(QStringLiteral("next"), second));
   QVERIFY(!QFileInfo::exists(second));
@@ -640,7 +682,7 @@ void AskTests::anotherGameStartsOver() {
   QVERIFY(service.ask(QStringLiteral("next"), picture));
   QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
                QStringLiteral("answer"));
-  const auto unsent = shot(service, QStringLiteral("unsent.jpg"));
+  const auto unsent = shot(service, QStringLiteral("ask-20261220-120000-000003.jpg"));
   service.follow(game(200));
   QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
            QStringLiteral("ready"));
@@ -656,7 +698,7 @@ void AskTests::anotherGameStartsOver() {
   romA.title = QStringLiteral("Chrono Trigger");
   romA.recentAchievements = {QStringLiteral("Millennial Fair")};
   service.follow(romA);
-  const auto romAShot = shot(service, QStringLiteral("rom-a.jpg"));
+  const auto romAShot = shot(service, QStringLiteral("ask-20261220-120000-000004.jpg"));
   QVERIFY(service.ask(QStringLiteral("next"), romAShot));
   QTRY_COMPARE(service.guideStatus().value(QStringLiteral("state")).toString(),
                QStringLiteral("answer"));
@@ -726,7 +768,7 @@ void AskTests::turningOffStopsTheQuestion() {
   ttlEnv.shotTtlMs = 150;
   AskService ttlService(ttlEnv);
   ttlService.follow(game());
-  const QString ttlShot = shot(ttlService, QStringLiteral("ttl.jpg"));
+  const QString ttlShot = shot(ttlService, QStringLiteral("ask-20261220-120000-000005.jpg"));
   QVERIFY(ttlService.ask(QStringLiteral("next"), ttlShot));
   QTRY_COMPARE(ttlService.guideStatus().value(QStringLiteral("state")).toString(),
                QStringLiteral("answer"));

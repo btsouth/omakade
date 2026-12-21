@@ -885,8 +885,10 @@ Item {
         root.notice("Could not capture game window", "Switch back to the game window before asking")
         return
       }
-      var longest = Math.max(screen.width, screen.height)
-      var targetScale = longest > 1600 ? (1600 / longest) : 1
+      // Pass scale 1 and let guide-files.py cap the longest verified game-window dimension at
+      // 1600px so windowed games on large monitors keep crisp resolution while 4K/portrait
+      // captures never exceed 1600px.
+      var targetScale = 1
       var askToken = root.backend ? String(root.backend.token || "") : ""
       capture.askShot(root.outputName, targetScale, folder, winAddr, winPid, function(ok, shotPath) {
         if (root.captureKind === "") root.capturing = false

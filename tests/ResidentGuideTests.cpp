@@ -38,6 +38,7 @@ private slots:
   void gameLaunchCancelsRescan();
   void parkedGameOutOfViewKeepsResume();
   void prefixSessionFindsXodusGame();
+  void resolvesHeroicDirectoryHandoffAndRetroArchIds();
 };
 
 void ResidentGuideTests::residentOwnsShortcutWithoutGui() {
@@ -767,6 +768,162 @@ void ResidentGuideTests::prefixSessionFindsXodusGame() {
   const auto self = ResidentGuide::readWindowProcess(QCoreApplication::applicationPid());
   QVERIFY(self.has_value()); QVERIFY(self->procStart > 0); QVERIFY(!self->program.isEmpty());
   QVERIFY(!ResidentGuide::readWindowProcess(1).has_value());
+}
+
+void ResidentGuideTests::resolvesHeroicDirectoryHandoffAndRetroArchIds() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  const auto bin = root.path() + "/bin", runtime = root.path() + "/runtime",
+             config = root.path() + "/config", data = root.path() + "/data";
+  for (const auto& path : {bin, runtime, config + "/omarchy/plugins/omakade.guide",
+                           config + "/omakade", data + "/omakade"})
+    QVERIFY(QDir().mkpath(path));
+  ::chmod(QFile::encodeName(runtime).constData(), 0700);
+  const auto write = [](const QString& path, const QByteArray& contents, bool executable = false) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    if (file.write(contents) != contents.size()) return false;
+    file.close();
+    return !executable || QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  };
+  QVERIFY(write(config + "/omarchy/plugins/omakade.guide/manifest.json", "{}"));
+  QVERIFY(write(config + "/omarchy/shell.json", R"({"plugins":[{"id":"omakade.guide"}]})"));
+  // Distinct game process (no launcher PID match): simulates Heroic handoff where sessiond
+  // matches the game solely by its installation directory.
+  QProcess game;
+  game.start("sleep", {"30"});
+  QVERIFY(game.waitForStarted());
+  const auto cleanupGame = qScopeGuard([&] { game.kill(); game.waitForFinished(); });
+  QFile stat(QStringLiteral("/proc/%1/stat").arg(game.processId()));
+  QVERIFY(stat.open(QIODevice::ReadOnly));
+  const auto raw = stat.readAll();
+  const auto start = raw.mid(raw.lastIndexOf(')') + 2).simplified().split(' ')[19].toLongLong();
+
+  const auto databasePath = data + "/omakade/library.sqlite3";
+  {
+    QSqlDatabase database;
+    QVERIFY(SessionDatabase::open(database, databasePath, "resident-heroic-handoff"));
+    QSqlQuery q(database);
+    QVERIFY(q.exec(
+        "CREATE TABLE heroic_games (game_key TEXT PRIMARY KEY, app_id TEXT NOT NULL, "
+        "runner TEXT NOT NULL, name TEXT NOT NULL, directory TEXT, cover_path TEXT, "
+        "hero_path TEXT, flatpak INTEGER NOT NULL DEFAULT 0, favorite INTEGER NOT NULL DEFAULT 0, "
+        "hidden INTEGER NOT NULL DEFAULT 0, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec(
+        "INSERT INTO heroic_games VALUES('legendary:hades-epic', 'hades-epic', 'legendary', "
+        "'Hades', '/games/heroic/hades', '', '', 0, 0, 0, 100)"));
+    QVERIFY(q.exec(
+        "CREATE TABLE game_notes (source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, "
+        "note TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(source, runner, app_id))"));
+    QVERIFY(q.exec(
+        "INSERT INTO game_notes VALUES('Heroic', 'legendary', 'hades-epic', 'Use Athena dash', 100)"));
+    QVERIFY(q.exec(
+        "INSERT INTO game_notes VALUES('Heroic', 'gog', 'hades-epic', 'Wrong GOG note', 200)"));
+    QVERIFY(SessionDatabase::beginSession(database, "/games/heroic/hades", "Heroic",
+                                          QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
+    database.close();
+  }
+  QSqlDatabase::removeDatabase("resident-heroic-handoff");
+
+  const auto active = QJsonDocument(QJsonObject{{"pid", game.processId()}, {"address", "0x555"}, {"fullscreen", 1}})
+                          .toJson(QJsonDocument::Compact);
+  const auto clients = QJsonDocument(QJsonArray{QJsonObject{{"pid", game.processId()}, {"address", "0x555"}, {"monitor", 0}}})
+                           .toJson(QJsonDocument::Compact);
+  const auto summonFile = root.path() + "/summon.json";
+  QVERIFY(write(bin + "/systemctl",
+                "#!/bin/sh\n[ \"$2\" = show-environment ] || exit 1\n"
+                "echo HYPRLAND_INSTANCE_SIGNATURE=heroic-test\n"
+                "echo WAYLAND_DISPLAY=wayland-test\n",
+                true));
+  QVERIFY(write(bin + "/hyprctl",
+                "#!/bin/sh\n[ \"$HYPRLAND_INSTANCE_SIGNATURE\" = heroic-test ] || exit 1\n"
+                "if [ \"$1\" = eval ]; then echo ok; exit; fi\n"
+                "case \"$2\" in\n"
+                "activewindow) echo '" + active + "';;\n"
+                "clients) echo '" + clients + "';;\n"
+                "monitors) echo '[{\"id\":0,\"name\":\"TEST-1\"}]';;\n"
+                "esac\n",
+                true));
+  QVERIFY(write(bin + "/omarchy-shell",
+                QString(R"(#!/bin/sh
+if [ "$2" = summon ]; then
+  printf '%s\n' "$4" > '%1.tmp' && mv '%1.tmp' '%1'
+fi
+echo ok
+)").arg(summonFile).toUtf8(),
+                true));
+
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("HYPRLAND_INSTANCE_SIGNATURE");
+  env.remove("WAYLAND_DISPLAY");
+  env.insert("PATH", bin + ':' + env.value("PATH"));
+  env.insert("XDG_RUNTIME_DIR", runtime);
+  env.insert("TMPDIR", runtime);
+  env.insert("XDG_CONFIG_HOME", config);
+  env.insert("XDG_DATA_HOME", data);
+  env.insert("XDG_STATE_HOME", root.path() + "/state");
+  env.insert("XDG_CACHE_HOME", root.path() + "/cache");
+
+  QVERIFY(QDir().mkpath(runtime + "/hypr/heroic-test"));
+  QVERIFY(write(runtime + "/hypr/heroic-test/hyprland.lock", QByteArray::number(::getpid()) + "\nwayland-test\n"));
+  QVERIFY(write(runtime + "/wayland-test", ""));
+  QLocalServer events;
+  QVERIFY(events.listen(runtime + "/hypr/heroic-test/.socket2.sock"));
+
+  QProcess daemon;
+  daemon.setProcessEnvironment(env);
+  daemon.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
+  QVERIFY(daemon.waitForStarted());
+  const auto cleanupDaemon = qScopeGuard([&] { daemon.kill(); daemon.waitForFinished(); });
+
+  const QString controlSock = runtime + QStringLiteral("/omakade-guide-control-%1").arg(::getuid());
+  const auto sendControl = [&](const QJsonObject& cmd) -> QJsonObject {
+    QLocalSocket s;
+    s.connectToServer(controlSock);
+    if (!s.waitForConnected(200)) return {};
+    s.write(QJsonDocument(cmd).toJson(QJsonDocument::Compact) + '\n');
+    s.flush();
+    if (!s.waitForReadyRead(1000)) return {};
+    return QJsonDocument::fromJson(s.readAll().split('\n').first()).object();
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+  QCOMPARE(sendControl({{"action", "toggle"}}).value("result").toString(), QStringLiteral("handled"));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
+
+  QFile sf(summonFile);
+  QVERIFY(sf.open(QIODevice::ReadOnly));
+  const QJsonObject summoned = QJsonDocument::fromJson(sf.readAll()).object();
+  // Personal note must NOT appear on CLI summon argv.
+  QVERIFY(!summoned.value("data").toObject().value("game").toObject().contains("note"));
+  QCOMPARE(summoned.value("data").toObject().value("game").toObject().value("title").toString(),
+           QStringLiteral("Hades"));
+
+  // Connecting to the authenticated guide socket and sending "opened" delivers the exact
+  // runner-scoped personal note ("Use Athena dash", never the GOG runner's note).
+  const QJsonObject backend = summoned.value("backend").toObject();
+  QLocalSocket guideSock;
+  guideSock.connectToServer(backend.value("socket").toString());
+  QVERIFY(guideSock.waitForConnected(2000));
+  guideSock.write(QJsonDocument(QJsonObject{
+      {"version", GuidePayload::kVersion},
+      {"token", backend.value("token").toString()},
+      {"action", "opened"}}).toJson(QJsonDocument::Compact) + '\n');
+  guideSock.flush();
+
+  QString receivedNote;
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    if (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(100)) {
+      for (const QByteArray& line : guideSock.readAll().split('\n')) {
+        if (line.trimmed().isEmpty()) continue;
+        const QJsonObject msg = QJsonDocument::fromJson(line).object();
+        const QString n = msg.value("payload").toObject().value("data").toObject()
+                              .value("game").toObject().value("note").toString();
+        if (!n.isEmpty()) receivedNote = n;
+      }
+    }
+    return !receivedNote.isEmpty();
+  }()), 5000);
+  QCOMPARE(receivedNote, QStringLiteral("Use Athena dash"));
 }
 
 #include "ResidentGuideTests.moc"

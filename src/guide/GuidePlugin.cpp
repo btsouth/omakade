@@ -69,12 +69,10 @@ RestartResult restartShell(const Paths& paths, const QProcessEnvironment& enviro
   QProcess process;
   process.setProcessEnvironment(environment);
   process.start(program, {});
-  // omarchy-restart-shell budgets up to 30s teardown + 60s readiness on heavy bars.
-  if (!process.waitForFinished(75000)) {
-    process.kill();
-    process.waitForFinished(100);
-    // Even if the wrapper timed out waiting on notification bus registration, check if the
-    // shell itself demonstrably restarted and answers ping.
+  // omarchy-restart-shell enforces its own internal deadlines (up to 30+30+30+5s teardown +
+  // 60s readiness + 2s notifications = 157s worst-case). Never kill the wrapper mid-teardown
+  // before it can launch the replacement shell; wait 180s for it to finish cleanly.
+  if (!process.waitForFinished(180000)) {
     const QSet<qint64> afterPids = runningQuickshellPids();
     if (!afterPids.isEmpty() && afterPids != beforePids &&
         shellReply(paths, {"shell", "ping"}, environment) == "ok") {
@@ -258,6 +256,7 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
     QSaveFile loaded(loadedPath);
     if (loaded.open(QIODevice::WriteOnly) && loaded.write(current + '\n') > 0) loaded.commit();
   };
+  state->lastLocked = false;
   const auto reloadIfChanged = [&]() -> bool {
     QFile loaded(loadedPath);
     const QByteArray recorded = loaded.open(QIODevice::ReadOnly) ? loaded.readAll().trimmed() : QByteArray{};
@@ -270,10 +269,11 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
       recordLoaded();
       return true;
     }
-    if (result == RestartResult::Failed) {
-      ++state->reloadAttempts;
+    if (result == RestartResult::RefusedLocked) {
+      state->lastLocked = true;
+      return false;
     }
-    // RefusedLocked leaves reloadAttempts unchanged so unlock can retry cleanly.
+    ++state->reloadAttempts;
     return false;
   };
   if (QFileInfo::exists(paths.markerPath)) {
@@ -283,7 +283,7 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
 
   // Enabled once. After that, `omarchy plugin disable omakade.guide` stays disabled.
   const bool wasUsable = usable(paths);
-  bool enabled = wasUsable;
+  bool enabled = wasUsable || state->pendingBarStrip;
   if (!enabled) {
     if (state->attempts >= 3) return false;
     // An unreachable shell is safe to retry: nothing has been reloaded.
@@ -303,17 +303,23 @@ bool ensure(const Paths& paths, const std::shared_ptr<RetryState>& retry,
       if (reply != QLatin1String("unknown") && reply != QLatin1String("ok")) break;
       enabled = reply == QLatin1String("ok");
     }
+    if (enabled) state->pendingBarStrip = true;
   }
   if (enabled) {
     // Omarchy's enablePlugin writes shell.json asynchronously and automatically places dual
-    // overlay+bar-widget plugins into bar.layout. Poll briefly for shell.json to land, then
-    // keep the bar widget strictly opt-in while keeping the overlay active in plugins[].
-    if (!wasUsable) {
-      for (int wait = 0; wait < 10 && !usable(paths); ++wait) QThread::msleep(50);
-      if (barWidgetEnabled(paths) && !setBarWidgetEnabled(paths, false)) {
-        qWarning("Guide: could not keep bar widget opt-in after enabling %s", kId);
-        return false;
+    // overlay+bar-widget plugins into bar.layout. Hold pendingBarStrip until shell.json lands
+    // and bar removal is confirmed, so a slow write or failed backup never leaves the opt-in
+    // bar widget enabled by accident.
+    if (state->pendingBarStrip) {
+      if (QFileInfo::exists(paths.shellConfig)) {
+        for (int wait = 0; wait < 20 && !usable(paths); ++wait) QThread::msleep(50);
+        if (!usable(paths)) return false;
+        if (barWidgetEnabled(paths) && !setBarWidgetEnabled(paths, false)) {
+          qWarning("Guide: could not keep bar widget opt-in after enabling %s", kId);
+          return false;
+        }
       }
+      state->pendingBarStrip = false;
     }
     QDir().mkpath(QFileInfo(paths.markerPath).absolutePath());
     QFile marker(paths.markerPath);

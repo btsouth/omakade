@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 #include <csignal>
@@ -27,20 +28,59 @@ bool isOwnedPrivateDir(const QString& path) {
          info.ownerId() == static_cast<uint>(::geteuid());
 }
 
-bool ensurePrivateDir(const QString& path) {
-  if (path.isEmpty()) return false;
+// Verify that every existing component from parent -> folder -> shots is a real, user-owned
+// directory (never a symlink) and that canonical paths match the expected hierarchy.
+bool validDirectoryHierarchy(const QString& rootFolder, bool requireExists) {
+  if (rootFolder.isEmpty()) return false;
+  const QString cleanRoot = QDir::cleanPath(rootFolder);
+  const QFileInfo rootInfo(cleanRoot);
+  const QString parentPath = rootInfo.absolutePath();
+  if (parentPath.isEmpty() || parentPath == cleanRoot) return false;
+  const QFileInfo parentInfo(parentPath);
+  if (parentInfo.isSymLink()) return false;
+  if (parentInfo.exists()) {
+    if (!parentInfo.isDir() || parentInfo.ownerId() != static_cast<uint>(::geteuid())) return false;
+  } else if (requireExists) {
+    return false;
+  }
+  // Check one ancestor higher as well (e.g. $XDG_RUNTIME_DIR) if it is a symlink.
+  const QFileInfo grandParentInfo(parentInfo.absolutePath());
+  if (grandParentInfo.isSymLink()) return false;
+
+  if (rootInfo.isSymLink()) return false;
+  if (rootInfo.exists()) {
+    if (!rootInfo.isDir() || rootInfo.ownerId() != static_cast<uint>(::geteuid())) return false;
+    const QString canonParent = parentInfo.canonicalFilePath();
+    const QString canonRoot = rootInfo.canonicalFilePath();
+    if (canonParent.isEmpty() || canonRoot != canonParent + QLatin1Char('/') + rootInfo.fileName()) {
+      return false;
+    }
+  } else if (requireExists) {
+    return false;
+  }
+  return true;
+}
+
+bool ensurePrivateDir(const QString& path, const QString& rootFolder) {
+  if (path.isEmpty() || !validDirectoryHierarchy(rootFolder, false)) return false;
   const QFileInfo info(path);
   if (info.isSymLink()) return false;
   if (!PrivateStorage::makeDirectory(path)) return false;
-  return isOwnedPrivateDir(path);
+  return isOwnedPrivateDir(path) && validDirectoryHierarchy(rootFolder, true);
 }
 
 bool validShotDirectoryChain(const QString& rootFolder, const QString& shotsDir) {
-  if (!isOwnedPrivateDir(rootFolder) || !isOwnedPrivateDir(shotsDir)) return false;
+  if (!validDirectoryHierarchy(rootFolder, true) || !isOwnedPrivateDir(shotsDir)) return false;
   const QString canonRoot = QFileInfo(rootFolder).canonicalFilePath();
   const QString canonShots = QFileInfo(shotsDir).canonicalFilePath();
   return !canonRoot.isEmpty() && !canonShots.isEmpty() &&
          canonShots == canonRoot + QStringLiteral("/shots");
+}
+
+bool isGeneratedAskCaptureName(const QString& fileName) {
+  static const QRegularExpression pattern(
+      QStringLiteral("^ask-[0-9]{8}-[0-9]{6}-[0-9]+\\.jpg$"));
+  return pattern.match(fileName).hasMatch();
 }
 
 void removeOwnedAskCaptures(const QString& rootFolder, const QString& shotsDir,
@@ -51,7 +91,7 @@ void removeOwnedAskCaptures(const QString& rootFolder, const QString& shotsDir,
   const auto entries = QDir(canonShots).entryInfoList(QDir::Files | QDir::NoSymLinks);
   for (const auto& entry : entries) {
     if (entry.isSymLink() || !entry.isFile() || entry.ownerId() != uid) continue;
-    if (!entry.fileName().endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)) continue;
+    if (!isGeneratedAskCaptureName(entry.fileName())) continue;
     const QString canonFile = entry.canonicalFilePath();
     if (canonFile.isEmpty() || !canonFile.startsWith(canonShots + QLatin1Char('/'))) continue;
     if (!keepCanonicalPath.isEmpty() && canonFile == keepCanonicalPath) continue;
@@ -88,7 +128,8 @@ AskService::AskService(Environment environment, QObject* parent)
       emit statusChanged();
     }
   });
-  if (storageReady() && ensurePrivateDir(m_environment.folder) && ensurePrivateDir(shotFolder())) {
+  if (storageReady() && ensurePrivateDir(m_environment.folder, m_environment.folder) &&
+      ensurePrivateDir(shotFolder(), m_environment.folder)) {
     // Purge any leftover screenshot from a prior crashed session on startup, only after the
     // full directory chain is verified private and non-symlinked.
     dropImage();
@@ -188,14 +229,11 @@ QString AskService::shotFolder() const {
 }
 
 bool AskService::storageReady() const {
-  if (m_environment.folder.isEmpty()) return false;
+  if (!validDirectoryHierarchy(m_environment.folder, false)) return false;
   const QFileInfo rootInfo(m_environment.folder);
-  if (rootInfo.exists() && (rootInfo.isSymLink() || !rootInfo.isDir() ||
-                            rootInfo.ownerId() != static_cast<uint>(::geteuid()))) {
-    return false;
-  }
   const QFileInfo shotsInfo(shotFolder());
-  if (shotsInfo.exists() && (shotsInfo.isSymLink() || !shotsInfo.isDir() ||
+  if (shotsInfo.isSymLink()) return false;
+  if (shotsInfo.exists() && (!shotsInfo.isDir() ||
                              shotsInfo.ownerId() != static_cast<uint>(::geteuid()))) {
     return false;
   }
@@ -259,7 +297,8 @@ bool AskService::ask(const QString& mode, const QString& image) {
     discard();
     return false;
   }
-  if (!ensurePrivateDir(m_environment.folder) || !ensurePrivateDir(shotFolder())) {
+  if (!ensurePrivateDir(m_environment.folder, m_environment.folder) ||
+      !ensurePrivateDir(shotFolder(), m_environment.folder)) {
     discard();
     return false;
   }
@@ -298,7 +337,7 @@ bool AskService::ask(const QString& mode, const QString& image) {
   }
   const auto work = m_environment.folder + QStringLiteral("/work");
   const auto tmpDir = m_environment.folder + QStringLiteral("/tmp");
-  if (!ensurePrivateDir(work) || !ensurePrivateDir(tmpDir)) {
+  if (!ensurePrivateDir(work, m_environment.folder) || !ensurePrivateDir(tmpDir, m_environment.folder)) {
     finish({}, QStringLiteral("Private Ask workspace is unavailable."));
     return true;
   }
@@ -439,6 +478,10 @@ void AskService::reset() {
 void AskService::dropImage() {
   m_shotTtl.stop();
   removeOwnedAskCaptures(m_environment.folder, shotFolder());
+  if (!m_image.isEmpty()) {
+    const QString valid = acceptedImage(m_image);
+    if (!valid.isEmpty()) QFile::remove(valid);
+  }
   m_image.clear();
 }
 
@@ -485,6 +528,7 @@ QString AskService::acceptedImage(const QString& path) const {
   if (info.isSymLink() || !info.isFile() || info.size() <= 0 || info.size() > kImageLimit) {
     return {};
   }
+  if (!isGeneratedAskCaptureName(info.fileName())) return {};
   if (info.ownerId() != static_cast<uint>(::geteuid())) return {};
   const QString expectedDir = QFileInfo(shotFolder()).canonicalFilePath();
   if (expectedDir.isEmpty() || info.absoluteDir().canonicalPath() != expectedDir) return {};

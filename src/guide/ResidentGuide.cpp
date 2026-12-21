@@ -122,7 +122,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
   const auto databasePath = SessionDatabase::defaultDatabasePath();
   const QFileInfo databaseFile(databasePath), wal(databasePath + "-wal");
   const auto key = QJsonDocument(QJsonObject{{"active", active}, {"clients", clients}, {"monitors", monitors},
-    {"published", published}, {"live", liveSessionKey(liveEntries)},
+    {"published", published}, {"live", liveSessionKey(liveEntries)}, {"steamId", configuredSteamId()},
     {"dbTime", QString::number(databaseFile.lastModified().toMSecsSinceEpoch())}, {"dbSize", QString::number(databaseFile.size())},
     {"walTime", QString::number(wal.lastModified().toMSecsSinceEpoch())}, {"walSize", QString::number(wal.size())}}).toJson(QJsonDocument::Compact);
   bool locked = false;
@@ -363,8 +363,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
       } else if (!result.session.isEmpty()) {
         const QString source = result.session.value("source").toString();
         QString id = result.session.value("appId", result.session.value("path")).toString();
-        const QString runner = result.session.value("runner").toString();
-        if (!runner.isEmpty()) result.metadata.insert("runner", runner);
+        QString runner = result.session.value("runner").toString();
         if (source == QLatin1String("Xodus Nexus") && !id.isEmpty()) {
           QSqlQuery xq(database);
           xq.prepare("SELECT game_id, anti_cheat FROM xodus_games WHERE game_id = ? OR install_path = ? LIMIT 1");
@@ -400,7 +399,40 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
               result.metadata.insert("playtimeSeconds", secs);
             }
           }
+        } else if (source == QLatin1String("Heroic") && !id.isEmpty()) {
+          // When Heroic hands off a launch to an already-running instance and the stub exits,
+          // the recorder matches by install directory without app_id or runner. Resolve the
+          // unique installed heroic_games record so notes and metadata keep exact identity.
+          QSqlQuery hq(database);
+          hq.prepare("SELECT app_id, runner, name FROM heroic_games "
+                     "WHERE (app_id = ? AND (? = '' OR runner = ?)) OR directory = ? LIMIT 2");
+          hq.addBindValue(id);
+          hq.addBindValue(runner);
+          hq.addBindValue(runner);
+          hq.addBindValue(result.session.value("path").toString());
+          if (hq.exec() && hq.next()) {
+            const QString resolvedId = hq.value(0).toString();
+            const QString resolvedRunner = hq.value(1).toString();
+            const QString resolvedName = hq.value(2).toString();
+            if (!hq.next()) {
+              if (!resolvedId.isEmpty()) {
+                id = resolvedId;
+                result.metadata.insert("appId", resolvedId);
+                result.session.insert("appId", resolvedId);
+              }
+              if (!resolvedRunner.isEmpty()) {
+                runner = resolvedRunner;
+                result.metadata.insert("runner", resolvedRunner);
+                result.session.insert("runner", resolvedRunner);
+              }
+              if (!resolvedName.isEmpty()) {
+                result.metadata.insert("title", resolvedName);
+                result.session.insert("name", resolvedName);
+              }
+            }
+          }
         }
+        if (!runner.isEmpty()) result.metadata.insert("runner", runner);
         loadCatalogDetails(source, id, runner, result.session.value("path").toString());
       }
     } else if (result.session.isEmpty() && !candidates.isEmpty()) {
@@ -779,18 +811,35 @@ void ResidentGuide::refresh() {
         emit snapshotReady();
         if (m_refreshPending) { m_refreshPending = false; m_debounce.start(); }
         // This is the only provisioning path. Never mutate a plugin directory mid-game.
-        const bool provision = !m_provisioned && !m_provisioning && m_provisionRetry->attempts < 3 &&
-                               m_provisionRetry->reloadAttempts < 3 && result.session.isEmpty() &&
+        const auto pluginPaths = GuidePlugin::defaultPaths(
+            QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
+            QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation),
+            QCoreApplication::applicationDirPath());
+        const bool hasMarker = QFileInfo::exists(pluginPaths.markerPath);
+        if (hasMarker && !GuidePlugin::usable(pluginPaths)) {
+          // User explicitly disabled the plugin; stop polling.
+          m_provisioned = true;
+        }
+        const bool canRetry = hasMarker || m_provisionRetry->pendingBarStrip
+                                  ? (m_provisionRetry->reloadAttempts < 3)
+                                  : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3);
+        const bool provision = !m_provisioned && !m_provisioning && canRetry && result.session.isEmpty() &&
                                !m_environment.value("HYPRLAND_INSTANCE_SIGNATURE").isEmpty();
         if (provision) {
           m_provisioning = true;
-          GuidePlugin::ensureAsync(GuidePlugin::defaultPaths(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
-            QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation), QCoreApplication::applicationDirPath()), this, [this](bool ok) {
+          GuidePlugin::ensureAsync(pluginPaths, this, [this, pluginPaths](bool ok) {
               m_provisioned = ok;
-              if (ok || m_provisionRetry->attempts >= 3 || m_provisionRetry->reloadAttempts >= 3) {
+              const bool marked = QFileInfo::exists(pluginPaths.markerPath);
+              const bool userDisabled = marked && !GuidePlugin::usable(pluginPaths);
+              const bool stillCanRetry = marked || m_provisionRetry->pendingBarStrip
+                                             ? (m_provisionRetry->reloadAttempts < 3)
+                                             : (m_provisionRetry->attempts < 3 && m_provisionRetry->reloadAttempts < 3);
+              if (ok || userDisabled || !stillCanRetry) {
+                if (userDisabled) m_provisioned = true;
                 m_provisioning = false;
               } else {
-                QTimer::singleShot(5000, this, [this] { m_provisioning = false; refresh(); });
+                const int delayMs = m_provisionRetry->lastLocked ? 30000 : 5000;
+                QTimer::singleShot(delayMs, this, [this] { m_provisioning = false; refresh(); });
               }
             }, m_provisionRetry, m_environment, [environment = m_environment, published = m_published,
                 liveSessions = m_liveSessions,

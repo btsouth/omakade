@@ -38,6 +38,8 @@ bool setBarWidgetEnabled(const Paths& paths, bool enabled);
 // and tries again on the next launch. Blocks for at most a few seconds. Returns usable().
 struct RetryState {
   bool rescanned = false;
+  bool pendingBarStrip = false;
+  bool lastLocked = false;
   int attempts = 0;
   int reloadAttempts = 0;
 };

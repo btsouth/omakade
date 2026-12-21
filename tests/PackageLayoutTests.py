@@ -374,6 +374,11 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertIsNone(
             mod.verified_game_geometry_from_state("DP-1", "0xfs1", 4242, fs_game, monitors_no_ws, [fs_game])
         )
+        # 6. Ask capture scale caps longest window dimension at 1600px (portrait and 4K) while
+        # preserving native 1.0 scale for windowed games <= 1600px.
+        self.assertAlmostEqual(mod.ask_capture_scale("0,0 1080x1920", 1.0, 1600), 1600.0 / 1920.0)
+        self.assertAlmostEqual(mod.ask_capture_scale("0,0 3840x2160", 1.0, 1600), 1600.0 / 3840.0)
+        self.assertAlmostEqual(mod.ask_capture_scale("100,100 1280x720", 1.0, 1600), 1.0)
 
 
 if __name__ == "__main__":

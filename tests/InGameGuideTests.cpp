@@ -1104,6 +1104,7 @@ void InGameGuideTests::pluginReloadsWhenItsFilesChange() {
   auto retry = std::make_shared<GuidePlugin::RetryState>();
   QVERIFY(!GuidePlugin::ensure(failing.paths, retry));
   QCOMPARE(retry->reloadAttempts, 0);
+  QVERIFY(retry->lastLocked);
   {
     QFile badScript(failing.paths.restartProgram);
     QVERIFY(badScript.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -1113,6 +1114,27 @@ void InGameGuideTests::pluginReloadsWhenItsFilesChange() {
                         QFile::permissions(failing.paths.restartProgram) | QFile::ExeOwner);
   for (int i = 0; i < 5; ++i) QVERIFY(!GuidePlugin::ensure(failing.paths, retry));
   QCOMPARE(retry->reloadAttempts, 3);
+  QVERIFY(!retry->lastLocked);
+
+  // If enablePlugin succeeds on the 3rd attempt and the reload is deferred (!calm), the marker
+  // is written and reloadAttempts remains 0 so a subsequent calm call completes the reload.
+  PluginFixture thirdAttempt;
+  thirdAttempt.fakeShell("ok", true);
+  auto thirdRetry = std::make_shared<GuidePlugin::RetryState>();
+  thirdRetry->attempts = 2;
+  QVERIFY(!GuidePlugin::ensure(thirdAttempt.paths, thirdRetry,
+                               QProcessEnvironment::systemEnvironment(), [] { return false; }));
+  QVERIFY(!QFileInfo::exists(thirdAttempt.paths.markerPath));
+  // Rescan ran on calm; now allow calm for enable+rescan, then defer only on restart.
+  int calmCalls = 0;
+  QVERIFY(!GuidePlugin::ensure(thirdAttempt.paths, thirdRetry,
+                               QProcessEnvironment::systemEnvironment(),
+                               [&] { return ++calmCalls == 1; }));
+  QCOMPARE(thirdRetry->attempts, 3);
+  QCOMPARE(thirdRetry->reloadAttempts, 0);
+  QVERIFY(QFileInfo::exists(thirdAttempt.paths.markerPath));
+  QVERIFY(GuidePlugin::ensure(thirdAttempt.paths, thirdRetry,
+                              QProcessEnvironment::systemEnvironment(), [] { return true; }));
 }
 
 void InGameGuideTests::pluginKeepsUserCopyAndWaitsForShell() {
@@ -1510,6 +1532,30 @@ void InGameGuideTests::barWidgetShellLayoutOptIn() {
   QVERIFY(GuidePlugin::ensure(autoEnable.paths));
   QVERIFY(GuidePlugin::usable(autoEnable.paths));
   QVERIFY(!GuidePlugin::barWidgetEnabled(autoEnable.paths));
+
+  // If shell.json lands after enablePlugin returns "ok" (delayed async write), pendingBarStrip
+  // stays set and strips bar.layout on the next retry before marking provisioned.
+  PluginFixture delayedEnable;
+  delayedEnable.fakeShell("ok", false);
+  {
+    QFile f(delayedEnable.paths.shellConfig);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"({"plugins":[],"bar":{"layout":{"right":[{"id":"clock"}]}}})");
+  }
+  auto delayedRetry = std::make_shared<GuidePlugin::RetryState>();
+  QVERIFY(!GuidePlugin::ensure(delayedEnable.paths, delayedRetry));
+  QVERIFY(delayedRetry->pendingBarStrip);
+  QVERIFY(!QFileInfo::exists(delayedEnable.paths.markerPath));
+  {
+    QFile f(delayedEnable.paths.shellConfig);
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(R"({"plugins":[],"bar":{"layout":{"centerEnd":[{"id":"omakade.guide"}]}}})");
+  }
+  QVERIFY(GuidePlugin::ensure(delayedEnable.paths, delayedRetry));
+  QVERIFY(!delayedRetry->pendingBarStrip);
+  QVERIFY(GuidePlugin::usable(delayedEnable.paths));
+  QVERIFY(!GuidePlugin::barWidgetEnabled(delayedEnable.paths));
+  QVERIFY(QFileInfo::exists(delayedEnable.paths.markerPath));
 }
 
 void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
