@@ -7,7 +7,7 @@ import qs.Ui
 
 // Opt-in Omarchy bar widget for Omakade.
 // Shows a compact gamepad icon when idle and expands to show the active game or
-// recording pill while playing. Clicking opens a native Omarchy PopupCard menu
+// recording pill while playing. Clicking opens a native Omarchy KeyboardPanel menu
 // with quick-launch recent games, Game Mode, and active-game controls.
 // Zero background subprocesses when idle: FileView reads live-sessions.json in-process,
 // and recent games are queried read-only only when the popup opens.
@@ -247,12 +247,13 @@ BarWidget {
     onExited: if (root.bar) root.bar.hideTooltip(root)
   }
 
-  PopupCard {
+  KeyboardPanel {
     id: popup
     anchorItem: root
     bar: root.bar
     owner: root
     open: root.popupOpen
+    focusTarget: popupKeys
     contentWidth: popup.fittedContentWidth(Style.space(300))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
