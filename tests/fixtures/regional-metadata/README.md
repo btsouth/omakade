@@ -18,3 +18,10 @@ same SNES/Super Famicom platform filter (19, 58). The broad search for Super Mar
 fills the 20-result page, including punctuation lookalikes and unrelated hacks. The exact
 name/alternative-name/localization query returns only game 1070. These are offline matching
 regressions; no game-specific production rule is used.
+
+`storefront-fortnite.json` and `storefront-graveyard-keeper.json` were captured from IGDB on
+2026-12-20 using GameMetadata::aliasSearchQuery for a PC game (platform 6), as the Epic Games
+source asks. Both exact queries tie. Fortnite lists the original (1905) beside its same-named
+China port (231090, game type 11). Graveyard Keeper lists the original (27384, 108 ratings)
+beside an unrelated, unrated game of the same name (212593). A PC storefront install resolves
+both to the original; a Game Vibes game of the same name still asks.

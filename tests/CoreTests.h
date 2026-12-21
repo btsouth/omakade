@@ -280,6 +280,7 @@ private slots:
   void consoleLayoutsPinAndExpand();
   void metadataMatchingKeepsPlatformsAndEditions();
   void ambiguousMetadataNeverUsesPopularity();
+  void storefrontTiesPreferTheOriginal();
   void broadCatalogSearchRetriesExactTitle();
   void metadataWriteFailureIsRetryable();
   void coverCacheDecodesArtworkOnce();

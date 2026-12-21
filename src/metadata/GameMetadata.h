@@ -88,7 +88,9 @@ public:
   //   3  regional platforms, accents, publisher prefixes, catalogue numbers
   //   4  ambiguous editions require identification; recheck older automatic IDs
   //   5  exact title/alias lookup before declaring broad search results ambiguous
-  static constexpr int kMatchVersion = 6;
+  //   6  ROM identification and manual search fixes
+  //   7  PC storefront ties prefer the original over same-named ports, editions, and clones
+  static constexpr int kMatchVersion = 7;
   // Everything the identification rules depend on, folded into one value. A test pins it, so a
   // change to any rule fails until kMatchVersion is raised alongside it.
   [[nodiscard]] static QByteArray matchingRulesFingerprint();
@@ -158,6 +160,11 @@ public:
   static QByteArray searchQuery(const QString& title, const QString& system, bool cleanRomTags = true);
   static QByteArray aliasSearchQuery(const QString& title, const QString& system);
   static QVariantList parseMatches(const QByteArray& data, const QList<int>& platforms);
+  // Narrows exact candidates for a PC storefront install (a game with no system, from a store
+  // rather than made locally). IGDB lists same-named regional ports, editions of the same game
+  // and unrelated clones beside the original, and none of them is what a store installed.
+  // Returns the candidates unchanged when they cannot be told apart.
+  static QVariantList preferStorefrontOriginal(const QVariantList& exact, const QString& localTitle);
   static QVariantList parseCovers(const QByteArray& data);
   static bool trustedImageUrl(const QUrl& url);
   // IGDB platform ids to readable names for games whose source carries no system

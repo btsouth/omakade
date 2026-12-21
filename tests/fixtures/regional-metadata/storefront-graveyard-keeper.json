@@ -1,0 +1,129 @@
+[
+  {
+    "id": 27384,
+    "name": "Graveyard Keeper",
+    "game_type": 0,
+    "platforms": [
+      48,
+      3,
+      34,
+      6,
+      39,
+      14,
+      49,
+      130
+    ],
+    "alternative_names": [
+      {
+        "comment": "Windows Executable",
+        "name": "Graveyard Keeper.exe"
+      }
+    ],
+    "first_release_date": 1534291200,
+    "release_dates": [
+      {
+        "date": 1534291200,
+        "human": "Aug 15, 2018",
+        "platform": 3,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1561593600,
+        "human": "Jun 27, 2019",
+        "platform": 39,
+        "y": 2019,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1534291200,
+        "human": "Aug 15, 2018",
+        "platform": 14,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1561593600,
+        "human": "Jun 27, 2019",
+        "platform": 130,
+        "y": 2019,
+        "release_region": {
+          "region": "north_america"
+        }
+      },
+      {
+        "date": 1534291200,
+        "human": "Aug 15, 2018",
+        "platform": 6,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1561593600,
+        "human": "Jun 27, 2019",
+        "platform": 48,
+        "y": 2019,
+        "release_region": {
+          "region": "europe"
+        }
+      },
+      {
+        "date": 1561593600,
+        "human": "Jun 27, 2019",
+        "platform": 48,
+        "y": 2019,
+        "release_region": {
+          "region": "north_america"
+        }
+      },
+      {
+        "date": 1534291200,
+        "human": "Aug 15, 2018",
+        "platform": 49,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1561593600,
+        "human": "Jun 27, 2019",
+        "platform": 34,
+        "y": 2019,
+        "release_region": {
+          "region": "worldwide"
+        }
+      }
+    ],
+    "total_rating": 74.17116243529034,
+    "total_rating_count": 108
+  },
+  {
+    "id": 212593,
+    "name": "Graveyard Keeper",
+    "game_type": 0,
+    "platforms": [
+      6
+    ],
+    "first_release_date": 1660348800,
+    "release_dates": [
+      {
+        "date": 1660348800,
+        "human": "Aug 13, 2022",
+        "platform": 6,
+        "y": 2022,
+        "release_region": {
+          "region": "worldwide"
+        }
+      }
+    ]
+  }
+]

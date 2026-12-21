@@ -427,6 +427,56 @@ QByteArray GameMetadata::discoveryQuery(const QString& title, const QString& sys
          conditions.join(" & ") + "; limit 100;";
 }
 
+QVariantList GameMetadata::preferStorefrontOriginal(const QVariantList& exact,
+                                                    const QString& localTitle) {
+  // Every candidate has to be catalogued under the installed title itself. A candidate found only
+  // through an alternative name is a genuinely different game, and nothing here can rank it.
+  QVariantList named;
+  for (const auto& item : exact)
+    if (equivalentTitle(item.toMap().value("title").toString(), localTitle))
+      named.append(item);
+  if (named.size() < 2 || named.size() != exact.size())
+    return exact;
+  constexpr int kMainGame = 0;
+  constexpr int kPort = 11;
+  QSet<qint64> ids;
+  for (const auto& item : named)
+    ids.insert(item.toMap().value("id").toLongLong());
+  const bool originalListed = std::any_of(named.cbegin(), named.cend(), [](const QVariant& item) {
+    return item.toMap().value("gameType", -1).toInt() == kMainGame;
+  });
+  // A store installs the original. When it is listed, a same-named port (Fortnite's China
+  // release) or an edition whose parent is among the candidates is another record of it.
+  QVariantList remaining;
+  for (const auto& item : named) {
+    const auto candidate = item.toMap();
+    if (originalListed && candidate.value("gameType", -1).toInt() == kPort)
+      continue;
+    if (ids.contains(candidate.value("versionParent").toLongLong()))
+      continue;
+    remaining.append(item);
+  }
+  if (remaining.size() == 1)
+    return remaining;
+  // Same-named PC records left after that are separate games, typically the original and a
+  // clone that borrowed its name. Ratings are the one signal that separates them, so only an
+  // overwhelming lead counts; anything closer still asks the user.
+  constexpr int kMinimumRatings = 10;
+  constexpr int kLeadFactor = 10;
+  int leader = 0;
+  for (int i = 1; i < remaining.size(); ++i)
+    if (remaining.at(i).toMap().value("ratingCount").toInt() >
+        remaining.at(leader).toMap().value("ratingCount").toInt())
+      leader = i;
+  const int lead = remaining.at(leader).toMap().value("ratingCount").toInt();
+  if (lead < kMinimumRatings)
+    return remaining;
+  for (int i = 0; i < remaining.size(); ++i)
+    if (i != leader && remaining.at(i).toMap().value("ratingCount").toInt() * kLeadFactor > lead)
+      return remaining;
+  return {remaining.at(leader)};
+}
+
 QVariantList GameMetadata::parseMatches(const QByteArray& data, const QList<int>& platforms) {
   QVariantList result;
   const auto doc = QJsonDocument::fromJson(data);
@@ -989,6 +1039,13 @@ QByteArray GameMetadata::matchingRulesFingerprint() {
   material += QByteArray::number(equivalentTitle("Clay Fighter 2", "ClayFighter 2"));
   material += QByteArray::number(equivalentTitle("Super Back to the Future, Part II", "Super Back to the Future II"));
   material += QByteArray::number(equivalentTitle("Game 1 2", "Game 12"));
+  const QVariantList storefront{
+      QVariantMap{{"id", 1}, {"title", "Game"}, {"gameType", 0}, {"ratingCount", 100}},
+      QVariantMap{{"id", 2}, {"title", "Game"}, {"gameType", 11}, {"ratingCount", 50}},
+      QVariantMap{{"id", 3}, {"title", "Game"}, {"gameType", 0}, {"versionParent", 1}},
+      QVariantMap{{"id", 4}, {"title", "Game"}, {"gameType", 0}, {"ratingCount", 9}}};
+  for (const auto& item : preferStorefrontOriginal(storefront, QStringLiteral("Game")))
+    material += ',' + QByteArray::number(item.toMap().value("id").toLongLong());
   return QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex().left(16);
 }
 
@@ -1317,6 +1374,17 @@ void GameMetadata::matchResult(const QByteArray& data, const QString& error) {
       return;
     }
   }
+  // Reaching here with several candidates means the exact catalogue query has already run, or
+  // could not. A PC game installed from a store can still be told apart from the same-named
+  // ports and clones IGDB lists beside it. ROM dumps cannot: there a same-named record is often
+  // the regional release the dump is, so they keep asking. Game Vibes games are made locally and
+  // any catalogue record sharing their name is someone else's game.
+  if (!userChose && !truncated && exact.size() > 1 &&
+      m_active.value("system").toString().isEmpty() &&
+      m_active.value("source").toString() != QLatin1String("Game Vibes"))
+    exact = preferStorefrontOriginal(
+        exact, m_numberedRetryTitle.isEmpty() ? m_active.value("title").toString()
+                                              : m_numberedRetryTitle);
   if (exact.size() == 1 && !truncated)
     acceptMatch(exact.first().toMap());
   else if (exact.size() > 1 || truncated) {

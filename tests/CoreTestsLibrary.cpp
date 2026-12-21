@@ -621,6 +621,85 @@ void CoreTests::ambiguousMetadataNeverUsesPopularity() {
   QVERIFY(!metadata.entry("example").value("identityAmbiguous").toBool());
 }
 
+void CoreTests::storefrontTiesPreferTheOriginal() {
+  // Epic Games installs carry no system, so they are searched as PC games. IGDB's exact query
+  // ties for both of these; 1.20 marked them "Multiple editions match" with no artwork.
+  struct Case {
+    const char* file;
+    const char* title;
+    const char* source;
+    int expected;
+  };
+  const Case cases[] = {
+      {"storefront-fortnite.json", "Fortnite", "Epic Games", 1905},
+      {"storefront-graveyard-keeper.json", "Graveyard Keeper", "Epic Games", 27384},
+      {"storefront-graveyard-keeper.json", "Graveyard Keeper", "GOG", 27384},
+      // A game made locally is never someone else's catalogue entry.
+      {"storefront-graveyard-keeper.json", "Graveyard Keeper", "Game Vibes", 0},
+  };
+  for (const auto& test : cases) {
+    QTemporaryDir temp;
+    GameMetadata metadata(temp.filePath("library.sqlite3"), nullptr);
+    metadata.m_active = {{"metadataKey", "game"}, {"title", test.title},
+                         {"system", ""}, {"source", test.source}};
+    metadata.m_selected = metadata.m_active;
+    QFile fixture(QString(OMAKADE_FIXTURE_DIR) + "/regional-metadata/" + test.file);
+    QVERIFY(fixture.open(QIODevice::ReadOnly));
+    metadata.m_busy = true;
+    metadata.m_igdbStage = "aliases";
+    metadata.m_aliasRetried = true;
+    metadata.matchResult(fixture.readAll(), {});
+    const auto saved = metadata.entry("game");
+    if (test.expected == 0) {
+      QVERIFY(saved.value("identityAmbiguous").toBool());
+      QCOMPARE(metadata.candidates().size(), 2);
+      continue;
+    }
+    QVERIFY2(!saved.value("identityAmbiguous").toBool(), test.file);
+    QCOMPARE(saved.value("igdbId").toInt(), test.expected);
+    QCOMPARE(saved.value("matchStatus").toString(), QString("Matched to IGDB"));
+    QCOMPARE(saved.value("matchVersion").toInt(), GameMetadata::kMatchVersion);
+  }
+
+  // An entry left ambiguous by the previous rules is identified again on the next pass rather
+  // than waiting out the 30-day freshness window.
+  const qint64 now = QDateTime::currentSecsSinceEpoch();
+  QVERIFY(GameMetadata::needsIdentifying(
+      {{"identityAmbiguous", true}, {"matchVersion", 6}, {"updated", now - 60}}, now));
+
+  const auto game = [](qint64 id, const char* title, int type, int ratings, qint64 parent = 0) {
+    return QVariant(QVariantMap{{"id", id}, {"title", title}, {"gameType", type},
+                                {"ratingCount", ratings}, {"versionParent", parent}});
+  };
+  const auto ids = [](const QVariantList& list) {
+    QList<qint64> result;
+    for (const auto& item : list) result.append(item.toMap().value("id").toLongLong());
+    return result;
+  };
+  // An edition whose parent is listed is the same game.
+  QCOMPARE(ids(GameMetadata::preferStorefrontOriginal(
+               {game(1, "Game", 0, 0), game(2, "Game", 0, 0, 1)}, "Game")),
+           QList<qint64>{1});
+  // A port is dropped only when the original itself is listed.
+  QCOMPARE(ids(GameMetadata::preferStorefrontOriginal(
+               {game(1, "Game", 11, 0), game(2, "Game", 11, 0)}, "Game")),
+           (QList<qint64>{1, 2}));
+  // Separate games need an overwhelming, well-rated lead to be told apart.
+  QCOMPARE(ids(GameMetadata::preferStorefrontOriginal(
+               {game(1, "Game", 0, 90), game(2, "Game", 0, 10)}, "Game")),
+           (QList<qint64>{1, 2}));
+  QCOMPARE(ids(GameMetadata::preferStorefrontOriginal(
+               {game(1, "Game", 0, 9), game(2, "Game", 0, 0)}, "Game")),
+           (QList<qint64>{1, 2}));
+  QCOMPARE(ids(GameMetadata::preferStorefrontOriginal(
+               {game(1, "Game", 0, 0), game(2, "Game", 0, 100)}, "Game")),
+           QList<qint64>{2});
+  // A candidate found only through an alternative name is a different game: no ranking.
+  QCOMPARE(ids(GameMetadata::preferStorefrontOriginal(
+               {game(1, "Game", 0, 100), game(2, "Other Game", 0, 0)}, "Game")),
+           (QList<qint64>{1, 2}));
+}
+
 void CoreTests::metadataWriteFailureIsRetryable() {
   QTemporaryDir temp;
   GameMetadata metadata(temp.filePath("library.sqlite3"), nullptr);

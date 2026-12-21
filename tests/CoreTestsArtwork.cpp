@@ -1983,7 +1983,7 @@ void CoreTests::metadataMatchingKeepsPlatformsAndEditions() {
   // Every identification rule folded into one value. If this fails, a rule changed: raise
   // GameMetadata::kMatchVersion alongside it and update this expectation, or every library
   // already out there stays on answers the rules would no longer give.
-  QCOMPARE(GameMetadata::matchingRulesFingerprint(), QByteArray("cbe9aefe37ef0dbc"));
+  QCOMPARE(GameMetadata::matchingRulesFingerprint(), QByteArray("1791fd76340f699c"));
   QCOMPARE(GameMetadata::kMatchVersion, 6);
 
   // An entry decided by older matching rules is stale however recently it was written, so a

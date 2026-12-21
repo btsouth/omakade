@@ -1,0 +1,320 @@
+[
+  {
+    "id": 1905,
+    "name": "Fortnite",
+    "game_type": 0,
+    "platforms": [
+      169,
+      48,
+      508,
+      34,
+      6,
+      39,
+      167,
+      14,
+      49,
+      130
+    ],
+    "alternative_names": [
+      {
+        "comment": "Chinese title",
+        "name": "堡垒之夜"
+      },
+      {
+        "comment": "Alternative title",
+        "name": "فورت نايت"
+      },
+      {
+        "comment": "Korean Acronym",
+        "name": "포나"
+      },
+      {
+        "comment": "Russian title",
+        "name": "фортнайт"
+      },
+      {
+        "comment": "Alternative title",
+        "name": "Fortnite® en GeForce NOW"
+      },
+      {
+        "comment": "Alternative title",
+        "name": "Fortnite Save The World"
+      },
+      {
+        "comment": "Alternative title",
+        "name": "Fortnite - Battle Royale"
+      },
+      {
+        "comment": "Alternative spelling",
+        "name": "Fortnight Battle Royale"
+      },
+      {
+        "comment": "Alternative title",
+        "name": "Fortnite Battle Royale"
+      }
+    ],
+    "first_release_date": 1593388800,
+    "release_dates": [
+      {
+        "date": 1765411200,
+        "human": "Dec 11, 2025",
+        "platform": 34,
+        "y": 2025,
+        "release_region": {
+          "region": "north_america"
+        }
+      },
+      {
+        "date": 1749081600,
+        "human": "Jun 05, 2025",
+        "platform": 508,
+        "y": 2025,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1500940800,
+        "human": "Jul 25, 2017",
+        "platform": 14,
+        "y": 2017,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1528761600,
+        "human": "Jun 12, 2018",
+        "platform": 130,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1500940800,
+        "human": "Jul 25, 2017",
+        "platform": 6,
+        "y": 2017,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1532390400,
+        "human": "Jul 24, 2018",
+        "platform": 34,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1521072000,
+        "human": "Mar 15, 2018",
+        "platform": 39,
+        "y": 2018,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 34,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 39,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1605139200,
+        "human": "Nov 12, 2020",
+        "platform": 167,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1604966400,
+        "human": "Nov 10, 2020",
+        "platform": 169,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1597276800,
+        "human": "Aug 13, 2020",
+        "platform": 39,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1723766400,
+        "human": "Aug 16, 2024",
+        "platform": 39,
+        "y": 2024,
+        "release_region": {
+          "region": "europe"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 49,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1751328000,
+        "human": "Jul 2025",
+        "platform": 39,
+        "y": 2025,
+        "release_region": {
+          "region": "brazil"
+        }
+      },
+      {
+        "date": 1767139200,
+        "human": "Q4 2025",
+        "platform": 39,
+        "y": 2025,
+        "release_region": {
+          "region": "japan"
+        }
+      },
+      {
+        "date": 1500940800,
+        "human": "Jul 25, 2017",
+        "platform": 48,
+        "y": 2017,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1597276800,
+        "human": "Aug 13, 2020",
+        "platform": 34,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1500940800,
+        "human": "Jul 25, 2017",
+        "platform": 49,
+        "y": 2017,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1747699200,
+        "human": "May 20, 2025",
+        "platform": 39,
+        "y": 2025,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 14,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 130,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 6,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      },
+      {
+        "date": 1593388800,
+        "human": "Jun 29, 2020",
+        "platform": 48,
+        "y": 2020,
+        "release_region": {
+          "region": "worldwide"
+        }
+      }
+    ],
+    "total_rating": 76.76030394781355,
+    "total_rating_count": 1040
+  },
+  {
+    "id": 231090,
+    "name": "Fortnite",
+    "game_type": 11,
+    "platforms": [
+      34,
+      6
+    ],
+    "alternative_names": [
+      {
+        "comment": "Alternative title",
+        "name": "Fortnite: China"
+      },
+      {
+        "comment": "Chinese title - simplified",
+        "name": "堡垒之夜"
+      }
+    ],
+    "first_release_date": 1515542400,
+    "release_dates": [
+      {
+        "date": 1515542400,
+        "human": "Jan 10, 2018",
+        "platform": 6,
+        "y": 2018,
+        "release_region": {
+          "region": "china"
+        }
+      },
+      {
+        "date": 1515542400,
+        "human": "Jan 10, 2018",
+        "platform": 34,
+        "y": 2018,
+        "release_region": {
+          "region": "china"
+        }
+      }
+    ],
+    "total_rating": 70.07924380462471,
+    "total_rating_count": 33
+  }
+]
