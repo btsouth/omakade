@@ -1,4 +1,5 @@
 #include "guide/InGameGuide.h"
+#include "ask/AskService.h"
 #include "guide/GuidePayload.h"
 #include "guide/GuideAnr.h"
 #include "launch/RetroArchHome.h"
@@ -845,12 +846,9 @@ void InGameGuide::message(const QJsonObject& data) {
       if (image.isEmpty()) return;
       const QString shotsRoot = m_ask.value("shots").toString();
       if (shotsRoot.isEmpty()) return;
-      const QFileInfo rootInfo(shotsRoot), fileInfo(image);
-      const QString canonRoot = rootInfo.canonicalFilePath();
-      if (!canonRoot.isEmpty() && fileInfo.isFile() && !fileInfo.isSymLink() &&
-          fileInfo.canonicalFilePath().startsWith(canonRoot + QLatin1Char('/'))) {
-        QFile::remove(fileInfo.canonicalFilePath());
-      }
+      const QFileInfo shotsInfo(shotsRoot);
+      if (shotsInfo.fileName() != QStringLiteral("shots")) return;
+      AskService::removeSafeShotFile(shotsInfo.absolutePath(), image);
     };
     bool ownershipValid = m_opened && !m_session.isEmpty() && !m_ask.isEmpty() &&
                           (mode == QStringLiteral("next") || mode == QStringLiteral("followup") ||

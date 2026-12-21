@@ -1568,15 +1568,19 @@ ApplicationWindow {
         height: 480
         color: Theme.background
         onClosing: function(close) {
-            if (GameMode.active || GameMode.hasSession) {
+            if (GameMode.active || GameMode.hasSession || GameMode.busy) {
                 close.accepted = false
-                root.endGameModeByChoice()
+                if (GameMode.busy) GameMode.exit()
+                else root.leaveGameModeOrOpenControls()
             }
         }
         Item {
             anchors.fill: parent
             focus: true
-            Keys.onEscapePressed: if (GameMode.active || GameMode.hasSession) root.endGameModeByChoice()
+            Keys.onEscapePressed: {
+                if (GameMode.busy) GameMode.exit()
+                else if (GameMode.active || GameMode.hasSession) root.leaveGameModeOrOpenControls()
+            }
             Column {
                 anchors.centerIn: parent
                 spacing: 12
@@ -1601,7 +1605,10 @@ ApplicationWindow {
                     compact: true
                     text: "RETURN TO DESKTOP"
                     Accessible.name: "Leave Game Mode and return to desktop"
-                    onClicked: root.endGameModeByChoice()
+                    onClicked: {
+                        if (GameMode.busy) GameMode.exit()
+                        else root.leaveGameModeOrOpenControls()
+                    }
                 }
             }
         }

@@ -19,9 +19,10 @@ public:
   static void request(const QJsonObject& command, QObject* owner,
                       std::function<void(const QString&, const QJsonObject&)> done = {});
   static void requestShortcut(const QString& node, QObject* owner,
-                              std::function<void(const QString&, const QJsonObject&)> done);
+                              std::function<void(const QString&, const QJsonObject&)> done,
+                              bool guideOnly = false);
   // CLI-only, before QGuiApplication exists. Never call on a GUI event loop.
-  static QString routeShortcut(const QString& node);
+  static QString routeShortcut(const QString& node, bool guideOnly = false);
   bool opened() const { return m_opened; }
   bool available() const { return m_enabled; }
   Q_INVOKABLE bool usable() const { return m_usable; }

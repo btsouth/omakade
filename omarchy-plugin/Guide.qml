@@ -40,11 +40,13 @@ Item {
   property int confirmChoice: 0
   property int achievementsIndex: 0
   property string systemCursor: ""
-  property string askCursor: "newshot"
+  property string askCursor: "input"
   property bool askTyping: false
   property string pendingAskQuestion: ""
   signal askScrollRequested(int delta)
   signal askActionTriggered(string key)
+  signal askFocusInputRequested(string initialText)
+  signal askExitTypingRequested()
   function focusKeys() { keys.forceActiveFocus() }
   // Quit was confirmed and Omakade is waiting for the game to exit.
   property bool quitting: false
@@ -330,7 +332,7 @@ Item {
     root.confirmChoice = 0
     root.achievementsIndex = 0
     root.systemCursor = root.systemRows.length > 0 ? root.systemRows[0] : ""
-    root.askCursor = "newshot"
+    root.askCursor = "input"
     root.askTyping = false
     root.pendingAskQuestion = ""
     root.quitting = false
@@ -634,10 +636,11 @@ Item {
     }
     if (root.view === "ask") {
       if (root.askTyping) {
-        if (action === "guide" || action === "start") root.close()
+        if (action === "b") root.askExitTypingRequested()
+        else if (action === "guide" || action === "start") root.close()
         return "ok"
       }
-      var askActions = ["newshot"]
+      var askActions = ["input", "newshot"]
       if (root.showLookup) askActions.push("lookup")
       var hasAnswer = false
       var turns = (root.ask && root.ask.turns) ? root.ask.turns : []
@@ -812,14 +815,14 @@ Item {
     case "desktop": root.act("desktop"); break
     case "ask":
       if (!root.showAsk) break
-      root.askCursor = "newshot"
+      root.askCursor = "input"
       root.view = "ask"
       root.resetFitZoom()
       if (!root.askHasThread && !root.asking) root.act("ask", {mode: "next", question: ""})
       break
     case "lookup":
       if (root.showLookup) {
-        root.askCursor = "newshot"
+        root.askCursor = "input"
         root.view = "ask"
         root.resetFitZoom()
         root.act("ask", "lookup")
@@ -1225,6 +1228,15 @@ Item {
       focus: true
       Keys.onPressed: function(event) {
         if (root.askTyping) return
+        // In Ask view, typing any printable letter/digit/punctuation immediately focuses
+        // the follow-up box instead of misfiring single-letter shortcuts (G, Y, X).
+        if (root.view === "ask" && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) &&
+            event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 0x21 && event.text.charCodeAt(0) !== 0x7f) {
+          if (root.family !== "keyboard") { root.family = "keyboard"; root.notify("input-family", "keyboard") }
+          root.askFocusInputRequested(event.text)
+          event.accepted = true
+          return
+        }
         var a = root.keyAction(event)
         if (a === "") return
         if (root.family !== "keyboard") { root.family = "keyboard"; root.notify("input-family", "keyboard") }

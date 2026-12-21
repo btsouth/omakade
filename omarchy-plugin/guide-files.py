@@ -838,7 +838,7 @@ def bar_status():
                     if sessions:
                         first = sessions[0]
                         result['running'] = True
-                        result['title'] = _clean_text(first.get('name') or Path(str(first.get('path', ''))).stem or 'Playing')
+                        result['title'] = _clean_text(first.get('name') or Path(str(first.get('path', ''))).name or 'Playing')
                         result['source'] = _clean_text(first.get('source') or '', 40)
                         result['elapsedSeconds'] = max(0, int(first.get('elapsedSeconds') or 0))
         except (OSError, ValueError, TypeError):
@@ -891,95 +891,157 @@ def bar_recent_games(db_path=None, limit=5):
             ):
                 activity[(str(src or ''), str(run or ''), str(aid or ''))] = int(ts or 0)
 
+        user_flags = {}
+        if 'user_game_flags' in tables:
+            for src, run, aid, fav_ov, hid_ov in cur.execute(
+                'SELECT source, runner, app_id, favorite, hidden FROM user_game_flags'
+            ):
+                user_flags[(str(src or ''), str(run or ''), str(aid or ''))] = (fav_ov, hid_ov)
+
         candidates = []
         seen = set()
 
-        def add(source, runner, app_id, title, last_played, favorite=0, subtitle=''):
-            play_key = _make_play_key(source, runner, app_id)
+        def add(source, runner, app_id, title, last_played, favorite=0, subtitle='', hidden=0):
+            s_clean = str(source or '').strip()
+            r_clean = str(runner or '').strip()
+            a_clean = str(app_id or '').strip()
+            play_key = _make_play_key(s_clean, r_clean, a_clean)
             clean_title = _clean_text(title)
             if not play_key or not clean_title:
                 return
-            dedupe = (source.lower(), runner, app_id)
+            flag_key = (s_clean, r_clean, a_clean)
+            eff_fav = 1 if favorite else 0
+            eff_hid = 1 if hidden else 0
+            if flag_key in user_flags:
+                fav_ov, hid_ov = user_flags[flag_key]
+                if fav_ov is not None:
+                    eff_fav = 1 if fav_ov else 0
+                if hid_ov is not None:
+                    eff_hid = 1 if hid_ov else 0
+            if eff_hid:
+                return
+            dedupe = (s_clean.lower(), r_clean, a_clean)
             if dedupe in seen:
                 return
             seen.add(dedupe)
-            ts = max(int(last_played or 0), activity.get((source, runner, app_id), 0))
+            ts = max(int(last_played or 0), activity.get(flag_key, 0))
             candidates.append(dict(
                 title=clean_title,
-                source=_clean_text(source, 40),
-                subtitle=_clean_text(subtitle or source, 40),
+                source=_clean_text(s_clean, 40),
+                subtitle=_clean_text(subtitle or s_clean, 40),
                 playKey=play_key,
                 lastPlayed=ts,
-                favorite=1 if favorite else 0,
+                favorite=eff_fav,
             ))
 
         if 'games' in tables and 'installations' in tables:
-            for aid, title, fav, lp in cur.execute(
-                'SELECT g.app_id, g.title, g.favorite, i.last_played '
-                'FROM games g JOIN installations i USING(app_id) WHERE g.hidden = 0'
+            for aid, title, fav, hid, lp in cur.execute(
+                'SELECT g.app_id, g.title, g.favorite, g.hidden, i.last_played '
+                'FROM games g JOIN installations i USING(app_id)'
             ):
-                add('Steam', '', aid, title, lp, fav, 'Steam')
+                add('Steam', '', aid, title, lp, fav, 'Steam', hid)
 
         if 'heroic_games' in tables:
             hcols = cols('heroic_games')
             inst_clause = ' AND installed = 1' if 'installed' in hcols else ''
-            for aid, runner, name, fav in cur.execute(
-                f'SELECT app_id, runner, name, favorite FROM heroic_games '
-                f'WHERE observed_at > 0 AND hidden = 0{inst_clause}'
+            for aid, runner, name, fav, hid in cur.execute(
+                f'SELECT app_id, runner, name, favorite, hidden FROM heroic_games '
+                f'WHERE observed_at > 0{inst_clause}'
             ):
                 src = 'GOG' if runner == 'gog-direct' else 'Heroic'
-                add(src, runner, aid, name, 0, fav, src)
+                add(src, runner or '', aid, name, 0, fav, src, hid)
 
         if 'retroarch_games' in tables:
-            for gid, name, sys_name, lp, fav in cur.execute(
-                'SELECT game_id, name, system, last_played, favorite FROM retroarch_games '
-                'WHERE observed_at > 0 AND hidden = 0'
+            for gid, name, sys_name, lp, fav, hid in cur.execute(
+                'SELECT game_id, name, system, last_played, favorite, hidden FROM retroarch_games '
+                'WHERE observed_at > 0'
             ):
-                add('RetroArch', '', gid, name, lp, fav, sys_name or 'RetroArch')
+                add('RetroArch', '', gid, name, lp, fav, sys_name or 'RetroArch', hid)
 
         if 'lutris_games' in tables:
             lcols = cols('lutris_games')
             lp_col = 'last_played' if 'last_played' in lcols else '0'
-            for lid, runner, name, lp, fav in cur.execute(
-                f'SELECT id, runner, name, {lp_col}, favorite FROM lutris_games '
-                'WHERE observed_at > 0 AND hidden = 0'
+            for lid, name, lp, fav, hid in cur.execute(
+                f'SELECT id, name, {lp_col}, favorite, hidden FROM lutris_games '
+                'WHERE observed_at > 0'
             ):
-                add('Lutris', runner or '', lid, name, lp, fav, 'Lutris')
+                # LutrisGameModel exposes an empty Runner role; PlayRequest matches runner == "".
+                add('Lutris', '', lid, name, lp, fav, 'Lutris', hid)
 
         if 'xodus_games' in tables:
-            for gid, name, fav in cur.execute(
-                'SELECT game_id, name, favorite FROM xodus_games WHERE observed_at > 0 AND hidden = 0'
+            for gid, name, fav, hid in cur.execute(
+                'SELECT game_id, name, favorite, hidden FROM xodus_games WHERE observed_at > 0'
             ):
-                add('Xodus Nexus', '', gid, name, 0, fav, 'Xodus Nexus')
+                add('Xodus Nexus', '', gid, name, 0, fav, 'Xodus Nexus', hid)
 
         if 'battlenet_games' in tables:
             bcols = cols('battlenet_games')
             lp_col = 'last_played' if 'last_played' in bcols else '0'
-            for gid, name, lp, fav in cur.execute(
-                f'SELECT game_id, name, {lp_col}, favorite FROM battlenet_games '
-                'WHERE observed_at > 0 AND hidden = 0'
+            run_col = 'runner' if 'runner' in bcols else "''"
+            for gid, runner, name, lp, fav, hid in cur.execute(
+                f'SELECT game_id, {run_col}, name, {lp_col}, favorite, hidden FROM battlenet_games '
+                'WHERE observed_at > 0'
             ):
-                add('Battle.net', '', gid, name, lp, fav, 'Battle.net')
+                add('Battle.net', runner or '', gid, name, lp, fav, 'Battle.net', hid)
 
         if 'manual_games' in tables:
-            for mid, raw_entry in cur.execute('SELECT id, entry FROM manual_games'):
+            mcols = cols('manual_games')
+            active_clause = ' WHERE active = 1' if 'active' in mcols else ''
+            fav_col = 'favorite' if 'favorite' in mcols else '0'
+            hid_col = 'hidden' if 'hidden' in mcols else '0'
+            for mid, raw_entry, fav, hid in cur.execute(
+                f'SELECT id, entry, {fav_col}, {hid_col} FROM manual_games{active_clause}'
+            ):
                 try:
                     entry = json.loads(raw_entry or '{}')
                 except ValueError:
                     continue
-                if entry.get('hidden'):
-                    continue
-                add('Manual', '', mid, entry.get('title', ''), 0, entry.get('favorite', 0), 'Manual')
+                add('Manual', '', mid, entry.get('title', ''), 0, fav, 'Manual', hid)
 
-        standalone = (
+        if 'pcsx2_games' in tables:
+            pcols = cols('pcsx2_games')
+            lp_col = 'last_played' if 'last_played' in pcols else '0'
+            ser_col = 'serial' if 'serial' in pcols else "''"
+            for path_val, serial, name, lp, fav, hid in cur.execute(
+                f'SELECT path, {ser_col}, name, {lp_col}, favorite, hidden FROM pcsx2_games '
+                'WHERE observed_at > 0'
+            ):
+                if not path_val:
+                    continue
+                add('PCSX2', serial or '', f'path:{path_val}', name, lp, fav, 'PS2', hid)
+
+        if 'rpcs3_games' in tables:
+            rcols = cols('rpcs3_games')
+            inst_clause = ' AND installed = 1' if 'installed' in rcols else ''
+            tid_col = 'title_id' if 'title_id' in rcols else "''"
+            for gid, tid, name, fav, hid in cur.execute(
+                f'SELECT game_id, {tid_col}, name, favorite, hidden FROM rpcs3_games '
+                f'WHERE observed_at > 0{inst_clause}'
+            ):
+                add('RPCS3', '', tid or gid, name, 0, fav, 'PS3', hid)
+
+        flatpak_runner_emulators = (
             ('dolphin_games', 'Dolphin'),
-            ('pcsx2_games', 'PCSX2'),
-            ('rpcs3_games', 'RPCS3'),
-            ('ppsspp_games', 'PPSSPP'),
             ('ryujinx_games', 'Ryujinx'),
-            ('cemu_games', 'Cemu'),
             ('shadps4_games', 'shadPS4'),
             ('melonds_games', 'melonDS'),
+        )
+        for table, source in flatpak_runner_emulators:
+            if table not in tables:
+                continue
+            tcols = cols(table)
+            lp_col = 'last_played' if 'last_played' in tcols else '0'
+            fp_col = 'flatpak_app_id' if 'flatpak_app_id' in tcols else "''"
+            sys_col = 'platform' if 'platform' in tcols else ("'Switch'" if source == 'Ryujinx' else "''")
+            for gid, fp_id, name, sys_name, lp, fav, hid in cur.execute(
+                f'SELECT game_id, {fp_col}, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
+                'WHERE observed_at > 0'
+            ):
+                add(source, fp_id or '', gid, name, lp, fav, sys_name or source, hid)
+
+        standalone = (
+            ('ppsspp_games', 'PPSSPP'),
+            ('cemu_games', 'Cemu'),
             ('xenia_games', 'Xenia'),
             ('lichii_games', 'Lichii'),
             ('faugus_games', 'Faugus'),
@@ -990,11 +1052,11 @@ def bar_recent_games(db_path=None, limit=5):
             tcols = cols(table)
             lp_col = 'last_played' if 'last_played' in tcols else '0'
             sys_col = 'system' if 'system' in tcols else "''"
-            for gid, name, sys_name, lp, fav in cur.execute(
-                f'SELECT game_id, name, {sys_col}, {lp_col}, favorite FROM "{table}" '
-                'WHERE observed_at > 0 AND hidden = 0'
+            for gid, name, sys_name, lp, fav, hid in cur.execute(
+                f'SELECT game_id, name, {sys_col}, {lp_col}, favorite, hidden FROM "{table}" '
+                'WHERE observed_at > 0'
             ):
-                add(source, '', gid, name, lp, fav, sys_name or source)
+                add(source, '', gid, name, lp, fav, sys_name or source, hid)
 
         launcher_tables = (
             ('epic_games', 'Epic Games'),
@@ -1011,14 +1073,14 @@ def bar_recent_games(db_path=None, limit=5):
         for table, source in launcher_tables:
             if table not in tables:
                 continue
-            for gid, raw_rec, fav in cur.execute(
-                f'SELECT game_id, record, favorite FROM "{table}" WHERE observed_at > 0 AND hidden = 0'
+            for gid, raw_rec, fav, hid in cur.execute(
+                f'SELECT game_id, record, favorite, hidden FROM "{table}" WHERE observed_at > 0'
             ):
                 try:
                     rec = json.loads(raw_rec or '{}')
                 except ValueError:
                     continue
-                add(source, '', gid, rec.get('title', ''), 0, fav, source)
+                add(source, '', gid, rec.get('title', ''), 0, fav, source, hid)
 
         played = [c for c in candidates if c['lastPlayed'] > 0]
         if played:

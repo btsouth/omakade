@@ -398,49 +398,81 @@ class PackageLayoutTests(unittest.TestCase):
                 CREATE TABLE games (app_id TEXT PRIMARY KEY, title TEXT, favorite INTEGER, hidden INTEGER);
                 CREATE TABLE installations (app_id TEXT PRIMARY KEY, last_played INTEGER);
                 CREATE TABLE heroic_games (app_id TEXT, runner TEXT, name TEXT, favorite INTEGER, hidden INTEGER, installed INTEGER, observed_at INTEGER);
-                CREATE TABLE manual_games (id TEXT PRIMARY KEY, entry TEXT);
+                CREATE TABLE lutris_games (id TEXT PRIMARY KEY, runner TEXT, name TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE battlenet_games (game_id TEXT PRIMARY KEY, runner TEXT, name TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE pcsx2_games (game_id TEXT PRIMARY KEY, name TEXT, path TEXT, serial TEXT, last_played INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE rpcs3_games (game_id TEXT PRIMARY KEY, name TEXT, title_id TEXT, installed INTEGER, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE dolphin_games (game_id TEXT PRIMARY KEY, name TEXT, platform TEXT, flatpak_app_id TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE manual_games (id TEXT PRIMARY KEY, entry TEXT, favorite INTEGER, hidden INTEGER, active INTEGER);
                 CREATE TABLE minecraft_games (game_id TEXT PRIMARY KEY, record TEXT, favorite INTEGER, hidden INTEGER, observed_at INTEGER);
+                CREATE TABLE user_game_flags (source TEXT NOT NULL, runner TEXT NOT NULL, app_id TEXT NOT NULL, favorite INTEGER, hidden INTEGER, PRIMARY KEY(source, runner, app_id));
                 CREATE TABLE launch_activity (source TEXT, runner TEXT, app_id TEXT, last_launched INTEGER);
                 INSERT INTO games VALUES ('1284210', 'Guild Wars 2', 1, 0);
                 INSERT INTO installations VALUES ('1284210', 1700000300);
                 INSERT INTO games VALUES ('9999', 'Hidden Game', 0, 1);
                 INSERT INTO installations VALUES ('9999', 1700000999);
+                INSERT INTO games VALUES ('7777', 'Flag Hidden Steam', 0, 0);
+                INSERT INTO installations VALUES ('7777', 1700000950);
+                INSERT INTO user_game_flags VALUES ('Steam', '', '7777', NULL, 1);
                 INSERT INTO games VALUES ('8888', 'Uninstalled Game', 0, 0);
                 INSERT INTO heroic_games VALUES ('hades', 'legendary', 'Hades', 0, 0, 1, 100);
                 INSERT INTO heroic_games VALUES ('cyber', 'gog-direct', 'Cyberpunk 2077', 1, 0, 1, 100);
                 INSERT INTO heroic_games VALUES ('notinst', 'legendary', 'Not Installed', 0, 0, 0, 100);
-                INSERT INTO manual_games VALUES ('bad\nkey', '{"title": "Bad Key", "hidden": false}');
+                INSERT INTO lutris_games VALUES ('lut-1', 'wine', 'Lutris RPG', 1700000450, 0, 0, 100);
+                INSERT INTO battlenet_games VALUES ('wow', 'proton', 'World of Warcraft', 1700000420, 0, 0, 100);
+                INSERT INTO pcsx2_games VALUES ('g1', 'Shadow of the Colossus', '/roms/sotc.chd', 'SCUS-97472', 1700000410, 0, 0, 100);
+                INSERT INTO rpcs3_games VALUES ('rp1', 'Demon Souls', 'BLUS30443', 1, 0, 0, 100);
+                INSERT INTO dolphin_games VALUES ('dol1', 'Wind Waker', 'GameCube', 'org.DolphinEmu.dolphin-emu', 0, 0, 100);
+                INSERT INTO manual_games VALUES ('m-vis', '{"title": "Visible Manual"}', 0, 0, 1);
+                INSERT INTO manual_games VALUES ('m-hid', '{"title": "Hidden Manual"}', 0, 1, 1);
+                INSERT INTO manual_games VALUES ('m-del', '{"title": "Deleted Manual"}', 0, 0, 0);
+                INSERT INTO manual_games VALUES ('bad\nkey', '{"title": "Bad Key"}', 0, 0, 1);
                 INSERT INTO minecraft_games VALUES ('prism-main', '{"title": "Minecraft 1.21"}', 0, 0, 100);
                 INSERT INTO launch_activity VALUES ('GOG', 'gog-direct', 'cyber', 1700000500);
                 INSERT INTO launch_activity VALUES ('Heroic', 'legendary', 'hades', 1700000100);
+                INSERT INTO launch_activity VALUES ('RPCS3', '', 'BLUS30443', 1700000405);
+                INSERT INTO launch_activity VALUES ('Dolphin', 'org.DolphinEmu.dolphin-emu', 'dol1', 1700000401);
             """)
             con.commit()
             con.close()
 
-            games, label = mod.bar_recent_games(db_path=db_path, limit=5)
+            games, label = mod.bar_recent_games(db_path=db_path, limit=10)
             self.assertEqual(label, "RECENT GAMES")
-            # Sorted by newest played/launched; hidden, uninstalled, and control-char keys excluded.
+            # Sorted by newest played/launched; hidden (table & user_game_flags), inactive manual,
+            # uninstalled, and control-char keys excluded; all playKeys match model LaunchKeys.
             self.assertEqual(
                 [(g["title"], g["source"], g["playKey"]) for g in games],
                 [
                     ("Cyberpunk 2077", "GOG", "GOG:gog-direct:cyber"),
+                    ("Lutris RPG", "Lutris", "Lutris::lut-1"),
+                    ("World of Warcraft", "Battle.net", "Battle.net:proton:wow"),
+                    ("Shadow of the Colossus", "PCSX2", "PCSX2:SCUS-97472:path:/roms/sotc.chd"),
+                    ("Demon Souls", "RPCS3", "RPCS3::BLUS30443"),
+                    ("Wind Waker", "Dolphin", "Dolphin:org.DolphinEmu.dolphin-emu:dol1"),
                     ("Guild Wars 2", "Steam", "Steam::1284210"),
                     ("Hades", "Heroic", "Heroic:legendary:hades"),
                 ],
             )
 
-            # When no games have been played yet, falls back to QUICK LAUNCH (favorites first).
+            # When no games have been played yet, falls back to QUICK LAUNCH (favorites first)
+            # and still excludes hidden/deleted manual games and user_game_flags-hidden games.
             con = sqlite3.connect(str(db_path))
             con.execute("UPDATE installations SET last_played = 0")
+            con.execute("UPDATE lutris_games SET last_played = 0")
+            con.execute("UPDATE battlenet_games SET last_played = 0")
+            con.execute("UPDATE pcsx2_games SET last_played = 0")
             con.execute("DELETE FROM launch_activity")
             con.commit()
             con.close()
-            games_q, label_q = mod.bar_recent_games(db_path=db_path, limit=5)
+            games_q, label_q = mod.bar_recent_games(db_path=db_path, limit=20)
             self.assertEqual(label_q, "QUICK LAUNCH")
-            self.assertEqual(
-                [g["title"] for g in games_q],
-                ["Cyberpunk 2077", "Guild Wars 2", "Hades", "Minecraft 1.21"],
-            )
+            titles_q = [g["title"] for g in games_q]
+            self.assertEqual(titles_q[:2], ["Cyberpunk 2077", "Guild Wars 2"])
+            self.assertIn("Visible Manual", titles_q)
+            self.assertIn("Minecraft 1.21", titles_q)
+            self.assertNotIn("Hidden Manual", titles_q)
+            self.assertNotIn("Deleted Manual", titles_q)
+            self.assertNotIn("Flag Hidden Steam", titles_q)
 
             # Symlinked library database must be refused.
             real_db = Path(tmp) / "elsewhere.sqlite3"

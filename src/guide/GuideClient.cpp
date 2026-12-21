@@ -174,7 +174,8 @@ void GuideClient::request(const QJsonObject& command, QObject* owner,
 }
 
 void GuideClient::requestShortcut(const QString& node, QObject* owner,
-                                  std::function<void(const QString&, const QJsonObject&)> done) {
+                                  std::function<void(const QString&, const QJsonObject&)> done,
+                                  bool guideOnly) {
   if (owner->property("guideShortcutPending").toBool()) {
     if (done) done("handled", {});
     return;
@@ -184,8 +185,10 @@ void GuideClient::requestShortcut(const QString& node, QObject* owner,
   retry->setSingleShot(true);
   auto clock = std::make_shared<QElapsedTimer>(); clock->start();
   auto started = std::make_shared<bool>(false);
-  QObject::connect(retry, &QTimer::timeout, owner, [retry, clock, started, node, owner, done] {
-    request({{"action", "shortcut"}, {"node", node}}, owner,
+  QObject::connect(retry, &QTimer::timeout, owner, [retry, clock, started, node, guideOnly, owner, done] {
+    QJsonObject payload{{"action", "shortcut"}, {"node", node}};
+    if (guideOnly) payload.insert("guideOnly", true);
+    request(payload, owner,
             [retry, clock, started, owner, done](const QString& result, const QJsonObject& reply) {
       if (result != "unavailable" || clock->elapsed() >= 1800) {
         owner->setProperty("guideShortcutPending", false);
@@ -201,14 +204,16 @@ void GuideClient::requestShortcut(const QString& node, QObject* owner,
   retry->start(0);
 }
 
-QString GuideClient::routeShortcut(const QString& node) {
+QString GuideClient::routeShortcut(const QString& node, bool guideOnly) {
   QLockFile lock(socketPath() + ".shortcut-lock");
   // Separate keyboard shortcut processes share the same in-flight request.
   if (!lock.tryLock()) return "handled";
   QEventLoop loop;
   QString result;
   QElapsedTimer elapsed; elapsed.start();
-  requestShortcut(node, &loop, [&loop, &result](const QString& reply, const QJsonObject&) { result = reply; loop.quit(); });
+  requestShortcut(
+      node, &loop, [&loop, &result](const QString& reply, const QJsonObject&) { result = reply; loop.quit(); },
+      guideOnly);
   loop.exec();
   qInfo("Guide timing: shortcut IPC elapsed_ms=%lld result=%s", elapsed.elapsed(), qPrintable(result));
   return result;

@@ -194,15 +194,19 @@ QString AskService::Game::formattedContext() const {
 AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariantMap& metadata) {
   Game game;
   if (session.isEmpty()) return game;
+  const auto nonNull = [](const QString& s) { return s.isNull() ? QStringLiteral("") : s; };
   game.pid = session.value(QStringLiteral("pid")).toLongLong();
   game.procStart = session.value(QStringLiteral("procStart")).toLongLong();
-  game.source = session.value(QStringLiteral("source")).toString().trimmed();
-  game.runner = metadata.value(QStringLiteral("runner"), session.value(QStringLiteral("runner"))).toString().trimmed();
-  game.appId = metadata.value(QStringLiteral("appId")).toString().trimmed();
-  if (game.appId.isEmpty()) game.appId = session.value(QStringLiteral("path")).toString().trimmed();
-  game.title = metadata.value(QStringLiteral("title")).toString().trimmed();
+  game.source = nonNull(session.value(QStringLiteral("source")).toString().trimmed());
+  game.runner = nonNull(
+      metadata.value(QStringLiteral("runner"), session.value(QStringLiteral("runner")))
+          .toString()
+          .trimmed());
+  game.appId = nonNull(metadata.value(QStringLiteral("appId")).toString().trimmed());
+  if (game.appId.isEmpty()) game.appId = nonNull(session.value(QStringLiteral("path")).toString().trimmed());
+  game.title = nonNull(metadata.value(QStringLiteral("title")).toString().trimmed());
   if (game.title.isEmpty() && !session.value(QStringLiteral("nameFromWindowTitle")).toBool()) {
-    game.title = session.value(QStringLiteral("name")).toString().trimmed();
+    game.title = nonNull(session.value(QStringLiteral("name")).toString().trimmed());
   }
   for (const auto& key : {QStringLiteral("platform"), QStringLiteral("system")}) {
     const auto value = metadata.value(key);
@@ -222,6 +226,21 @@ AskService::Game AskService::gameFrom(const QVariantMap& session, const QVariant
   game.recentAchievements = metadata.value(QStringLiteral("recentUnlockedAchievements")).toStringList();
   if (game.pid <= 0) return {};
   return game;
+}
+
+bool AskService::removeSafeShotFile(const QString& rootFolder, const QString& path) {
+  if (rootFolder.isEmpty() || path.isEmpty()) return false;
+  const QString shotsDir = rootFolder + QStringLiteral("/shots");
+  if (!validShotDirectoryChain(rootFolder, shotsDir)) return false;
+  const QString canonShots = QFileInfo(shotsDir).canonicalFilePath();
+  const QFileInfo info(path);
+  if (!info.exists() || !info.isFile() || info.isSymLink()) return false;
+  if (info.ownerId() != static_cast<uint>(::geteuid())) return false;
+  if (!isGeneratedAskCaptureName(info.fileName())) return false;
+  if (QFileInfo(info.absolutePath()).canonicalFilePath() != canonShots) return false;
+  const QString canonFile = info.canonicalFilePath();
+  if (canonFile.isEmpty() || !canonFile.startsWith(canonShots + QLatin1Char('/'))) return false;
+  return QFile::remove(canonFile);
 }
 
 QString AskService::shotFolder() const {
@@ -251,10 +270,12 @@ void AskService::follow(const Game& game) {
   const auto agent = m_agent;
   reload();
   bool changed = before != available() || agent != m_agent;
+  bool gameSwitched = false;
   if (game.pid > 0 && (m_game.pid <= 0 || !game.sameIdentity(m_game))) {
     reset();
     m_game = game;
     changed = true;
+    gameSwitched = true;
   } else if (game.pid > 0) {
     // Replace progression fields unconditionally on every authoritative snapshot so deleted or
     // cleared fields never remain stale.
@@ -275,14 +296,17 @@ void AskService::follow(const Game& game) {
     m_game = {};
     changed = true;
   }
+  if (gameSwitched && available()) emit gameChanged(m_game);
   if (changed) emit statusChanged();
 }
 
 void AskService::reload() {
+  const bool wasEnabled = m_enabled;
   m_enabled = AskAgent::enabledIn(m_environment.configPath);
   const auto agent = AskAgent::defaultAgent(m_environment.home);
   if (agent != m_agent || !m_enabled) reset();
   m_agent = agent;
+  if (wasEnabled && !m_enabled) emit disabled();
 }
 
 bool AskService::available() const { return m_enabled && m_agent.supported && storageReady(); }
@@ -481,7 +505,26 @@ void AskService::finish(const AskAgent::Reply& reply, const QString& fallbackErr
 }
 
 void AskService::clearConversation() {
+  const Game current = m_game;
   reset();
+  if (!current.source.isEmpty() && !current.appId.isEmpty()) emit conversationCleared(current);
+  emit statusChanged();
+}
+
+void AskService::setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns) {
+  if (!available() || !m_game.sameIdentity(game) || m_state == QStringLiteral("thinking") ||
+      !m_turns.isEmpty() || turns.isEmpty()) {
+    return;
+  }
+  m_turns = turns;
+  while (m_turns.size() > 12) m_turns.removeFirst();
+  for (qsizetype i = m_turns.size() - 1; i >= 0; --i) {
+    if (m_turns.at(i).role == QStringLiteral("assistant") && !m_turns.at(i).text.isEmpty()) {
+      m_text = m_turns.at(i).text;
+      m_state = QStringLiteral("answer");
+      break;
+    }
+  }
   emit statusChanged();
 }
 

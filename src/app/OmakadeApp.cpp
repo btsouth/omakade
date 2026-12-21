@@ -174,16 +174,26 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   if (guideShortcut && !guideFallback && !fullscreenToggleRequest) {
     // This path exits before loading a Qt platform, theme, library, models or QML.
     QCoreApplication commandApplication(argc, argv);
-    const auto result = GuideClient::routeShortcut(optionValue(rawArguments, "--guide-device"));
+    const auto result =
+        GuideClient::routeShortcut(optionValue(rawArguments, "--guide-device"), guideOnlyToggle);
     if (result == "handled" || result == "locked") return EXIT_SUCCESS;
     if (guideOnlyToggle) {
       // Explicit guide toggle (e.g. from the bar widget menu) must never silently enter Game
-      // Mode behind the user's desktop when no game is active.
-      if (result == "fallback" || result == "fullscreen") {
+      // Mode behind the user's desktop.
+      QString detail;
+      if (result == "no-game" || result == "fallback" || result == "fullscreen") {
+        detail = QStringLiteral("No running game detected.");
+      } else if (result == "disabled") {
+        detail = QStringLiteral("In-game guide is unavailable or disabled in Settings.");
+      } else if (result == "parked") {
+        detail = QStringLiteral("Resume Game Mode before opening the guide.");
+      } else if (result == "preparing" || result == "unavailable") {
+        detail = QStringLiteral("In-game guide is not ready yet.");
+      }
+      if (!detail.isEmpty()) {
         const QString sender = QStandardPaths::findExecutable(QStringLiteral("omarchy-notification-send"));
         if (!sender.isEmpty()) {
-          QProcess::startDetached(sender, {QStringLiteral("In-game guide"),
-                                           QStringLiteral("No running game detected.")});
+          QProcess::startDetached(sender, {QStringLiteral("In-game guide"), detail});
         }
       }
       return EXIT_SUCCESS;
@@ -982,6 +992,11 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     }
     if (!PlayRequest::perform(unifiedGames, headlessLauncher, key, &error)) {
       qCritical().noquote() << error;
+      const QString sender =
+          QStandardPaths::findExecutable(QStringLiteral("omarchy-notification-send"));
+      if (!sender.isEmpty() && !error.trimmed().isEmpty()) {
+        QProcess::startDetached(sender, {QStringLiteral("Omakade"), error.trimmed()});
+      }
       return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
@@ -1921,11 +1936,11 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   QObject::connect(&singleInstance, &SingleInstance::playRequested, &application,
                    [&unifiedGames, &launcher, &gameMode, rootObject](const QString& key) {
                      const LaunchKey request = LaunchKey::parse(key);
-                     // With launcher windows held in Game Mode, a Sunshine launch goes out
+                     const QVariantMap installation =
+                         PlayRequest::findInstallation(unifiedGames, request, nullptr);
+                     // With launcher windows held in Game Mode, a quick launch goes out
                      // the way Play does, so the launch hold keeps its launcher out of sight.
                      if (gameMode.active() && gameMode.holdLaunchers()) {
-                       const QVariantMap installation =
-                           PlayRequest::findInstallation(unifiedGames, request, nullptr);
                        QVariant taken = false;
                        if (!installation.isEmpty() &&
                            installation.value(QStringLiteral("installed"), true).toBool() &&
@@ -1938,9 +1953,20 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                      }
                      QString error;
                      const bool okay = PlayRequest::perform(unifiedGames, launcher, request, &error);
-                     QMetaObject::invokeMethod(
-                         rootObject, "showToast",
-                         Q_ARG(QVariant, okay ? QStringLiteral("Launching from Sunshine") : error));
+                     const QString title = installation.value(QStringLiteral("title")).toString().trimmed();
+                     const QString launchedMsg =
+                         title.isEmpty() ? QStringLiteral("Launching game")
+                                         : QStringLiteral("Launching %1").arg(title);
+                     QMetaObject::invokeMethod(rootObject, "showToast",
+                                               Q_ARG(QVariant, okay ? launchedMsg : error));
+                     if (!okay && !error.trimmed().isEmpty()) {
+                       const QString sender = QStandardPaths::findExecutable(
+                           QStringLiteral("omarchy-notification-send"));
+                       if (!sender.isEmpty()) {
+                         QProcess::startDetached(sender,
+                                                 {QStringLiteral("Omakade"), error.trimmed()});
+                       }
+                     }
                    });
   QObject::connect(&singleInstance, &SingleInstance::rescanRequested, &application,
                    [&retroArchLibrary, &pcsx2Library, &rpcs3Library, &ppssppLibrary, &ryujinxLibrary,

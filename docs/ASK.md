@@ -22,7 +22,8 @@ Inside the **Ask** view you can:
 - **Save to Notes:** Explicitly append the latest Ask answer to that game's
   local personal note (`game_notes`) with a date stamp so you can review it in
   Game Details or the guide's **Notes** view later.
-- **Clear:** Clear the active conversation thread for the current session.
+- **Clear:** Clear the active conversation thread and delete that game's saved
+  rows from the local Ask history.
 
 Ask is **off by default**. Turn it on in **Settings > Controls > In-game Ask**.
 
@@ -59,4 +60,7 @@ sockets (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`,
   game exit, or daemon startup.
 - Completed Q&A exchanges are saved locally in a rolling per-game log (newest
   20 entries per game in `ask_history` inside the owner-only library database)
-  and are excluded from portable backups unless you click **Save to Notes**.
+  so you can pick up where you left off. Clicking **Clear** deletes that game's
+  saved rows, turning **Ask** off deletes all saved Ask history, and Replace
+  backup restores clear `ask_history`. Ask history is excluded from portable
+  backups unless you click **Save to Notes**.

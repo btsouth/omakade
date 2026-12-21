@@ -189,6 +189,9 @@ bool restoreDatabase(QSqlDatabase& database, const QString& artworkDirectory,
     QSet<QString> tables;
     while (query.next())
       tables.insert(query.value(0).toString());
+    if (tables.contains(QStringLiteral("ask_history")) &&
+        !query.exec(QStringLiteral("DELETE FROM ask_history")))
+      return fail("Could not replace existing Ask history.");
     for (const QString& table : {QStringLiteral("games"), QStringLiteral("lutris_games"),
                                  QStringLiteral("heroic_games"), QStringLiteral("faugus_games"),
                                  QStringLiteral("retroarch_games"), QStringLiteral("pcsx2_games"),

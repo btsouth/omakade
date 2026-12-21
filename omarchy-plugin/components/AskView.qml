@@ -28,6 +28,17 @@ Column {
     if (turns.length > 0 || hasFailure || g.asking) list.push("clear")
     return list
   }
+  readonly property var allStops: ["input"].concat(actions)
+  readonly property string sessionKey: {
+    var tok = g.backend ? String(g.backend.token || "") : ""
+    var gm = g.game || ({})
+    return tok + "|" + String(gm.pid || "") + "|" + String(gm.source || "") + "|" + String(gm.title || "")
+  }
+  onSessionKeyChanged: {
+    followUpInput.text = ""
+    followUpInput.focus = false
+    if (view.g) view.g.askTyping = false
+  }
 
   function actionLabel(key) {
     switch (key) {
@@ -40,7 +51,9 @@ Column {
   }
 
   function triggerAction(key) {
-    if (key === "newshot") {
+    if (key === "input") {
+      followUpInput.forceActiveFocus()
+    } else if (key === "newshot") {
       if (view.g.asking) return
       var q = followUpInput.text.trim()
       followUpInput.text = ""
@@ -70,8 +83,8 @@ Column {
       followUpInput.focus = false
       view.g.askTyping = false
     } else {
-      if (view.actions.indexOf(view.g.askCursor) < 0 && view.actions.length > 0)
-        view.g.askCursor = view.actions[0]
+      if (view.allStops.indexOf(view.g.askCursor) < 0 && view.allStops.length > 0)
+        view.g.askCursor = view.allStops[0]
       Qt.callLater(function() {
         var maxY = Math.max(0, threadFlick.contentHeight - threadFlick.height)
         threadFlick.contentY = maxY
@@ -79,15 +92,29 @@ Column {
     }
   }
 
-  onActionsChanged: {
-    if (view.actions.indexOf(view.g.askCursor) < 0)
-      view.g.askCursor = view.actions.length > 0 ? view.actions[0] : ""
+  onAllStopsChanged: {
+    if (view.allStops.indexOf(view.g.askCursor) < 0)
+      view.g.askCursor = view.allStops.length > 0 ? view.allStops[0] : ""
   }
 
   Connections {
     target: view.g
     function onAskActionTriggered(key) {
       if (view.visible) view.triggerAction(key)
+    }
+    function onAskFocusInputRequested(initialText) {
+      if (!view.visible) return
+      view.g.askCursor = "input"
+      followUpInput.forceActiveFocus()
+      if (initialText && initialText.length > 0 && followUpInput.text.length < followUpInput.maximumLength) {
+        followUpInput.text = (followUpInput.text + initialText).slice(0, followUpInput.maximumLength)
+        followUpInput.cursorPosition = followUpInput.text.length
+      }
+    }
+    function onAskExitTypingRequested() {
+      followUpInput.focus = false
+      view.g.askTyping = false
+      view.g.focusKeys()
     }
   }
 
@@ -253,17 +280,21 @@ Column {
   // Follow-up input (text-only; no extra screenshot unless the player chooses New shot).
   Rectangle {
     id: inputBox
+    readonly property bool cursorOnInput: !view.g.askTyping && view.g.askCursor === "input"
     width: parent.width
     height: view.g.sized(Style.space(42))
     radius: view.g.sized(Style.radiusSmall)
-    color: followUpInput.activeFocus ? Util.alpha(view.g.selectedTone, 0.10) : view.g.fill
-    border.width: followUpInput.activeFocus ? 2 : 1
-    border.color: followUpInput.activeFocus ? view.g.accentInk : view.g.edge
+    color: (followUpInput.activeFocus || cursorOnInput) ? Util.alpha(view.g.selectedTone, 0.12) : view.g.fill
+    border.width: (followUpInput.activeFocus || cursorOnInput) ? 2 : 1
+    border.color: (followUpInput.activeFocus || cursorOnInput) ? view.g.accentInk : view.g.edge
 
     MouseArea {
       anchors.fill: parent
       cursorShape: Qt.IBeamCursor
-      onClicked: followUpInput.forceActiveFocus()
+      onClicked: {
+        view.g.askCursor = "input"
+        followUpInput.forceActiveFocus()
+      }
     }
 
     Text {
@@ -400,7 +431,8 @@ Column {
     Text {
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
-      text: view.g.askTyping ? "Enter send \u00b7 Esc done" : "Up / Down scroll"
+      text: view.g.askTyping ? ("Enter send \u00b7 " + view.g.buttons[1] + " done")
+                             : (view.g.family === "keyboard" ? "Type to ask \u00b7 Up/Down scroll" : "Up/Down scroll \u00b7 Left/Right select")
       color: view.g.quiet
       font.family: view.g.fontFamily
       font.pixelSize: view.g.sized(Style.font.small)

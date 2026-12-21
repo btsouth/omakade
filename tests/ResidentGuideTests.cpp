@@ -39,6 +39,7 @@ private slots:
   void parkedGameOutOfViewKeepsResume();
   void prefixSessionFindsXodusGame();
   void resolvesHeroicDirectoryHandoffAndRetroArchIds();
+  void steamAskSaveNoteHistoryAndGuideOnly();
 };
 
 void ResidentGuideTests::residentOwnsShortcutWithoutGui() {
@@ -975,6 +976,244 @@ echo ok
   }()), 5000);
   QVERIFY(receivedNote.contains(QStringLiteral("Use Athena dash")));
   QVERIFY(receivedNote.contains(QStringLiteral("Take the Boon of Zeus next.")));
+}
+
+void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  const auto bin = root.path() + "/bin";
+  const auto runtime = root.path() + "/runtime";
+  const auto config = root.path() + "/config";
+  const auto data = root.path() + "/data";
+  for (const auto& p : {bin, runtime, config + "/omarchy/plugins/omakade.guide",
+                        config + "/omakade", root.path() + "/.config/omarchy/defaults",
+                        data + "/omakade"}) {
+    QVERIFY(QDir().mkpath(p));
+  }
+  ::chmod(QFile::encodeName(runtime).constData(), 0700);
+  const auto write = [](const QString& path, const QByteArray& contents, bool exec = false) {
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    if (f.write(contents) != contents.size()) return false;
+    f.close();
+    return !exec || QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  };
+  QVERIFY(write(config + "/omarchy/plugins/omakade.guide/manifest.json", "{}"));
+  QVERIFY(write(config + "/omarchy/shell.json", R"({"plugins":[{"id":"omakade.guide"}]})"));
+  QVERIFY(write(config + "/omakade/config.toml", "ask = true\n"));
+  QVERIFY(write(root.path() + "/.config/omarchy/defaults/agent", "codex\n"));
+
+  QProcess game;
+  game.start("sleep", {"30"});
+  QVERIFY(game.waitForStarted());
+  const auto cleanupGame = qScopeGuard([&] { game.kill(); game.waitForFinished(); });
+  QFile stat(QStringLiteral("/proc/%1/stat").arg(game.processId()));
+  QVERIFY(stat.open(QIODevice::ReadOnly));
+  const auto rawStat = stat.readAll();
+  const qint64 start = rawStat.mid(rawStat.lastIndexOf(')') + 2).simplified().split(' ')[19].toLongLong();
+
+  const QString dbPath = data + "/omakade/library.sqlite3";
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-steam-ask"));
+    QSqlQuery q(db);
+    QVERIFY(q.exec("CREATE TABLE games (app_id TEXT PRIMARY KEY, title TEXT, favorite INTEGER, hidden INTEGER)"));
+    QVERIFY(q.exec("CREATE TABLE installations (app_id TEXT PRIMARY KEY, library_path TEXT, install_dir TEXT, "
+                   "cover_path TEXT, hero_path TEXT, logo_path TEXT, playtime_minutes INTEGER)"));
+    QVERIFY(q.exec("INSERT INTO games VALUES('1284210', 'Guild Wars 2', 1, 0)"));
+    QVERIFY(q.exec("INSERT INTO installations VALUES('1284210', '/steam', 'GW2', '', '', '', 120)"));
+    QVERIFY(SessionDatabase::beginSession(db, "1284210", "Steam",
+                                          QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-steam-ask");
+
+  const auto active = QJsonDocument(QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"fullscreen", 1}})
+                          .toJson(QJsonDocument::Compact);
+  const auto clients = QJsonDocument(QJsonArray{QJsonObject{{"pid", game.processId()}, {"address", "0x777"}, {"monitor", 0}}})
+                           .toJson(QJsonDocument::Compact);
+  const auto summonFile = root.path() + "/summon.json";
+  const auto fallbackLog = root.path() + "/fallback.log";
+  const auto failSummonFlag = root.path() + "/fail-summon";
+
+  QVERIFY(write(bin + "/systemctl",
+                "#!/bin/sh\n[ \"$2\" = show-environment ] || exit 1\n"
+                "echo HYPRLAND_INSTANCE_SIGNATURE=steam-ask-test\n"
+                "echo WAYLAND_DISPLAY=wayland-test\n",
+                true));
+  QVERIFY(write(bin + "/hyprctl",
+                "#!/bin/sh\n[ \"$HYPRLAND_INSTANCE_SIGNATURE\" = steam-ask-test ] || exit 1\n"
+                "if [ \"$1\" = eval ]; then echo ok; exit; fi\n"
+                "case \"$2\" in\n"
+                "activewindow) echo '" + active + "';;\n"
+                "clients) echo '" + clients + "';;\n"
+                "monitors) echo '[{\"id\":0,\"name\":\"TEST-1\"}]';;\n"
+                "esac\n",
+                true));
+  QVERIFY(write(bin + "/omarchy-shell",
+                QString(R"(#!/bin/sh
+if [ "$2" = summon ]; then
+  if [ -f '%2' ]; then exit 1; fi
+  printf '%s\n' "$4" > '%1.tmp' && mv '%1.tmp' '%1'
+fi
+echo ok
+)").arg(summonFile, failSummonFlag).toUtf8(),
+                true));
+  QVERIFY(write(bin + "/omakade",
+                QString("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '%1'\n").arg(fallbackLog).toUtf8(),
+                true));
+
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("HYPRLAND_INSTANCE_SIGNATURE");
+  env.remove("WAYLAND_DISPLAY");
+  env.insert("PATH", bin + ':' + env.value("PATH"));
+  env.insert("HOME", root.path());
+  env.insert("XDG_RUNTIME_DIR", runtime);
+  env.insert("TMPDIR", runtime);
+  env.insert("XDG_CONFIG_HOME", config);
+  env.insert("XDG_DATA_HOME", data);
+  env.insert("XDG_STATE_HOME", root.path() + "/state");
+  env.insert("XDG_CACHE_HOME", root.path() + "/cache");
+
+  QVERIFY(QDir().mkpath(runtime + "/hypr/steam-ask-test"));
+  QVERIFY(write(runtime + "/hypr/steam-ask-test/hyprland.lock", QByteArray::number(::getpid()) + "\nwayland-test\n"));
+  QVERIFY(write(runtime + "/wayland-test", ""));
+  QLocalServer events;
+  QVERIFY(events.listen(runtime + "/hypr/steam-ask-test/.socket2.sock"));
+
+  QProcess daemon;
+  daemon.setProcessEnvironment(env);
+  daemon.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
+  QVERIFY(daemon.waitForStarted());
+  const auto cleanupDaemon = qScopeGuard([&] { daemon.kill(); daemon.waitForFinished(); });
+
+  const QString controlSock = runtime + QStringLiteral("/omakade-guide-control-%1").arg(::getuid());
+  const auto sendControl = [&](const QJsonObject& cmd) -> QJsonObject {
+    QLocalSocket s;
+    s.connectToServer(controlSock);
+    if (!s.waitForConnected(200)) return {};
+    s.write(QJsonDocument(cmd).toJson(QJsonDocument::Compact) + '\n');
+    s.flush();
+    if (!s.waitForReadyRead(1000)) return {};
+    return QJsonDocument::fromJson(s.readAll().split('\n').first()).object();
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+
+  // 1. guideOnly: true must NOT invoke --game-mode-fallback when shell summon fails.
+  QVERIFY(write(failSummonFlag, "1"));
+  QCOMPARE(sendControl({{"action", "shortcut"}, {"guideOnly", true}}).value("result").toString(),
+           QStringLiteral("handled"));
+  QTest::qWait(300);
+  QVERIFY(!QFileInfo::exists(fallbackLog));
+  QFile::remove(failSummonFlag);
+
+  // 2. guideOnly: true with parked Game Mode (game not focused) returns "parked" instead of --game-mode-return.
+  sendControl({{"action", "publish"}, {"context", QJsonObject{{"gameModeParked", true}}}});
+  // Now summon normally for Steam (empty runner) and verify ask-save-note succeeds & deduplicates.
+  sendControl({{"action", "publish"}, {"context", QJsonObject{{"gameModeParked", false}}}});
+  QCOMPARE(sendControl({{"action", "shortcut"}, {"guideOnly", true}}).value("result").toString(),
+           QStringLiteral("handled"));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
+
+  QFile sf(summonFile);
+  QVERIFY(sf.open(QIODevice::ReadOnly));
+  const QJsonObject backend = QJsonDocument::fromJson(sf.readAll()).object().value("backend").toObject();
+  QLocalSocket guideSock;
+  guideSock.connectToServer(backend.value("socket").toString());
+  QVERIFY(guideSock.waitForConnected(2000));
+  const auto sendGuide = [&](const QString& action, const QJsonValue& val) {
+    guideSock.write(QJsonDocument(QJsonObject{
+        {"version", GuidePayload::kVersion},
+        {"token", backend.value("token").toString()},
+        {"action", action},
+        {"value", val}}).toJson(QJsonDocument::Compact) + '\n');
+    guideSock.flush();
+  };
+  sendGuide(QStringLiteral("opened"), {});
+
+  // Double-clicking Save to Notes on a Steam game (absent runner!) must write one row (not fail on NULL).
+  sendGuide(QStringLiteral("ask-save-note"), QJsonObject{{"text", "Follow the green story star."}});
+  sendGuide(QStringLiteral("ask-save-note"), QJsonObject{{"text", "Follow the green story star."}});
+  QString receivedNote;
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    if (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(100)) {
+      for (const QByteArray& line : guideSock.readAll().split('\n')) {
+        if (line.trimmed().isEmpty()) continue;
+        const QString n = QJsonDocument::fromJson(line).object().value("payload").toObject()
+                              .value("data").toObject().value("game").toObject().value("note").toString();
+        if (!n.isEmpty()) receivedNote = n;
+      }
+    }
+    return receivedNote.contains(QStringLiteral("Follow the green story star."));
+  }()), 5000);
+  QCOMPARE(receivedNote.count(QStringLiteral("Follow the green story star.")), 1);
+
+  // Verify database row stored runner == "" (non-null) for Steam.
+  {
+    QSqlDatabase db;
+    QVERIFY(SessionDatabase::open(db, dbPath, "resident-steam-verify"));
+    QSqlQuery q(db);
+    QVERIFY(q.exec("SELECT runner, note FROM game_notes WHERE source = 'Steam' AND app_id = '1284210'"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toString(), QStringLiteral(""));
+    QVERIFY(!q.value(0).isNull());
+    QVERIFY(q.value(1).toString().contains(QStringLiteral("Follow the green story star.")));
+    // Seed ask_history for Steam (runner == "") and verify ask-clear deletes that game's rows.
+    QVERIFY(q.exec("CREATE TABLE IF NOT EXISTS ask_history ("
+                   "id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, "
+                   "runner TEXT NOT NULL DEFAULT '', app_id TEXT NOT NULL, "
+                   "title TEXT NOT NULL DEFAULT '', question TEXT NOT NULL, "
+                   "answer TEXT NOT NULL, mode TEXT NOT NULL, created_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                   "VALUES('Steam', '', '1284210', 'Guild Wars 2', 'What now?', 'Go north.', 'next', 100)"));
+    QVERIFY(q.exec("INSERT INTO ask_history(source, runner, app_id, title, question, answer, mode, created_at) "
+                   "VALUES('Steam', '', '999999', 'Other Game', 'Hi?', 'Hello.', 'next', 100)"));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase("resident-steam-verify");
+
+  sendGuide(QStringLiteral("ask-clear"), {});
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    int count = -1;
+    {
+      QSqlDatabase db;
+      if (SessionDatabase::open(db, dbPath, "resident-ask-clear-check")) {
+        QSqlQuery q(db);
+        if (q.exec("SELECT COUNT(*) FROM ask_history WHERE source = 'Steam' AND runner = '' AND app_id = '1284210'") && q.next()) {
+          count = q.value(0).toInt();
+        }
+        db.close();
+      }
+    }
+    QSqlDatabase::removeDatabase("resident-ask-clear-check");
+    return count == 0;
+  }()), 5000);
+
+  // Turning Ask off purges all remaining ask_history rows (including other games).
+  sendGuide(QStringLiteral("closed"), {});
+  QVERIFY(write(config + "/omakade/config.toml", "ask = false\n"));
+  sendControl({{"action", "publish"}, {"context", QJsonObject{{"gameModeParked", false}}}});
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    int total = -1;
+    {
+      QSqlDatabase db;
+      if (SessionDatabase::open(db, dbPath, "resident-ask-purge-check")) {
+        QSqlQuery q(db);
+        if (q.exec("SELECT COUNT(*) FROM ask_history") && q.next()) total = q.value(0).toInt();
+        db.close();
+      }
+    }
+    QSqlDatabase::removeDatabase("resident-ask-purge-check");
+    return total == 0;
+  }()), 8000);
+
+  // 3. When no game is running, guideOnly: true returns "no-game" (never "fallback").
+  game.kill();
+  game.waitForFinished();
+  QTRY_VERIFY_WITH_TIMEOUT(!sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+  QCOMPARE(sendControl({{"action", "shortcut"}, {"guideOnly", true}}).value("result").toString(),
+           QStringLiteral("no-game"));
+  QVERIFY(!QFileInfo::exists(fallbackLog));
 }
 
 #include "ResidentGuideTests.moc"

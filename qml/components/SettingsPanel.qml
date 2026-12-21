@@ -2144,7 +2144,7 @@ import "Counts.js" as Counts
                            : Preferences.askAgentName !== ""
                              ? "Default Omarchy agent (" + Preferences.askAgentName + ") is not supported yet. Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent."
                              : "Choose Claude Code or Codex in Omarchy Setup > Defaults > Agent to enable Ask.")
-                          + " Sends a screenshot of your verified game window, its title, unlocked achievements, and playtime to your agent's provider under your own account when you ask; personal notes and window titles are not sent, local file and shell access stay off, and screenshots are deleted automatically."
+                          + " Sends a screenshot of your verified game window, its title, unlocked achievements, playtime, typed follow-up questions, and recent Ask turns to your agent's provider under your own account when you ask; personal notes and window titles are not sent, local file and shell access stay off, and screenshots are deleted automatically. Up to 20 recent Ask exchanges per game are saved locally so you can pick up where you left off; Clear removes a game's history and turning Ask off deletes all saved Ask history."
                     color: Theme.mutedText
                     font.family: Theme.fontFamily
                     font.pixelSize: UiMetrics.supporting * settingsPanel.uiScale

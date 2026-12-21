@@ -16,12 +16,15 @@ BarWidget {
   moduleName: "omakade.guide"
 
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ""
+  readonly property string stateDir: Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") ? (Quickshell.env("HOME") + "/.local/state") : "")
   readonly property string sessionsPath: runtimeDir ? (runtimeDir + "/omakade/live-sessions.json") : ""
+  readonly property string recordingPath: stateDir ? (stateDir + "/omarchy/guide/recording.json") : ""
   readonly property string helper: String(Qt.resolvedUrl("guide-files.py")).replace("file://", "")
   property var live: ({running: false, title: "", source: "", elapsedSeconds: 0, recording: false, highlightsAvailable: false})
   property var recentGames: []
   property string recentLabel: "RECENT GAMES"
   property bool popupOpen: false
+  property int selectedGameIndex: -1
   readonly property bool active: !!live.running
   readonly property color fg: root.bar ? root.bar.barForeground : Commons.Color.menu.text
   readonly property color popupFg: root.bar ? root.bar.foreground : Commons.Color.popups.text
@@ -46,7 +49,11 @@ BarWidget {
   implicitHeight: barSize
 
   onPopupOpenChanged: {
-    if (popupOpen && !menuLoader.running) menuLoader.running = true
+    selectedGameIndex = -1
+    if (popupOpen) {
+      if (!menuLoader.running) menuLoader.running = true
+      Qt.callLater(function() { if (popupOpen) popupKeys.forceActiveFocus() })
+    }
   }
 
   function applySessionsJson(raw) {
@@ -110,14 +117,33 @@ BarWidget {
     }
   }
 
-  // Re-reads live-sessions.json in-process every 4 s (no subprocess) so creation,
-  // atomic QSaveFile replacement, and removal are always noticed reliably.
+  // Watches the guide recorder state file in-process so recording-only state
+  // (without a detected game, or across shell restarts) is always discovered.
+  FileView {
+    id: recordingFile
+    path: root.recordingPath
+    printErrors: false
+    watchChanges: root.recordingPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
+    onLoaded: {
+      if (text().trim() !== "" && !recPoller.running) recPoller.running = true
+    }
+    onFileChanged: reload()
+    onLoadFailed: {
+      if (root.live.recording && !recPoller.running) recPoller.running = true
+    }
+  }
+
+  // Re-reads live-sessions.json and recording.json in-process every 4 s (no subprocess
+  // while idle) so creation, atomic QSaveFile replacement, and removal are always noticed.
   Timer {
     id: sessionsSync
     interval: 4000
     repeat: true
-    running: root.sessionsPath !== "" && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
-    onTriggered: sessionsFile.reload()
+    running: (root.sessionsPath !== "" || root.recordingPath !== "") && (!root.bar || (!root.bar.barHidden && !root.bar.sessionLocked))
+    onTriggered: {
+      if (root.sessionsPath !== "") sessionsFile.reload()
+      if (root.recordingPath !== "") recordingFile.reload()
+    }
   }
 
   Process {
@@ -219,10 +245,44 @@ BarWidget {
     contentWidth: popup.fittedContentWidth(Style.space(300))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
-    Column {
-      id: column
-      width: parent.width
-      spacing: Style.space(10)
+    Item {
+      id: popupKeys
+      anchors.fill: parent
+      focus: root.popupOpen
+      Keys.onEscapePressed: root.close()
+      Keys.onUpPressed: {
+        if (root.recentGames.length === 0) return
+        root.selectedGameIndex = root.selectedGameIndex <= 0 ? (root.recentGames.length - 1) : (root.selectedGameIndex - 1)
+      }
+      Keys.onDownPressed: {
+        if (root.recentGames.length === 0) return
+        root.selectedGameIndex = (root.selectedGameIndex + 1) % root.recentGames.length
+      }
+      Keys.onReturnPressed: activateSelected()
+      Keys.onEnterPressed: activateSelected()
+      Keys.onSpacePressed: activateSelected()
+
+      function activateSelected() {
+        if (root.selectedGameIndex < 0 || root.selectedGameIndex >= root.recentGames.length) return
+        var item = root.recentGames[root.selectedGameIndex]
+        var key = item && item.playKey ? String(item.playKey) : ""
+        if (!key) return
+        root.close()
+        Quickshell.execDetached(["omakade", "--play", key])
+      }
+
+      Flickable {
+        id: popupScroll
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: column.implicitHeight
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+
+        Column {
+          id: column
+          width: popupScroll.width
+          spacing: Style.space(10)
 
       // Active game section when a game is running.
       BorderSurface {
@@ -339,13 +399,15 @@ BarWidget {
           BorderSurface {
             id: gameRow
             required property var modelData
+            required property int index
             property bool hovered: false
+            readonly property bool highlighted: hovered || root.selectedGameIndex === index
 
             width: column.width
             height: gameInner.implicitHeight + Style.space(10)
             radius: Style.spacing.labelGap
-            color: hovered ? Style.selectedFillFor(root.popupFg, Commons.Color.accent) : "transparent"
-            borderSpec: hovered ? Border.controlSpec("normal", root.popupFg, Commons.Color.accent) : Border.none()
+            color: highlighted ? Style.selectedFillFor(root.popupFg, Commons.Color.accent) : "transparent"
+            borderSpec: highlighted ? Border.controlSpec("normal", root.popupFg, Commons.Color.accent) : Border.none()
 
             Row {
               id: gameInner
@@ -359,7 +421,7 @@ BarWidget {
               Text {
                 textFormat: Text.PlainText
                 text: "\u{f040a}"
-                color: gameRow.hovered ? Commons.Color.accent : Qt.darker(root.popupFg, 1.3)
+                color: gameRow.highlighted ? Commons.Color.accent : Qt.darker(root.popupFg, 1.3)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 anchors.verticalCenter: parent.verticalCenter
@@ -376,7 +438,7 @@ BarWidget {
                   color: root.popupFg
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.bodySmall
-                  font.bold: gameRow.hovered
+                  font.bold: gameRow.highlighted
                   elide: Text.ElideRight
                   width: parent.width
                 }
@@ -398,7 +460,7 @@ BarWidget {
               anchors.fill: parent
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onEntered: gameRow.hovered = true
+              onEntered: { gameRow.hovered = true; root.selectedGameIndex = gameRow.index }
               onExited: gameRow.hovered = false
               onClicked: {
                 var key = String(gameRow.modelData.playKey || "")
@@ -437,6 +499,8 @@ BarWidget {
             root.close()
             Quickshell.execDetached(["omakade"])
           }
+        }
+      }
         }
       }
     }

@@ -53,8 +53,8 @@ public:
       return pid == other.pid && procStart == other.procStart;
     }
     [[nodiscard]] bool sameIdentity(const Game& other) const {
-      return sameProcess(other) && source == other.source && appId == other.appId &&
-             title == other.title;
+      return sameProcess(other) && source == other.source && runner == other.runner &&
+             appId == other.appId && title == other.title;
     }
     [[nodiscard]] QString formattedContext() const;
   };
@@ -64,17 +64,24 @@ public:
 
   [[nodiscard]] static Environment defaultEnvironment();
   [[nodiscard]] static Game gameFrom(const QVariantMap& session, const QVariantMap& metadata);
+  // Removes a single Ask capture file only after verifying the full non-symlink, owner-only
+  // runtime directory chain and generated filename allowlist.
+  static bool removeSafeShotFile(const QString& rootFolder, const QString& path);
 
   [[nodiscard]] QString shotFolder() const;
   void follow(const Game& game);
   bool ask(const QString& mode, const QString& image = {}, const QString& question = {});
   void clearConversation();
+  void setConversationHistory(const Game& game, const QList<AskAgent::Turn>& turns);
   [[nodiscard]] QJsonObject guideStatus() const;
 
 signals:
   void statusChanged();
+  void gameChanged(const AskService::Game& game);
   void answerRecorded(const AskService::Game& game, const QString& question,
                       const QString& answer, const QString& mode);
+  void conversationCleared(const AskService::Game& game);
+  void disabled();
 
 private:
   void reload();

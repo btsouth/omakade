@@ -1294,8 +1294,17 @@ Item {
                             Accessible.name: "Personal game notes"
                             Binding { target: noteField; property: "font.pixelSize"; when: root.couchMode; value: 16 * root.uiScale }
                             readonly property string savedNote: root.game.note || ""
-                            onSavedNoteChanged: if (!activeFocus) text = savedNote
-                            Component.onCompleted: text = savedNote
+                            property string lastSyncedNote: ""
+                            onSavedNoteChanged: {
+                                if (!activeFocus || text === lastSyncedNote) {
+                                    text = savedNote
+                                    lastSyncedNote = savedNote
+                                }
+                            }
+                            Component.onCompleted: {
+                                text = savedNote
+                                lastSyncedNote = savedNote
+                            }
                             color: Theme.foreground
                             placeholderTextColor: Theme.mutedText
                             font.family: Theme.fontFamily

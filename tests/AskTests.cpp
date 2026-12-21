@@ -242,7 +242,7 @@ void AskTests::promptCarriesGameAndRules() {
   question.mode = AskAgent::Mode::Lookup;
   question.earlier = QStringLiteral("Talk to **Grim**.");
   const auto lookup = AskAgent::prompt(question);
-  QVERIFY(lookup.contains(QStringLiteral("Your earlier answer was: \"Talk to Grim.\"")));
+  QVERIFY(lookup.contains(QStringLiteral("{\"earlierAnswer\":\"Talk to Grim.\"}")));
   QVERIFY(lookup.contains(QStringLiteral("Search the web")));
 }
 
@@ -854,10 +854,42 @@ void AskTests::followUpAndConversationClearing() {
   // Empty follow-up question is rejected.
   QVERIFY(!service.ask(QStringLiteral("followup"), {}, QStringLiteral("   ")));
 
-  // clearConversation resets turns and state.
+  // gameFrom normalizes absent runner/title to non-null empty strings (safe for SQL NOT NULL).
+  const auto steamGame = AskService::gameFrom(
+      {{"pid", 555}, {"procStart", 9}, {"source", "Steam"}, {"path", "1284210"}}, {});
+  QVERIFY(!steamGame.runner.isNull());
+  QCOMPARE(steamGame.runner, QStringLiteral(""));
+  QVERIFY(!steamGame.title.isNull());
+
+  // sameIdentity distinguishes different runners for the same appId/process.
+  AskService::Game h1 = g;
+  h1.source = QStringLiteral("Heroic");
+  h1.runner = QStringLiteral("legendary");
+  AskService::Game h2 = h1;
+  h2.runner = QStringLiteral("gog");
+  QVERIFY(!h1.sameIdentity(h2));
+
+  // removeSafeShotFile deletes verified generated captures and refuses non-generated or symlinked files.
+  const QString safeShot = shot(service, QStringLiteral("ask-20261220-120000-000012.jpg"));
+  const QString userPhoto = service.shotFolder() + QStringLiteral("/vacation.jpg");
+  write(userPhoto, "keep");
+  QVERIFY(AskService::removeSafeShotFile(m_root->filePath(QStringLiteral("run/ask")), safeShot));
+  QVERIFY(!QFileInfo::exists(safeShot));
+  QVERIFY(!AskService::removeSafeShotFile(m_root->filePath(QStringLiteral("run/ask")), userPhoto));
+  QVERIFY(QFileInfo::exists(userPhoto));
+
+  // clearConversation emits conversationCleared and resets turns and state.
+  QSignalSpy clearedSpy(&service, &AskService::conversationCleared);
   service.clearConversation();
+  QCOMPARE(clearedSpy.count(), 1);
   QCOMPARE(service.guideStatus().value(QStringLiteral("state")).toString(), QStringLiteral("ready"));
   QVERIFY(!service.guideStatus().contains(QStringLiteral("turns")));
+
+  // Turning Ask off emits disabled().
+  QSignalSpy disabledSpy(&service, &AskService::disabled);
+  setEnabled(false);
+  service.follow(g);
+  QCOMPARE(disabledSpy.count(), 1);
 }
 
 QTEST_GUILESS_MAIN(AskTests)

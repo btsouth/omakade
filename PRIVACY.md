@@ -188,8 +188,11 @@ for a follow-up answer. Screenshots are stored exclusively in owner-only, non-sy
 finishes (for Codex immediately; for Claude immediately after **Look it up** or after a
 5-minute TTL), as well as on failure, timeout, policy violation, game switch, game exit, or
 startup. Completed Ask Q&A exchanges are stored locally in a rolling per-game log (newest 20
-entries per game in the `ask_history` table of the owner-only library database) and are
-excluded from portable backups unless you explicitly click **Save to Notes**.
+entries per game in the `ask_history` table of the owner-only library database) so you
+can see recent exchanges when returning to a game. Clicking **Clear** deletes that game's
+saved rows, turning **Ask** off in Settings deletes all saved Ask history, and Replace
+backup restores clear `ask_history`. Ask history is excluded from portable backups unless
+you explicitly click **Save to Notes**.
 
 ## Omarchy bar widget
 
