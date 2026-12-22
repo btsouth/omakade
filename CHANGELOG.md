@@ -2,40 +2,50 @@
 
 ## 2.0.0
 
-A major release focused on making gaming on Omarchy feel complete out of the box, from first launch on a fresh install to couch, TV, and handheld sessions.
+The biggest Omakade update so far: easier setup on a fresh Omarchy install, a much bigger in-game guide, more places to find your games, and save sync between machines.
 
-### First-run setup and live game tracking
+### Setup and game tracking
 
-- Added an Omarchy Gaming Setup panel for new installs with live readiness checks and one-click installs for Steam, RetroArch, Battle.net, Gaming Tools, and Xbox controller support.
-- Decoupled live game detection from playtime history recording. The in-game guide, Now Playing, Highlights, and optional Discord presence now recognize running games even if playtime recording is turned off. New installs default playtime recording to on while preserving any saved off setting; turning recording off writes zero database rows or journal bytes.
-- Extended live game matching across Heroic, Lutris, Faugus, Battle.net, GOG, Epic, Xodus Nexus, Manual games, and native ports using Wine prefix discovery and verified process identity.
+- A Gaming Setup panel for new installs shows what is ready and what is missing, with one-click installs for Steam, RetroArch, Battle.net, gaming tools and Xbox controller support.
+- The in-game guide, Now Playing, Highlights and Discord presence now work with playtime recording turned off. New installs record playtime by default, and if you turned it off it stays off.
+- Omakade recognizes running games from more launchers, including Heroic, Lutris, Faugus, Battle.net, GOG, Epic, manual games and native ports.
 
-### In-game guide 2.0 and Omarchy bar widget
+### In-game guide
 
-- Added full Achievements and read-only Notes views inside the in-game guide, plus full-width cards and clickable Back controls for mouse and touch use.
-- Added a System view inside the guide for live power profile switching, night light toggling, and display brightness control without leaving the game.
-- Added an opt-in Ask AI helper (**What now?**, dedicated **Ask** view with text-only follow-ups, **New shot**, **Look it up** on Claude Code, **Save to Notes**, and a bounded local per-game Ask log) powered by your local Claude Code or Codex CLI. Ask is off by default, sends a verified game-window screenshot (up to 1600 px) with game title, unlocked achievements, and playtime (never personal notes or window titles), isolates the CLI environment and tool policy, and deletes screenshots automatically.
-- Added an opt-in Omarchy shell bar widget that shows a compact gamepad icon when idle (zero background processes), expands to the live game or recording pill while playing, and opens a native popup menu with Open Guide, Save Clip, recent-game quick launch, Game Mode, and Open Omakade.
+- See all your achievements and read your notes for the game without leaving it.
+- Change the power profile, night light and screen brightness from the new System view.
+- Ask (off by default) answers "What now?" using your own Claude Code or Codex. You can ask follow-ups, take a new screenshot, look things up on the web with Claude Code, and save an answer to the game's notes. It sends a screenshot of the game window with the game's title, your unlocked achievements and playtime. It never sends your notes, and it deletes the screenshot afterwards.
+- Games known to be online no longer pause when you open the guide.
 
-### System Game Mode and Pro Gamescope
+### Omarchy bar
 
-- Game Mode now integrates with Omarchy system controls: AC-only performance power profile holds (releasing automatically if unplugged on a handheld), night light suspension, and Hyprland VRR and blur controls. Every change is journaled before it runs and restored only if still owned by Game Mode.
-- Upgraded Gamescope setup with separate output resolution, internal render resolution, nested refresh rate, framerate limit, upscaling filters (FSR, NIS, SGSR, Pixel), integer scaling, sharpness, and capability-gated HDR.
-- Added per-game launch arguments and environment overrides with danger badges in backup restore previews, plus Backup v3 support while keeping v1 and v2 backups readable.
+- An optional Omakade icon for the Omarchy bar shows the game you are playing. Click it to open the guide, save a clip, start a recent game, or open Game Mode. Turn it on in Settings > Controls.
 
-### New sources and standalone emulators
+### Epic achievements
 
-- Added library discovery, launching, and live tracking for Minecraft (official and Prism Launcher), GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io, and ScummVM.
-- Games from Epic's Linux launcher now show their Epic achievements on the game page, the library card, the in-game guide and Stats. Sign in to Epic once in Settings → Connections. Epic has no public achievements API, so this uses the same unofficial endpoints as Legendary and Heroic; if Epic changes them, the cached list stays. Contributed by @banxxrr.
-- Expanded standalone emulator support and save layouts for DuckStation, mGBA, Azahar and Citra (3DS), and xemu (original Xbox), and added session tracking profiles for standalone retro emulators.
+- Games from Epic's Linux launcher show their Epic achievements on the game page, the library card, the in-game guide and Stats. Sign in once in Settings > Connections. Thanks to @banxxrr for building this.
+- This is new, and Epic has no official way for apps to read achievements. Omakade uses the same unofficial service as Legendary and Heroic. If Epic changes it, the list you already have stays. Epic games installed through Heroic are not covered yet.
 
-### Daily desktop features and cross-machine save sync
+### Game Mode and Gamescope
 
-- Added bounded background install size scanning (Steam ACF, multi-track CUE/BIN sheets, and directories) and Sort by Size.
-- Added a unified Media gallery in Game Details combining saved screenshots and highlight clips, with in-guide screenshot indexing and owned-media trash support.
-- Added per-game personal notes synced in Backup v3 and viewable read-only from the in-game guide.
-- Added opt-in cross-machine emulator save sync over any local or mounted sync folder (Syncthing, NAS, or cloud-synced directory) using 3-way SHA-256 content hashes, DAG competing-head conflict detection, immutable snapshots with ancestry-preserving retention, pre-restore rollback journals, and background post-exit stabilization in `omakade-sessiond`.
-- Added optional Ludusavi PC save backup and confirmed restore actions with running-game guards and launch locking while a restore is in progress.
+- Game Mode can switch to the performance power profile while plugged in, pause night light, and set variable refresh rate and blur. Your own settings come back when you leave.
+- Game Mode Stats has a new layout that follows your theme.
+- Gamescope setup now covers output and render resolution, refresh rate, frame limit, upscaling, sharpness, and HDR where your system supports it.
+- Each game can have its own launch arguments and environment variables.
+
+### More games
+
+- New sources: Minecraft (official and Prism Launcher), GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io and ScummVM.
+- Better support for DuckStation, mGBA, Azahar, Citra and xemu, including where they keep saves.
+
+### Library, notes and saves
+
+- See how much space games use, and sort by size.
+- Screenshots and highlight clips now share one gallery on the game page.
+- Write a personal note for any game. Notes are included in backups.
+- Save sync (off by default) keeps emulator saves in step between machines through any shared folder, such as Syncthing or a NAS. If both machines changed a save, Omakade asks which one to keep, and it saves a copy before replacing anything.
+- Back up and restore PC game saves with Ludusavi, if you have it installed.
+- Backups made with 2.0 can't be restored by older versions. Backups from older versions restore fine on 2.0.
 
 ## 1.20.1
 
