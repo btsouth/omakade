@@ -199,6 +199,14 @@ void LauncherGameModel::loadDatabase() {
                    .accentStart = GameModelUtils::accentColorFor(record.gameId, 0),
                    .accentEnd = GameModelUtils::accentColorFor(record.gameId, 1)});
   }
+  if (m_achievementKey) {
+    const QHash<QString, QPair<int, int>> summaries = achievementSummaries({});
+    for (Game& game : loaded) {
+      const QPair<int, int> summary = summaries.value(m_achievementKey(game.record));
+      game.achievementsUnlocked = summary.first;
+      game.achievementsTotal = summary.second;
+    }
+  }
   std::sort(loaded.begin(), loaded.end(), [](const Game& left, const Game& right) {
     return left.record.title.compare(right.record.title, Qt::CaseInsensitive) < 0;
   });
@@ -216,7 +224,9 @@ void LauncherGameModel::loadDatabase() {
       const Game& before = m_games.at(row);
       const Game& after = loaded.at(row);
       if (encoded(before.record) == encoded(after.record) && before.favorite == after.favorite &&
-          before.hidden == after.hidden)
+          before.hidden == after.hidden &&
+          before.achievementsUnlocked == after.achievementsUnlocked &&
+          before.achievementsTotal == after.achievementsTotal)
         continue;
       m_games[row] = after;
       const QModelIndex changed = index(static_cast<int>(row));
@@ -227,6 +237,51 @@ void LauncherGameModel::loadDatabase() {
   beginResetModel();
   m_games = loaded;
   endResetModel();
+}
+
+void LauncherGameModel::setAchievementSummaries(
+    QString source, std::function<QString(const LauncherGameRecord&)> key) {
+  m_achievementSource = std::move(source);
+  m_achievementKey = std::move(key);
+  reloadAchievementSummary();
+}
+
+QHash<QString, QPair<int, int>> LauncherGameModel::achievementSummaries(const QString& key) const {
+  QHash<QString, QPair<int, int>> summaries;
+  if (!m_database.isOpen() || m_achievementSource.isEmpty()) return summaries;
+  QSqlQuery query(m_database);
+  query.prepare(key.isEmpty() ? QStringLiteral("SELECT app_id, unlocked, total FROM "
+                                               "achievement_summary WHERE source = ?")
+                              : QStringLiteral("SELECT app_id, unlocked, total FROM "
+                                               "achievement_summary WHERE source = ? AND app_id = ?"));
+  query.addBindValue(m_achievementSource);
+  if (!key.isEmpty()) query.addBindValue(key);
+  if (!query.exec()) return summaries;
+  while (query.next())
+    summaries.insert(query.value(0).toString(), {query.value(1).toInt(), query.value(2).toInt()});
+  return summaries;
+}
+
+void LauncherGameModel::reloadAchievementSummary(const QString& key) {
+  if (!m_achievementKey) return;
+  const QHash<QString, QPair<int, int>> summaries = achievementSummaries(key);
+  for (qsizetype row = 0; row < m_games.size(); ++row) {
+    Game& game = m_games[row];
+    const QString gameKey = m_achievementKey(game.record);
+    if (!key.isEmpty() && gameKey != key) continue;
+    const QPair<int, int> summary = summaries.value(gameKey);
+    // A refresh of one game reports even unchanged counts: its rarities or unlock dates may
+    // have changed, and Stats recomputes on this notification.
+    if (key.isEmpty() && game.achievementsUnlocked == summary.first &&
+        game.achievementsTotal == summary.second)
+      continue;
+    game.achievementsUnlocked = summary.first;
+    game.achievementsTotal = summary.second;
+    const QModelIndex changed = index(static_cast<int>(row));
+    emit dataChanged(changed, changed,
+                     {GameRoles::Progress, GameRoles::AchievementsUnlocked,
+                      GameRoles::AchievementsTotal});
+  }
 }
 
 void LauncherGameModel::applyScan(const LauncherScanResult& result) {
@@ -307,8 +362,12 @@ QVariant LauncherGameModel::valueForRole(const Game& game, int role) const {
   case GameRoles::Description:
     return m_definition.description;
   case GameRoles::Progress:
+    return game.achievementsTotal > 0 ? (game.achievementsUnlocked * 100) / game.achievementsTotal
+                                      : 0;
   case GameRoles::AchievementsUnlocked:
+    return game.achievementsUnlocked;
   case GameRoles::AchievementsTotal:
+    return game.achievementsTotal;
   case GameRoles::Year:
     return 0;
   case GameRoles::Favorite:

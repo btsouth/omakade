@@ -82,6 +82,7 @@ private slots:
   void steamChordHint();
   void achievementsTotalsAndInvalidation();
   void onlineGamesSkipPauseAndTogglePersists();
+  void epicAchievementsUseTheirCacheKey();
   void barWidgetShellLayoutOptIn();
 };
 
@@ -1476,6 +1477,48 @@ void InGameGuideTests::achievementsTotalsAndInvalidation() {
   QSqlDatabase::removeDatabase(conn);
   guide.invalidateAchievements();
   QTRY_COMPARE(guide.m_achievementsUnlocked, 121);
+}
+
+// Epic achievements are cached under `epic:<app name>`, which the guide reads for a running
+// game from the Epic launcher.
+void InGameGuideTests::epicAchievementsUseTheirCacheKey() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  const QString dbPath = root.filePath(QStringLiteral("library.sqlite3"));
+  const QString conn = QStringLiteral("guide-epic-ach-test");
+  {
+    QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), conn);
+    db.setDatabaseName(dbPath);
+    QVERIFY(db.open());
+    QSqlQuery q(db);
+    QVERIFY(q.exec(QStringLiteral(
+        "CREATE TABLE achievements (app_id TEXT, title TEXT, description TEXT, icon_url TEXT, "
+        "icon_path TEXT, unlocked INTEGER, unlock_time INTEGER, rarity REAL, hidden INTEGER)")));
+    QVERIFY(q.exec(QStringLiteral("INSERT INTO achievements VALUES ('epic:c0ffee01', 'First', "
+                                  "'', '', '', 1, 1700000000, 50, 0), ('epic:c0ffee01', "
+                                  "'Second', '', '', '', 0, 0, 10, 0), ('c0ffee01', 'Steam', '', "
+                                  "'', '', 1, 1700000000, 5, 0)")));
+    db.close();
+  }
+  QSqlDatabase::removeDatabase(conn);
+
+  InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  guide.m_achievementDatabase = dbPath;
+  guide.m_session = QVariantMap{{QStringLiteral("source"), QStringLiteral("Epic Games")},
+                                {QStringLiteral("name"), QStringLiteral("Fixture Quest")}};
+  guide.m_metadata = QVariantMap{{QStringLiteral("appId"), QStringLiteral("c0ffee01")}};
+  guide.cacheAchievements();
+  QTRY_COMPARE(guide.m_achievementsTotal, 2);
+  QCOMPARE(guide.m_achievementsUnlocked, 1);
+
+  // An app name that could not be an Epic id reads nothing.
+  InGameGuide other(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+  other.m_achievementDatabase = dbPath;
+  other.m_session = guide.m_session;
+  other.m_metadata = QVariantMap{{QStringLiteral("appId"), QStringLiteral("../c0ffee01")}};
+  other.cacheAchievements();
+  QTest::qWait(100);
+  QCOMPARE(other.m_achievementsTotal, 0);
 }
 
 void InGameGuideTests::barWidgetShellLayoutOptIn() {

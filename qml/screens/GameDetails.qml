@@ -165,16 +165,25 @@ Item {
     Component.onCompleted: Qt.callLater(loadIgdbInsights)
     readonly property bool achievementSourceIsRetroArch: selectedInstallation.source === "RetroArch"
     readonly property bool achievementSourceIsXbox: selectedInstallation.source === "Xodus Nexus"
+    readonly property bool achievementSourceIsEpic: selectedInstallation.source === "Epic Games"
     readonly property var achievementAccount: achievementSourceIsRetroArch ? RetroAchievements
                                               : achievementSourceIsXbox
                                                 ? (typeof XboxAchievements !== "undefined" ? XboxAchievements : null)
+                                              : achievementSourceIsEpic
+                                                ? (typeof EpicAchievements !== "undefined" ? EpicAchievements : null)
                                                 : SteamAccount
+    // The library card's count stands in until the cache loads. For Epic, not after signing out,
+    // which deletes that cache, nor on a linked game whose card shows another source's count.
+    readonly property bool achievementCardCountUsable: !achievementSourceIsEpic
+                                                       || (game.source === "Epic Games" && achievementAccount !== null
+                                                           && achievementAccount.hasApiKey)
+    readonly property int cardProgress: achievementCardCountUsable ? (game.progress || 0) : 0
     readonly property int displayedAchievementTotal: Achievements.total > 0
                                                        ? Achievements.total
-                                                       : (game.achievementsTotal || 0)
+                                                       : achievementCardCountUsable ? (game.achievementsTotal || 0) : 0
     readonly property int displayedAchievementsUnlocked: Achievements.total > 0
                                                             ? Achievements.unlocked
-                                                            : (game.achievementsUnlocked || 0)
+                                                            : achievementCardCountUsable ? (game.achievementsUnlocked || 0) : 0
     property bool randomSelection: false
     signal randomRequested()
     signal backRequested()
@@ -264,6 +273,8 @@ Item {
     signal manageRequested()
     signal hiddenRequested()
     signal connectRequested()
+    // The achievements box asks for its own source's sign-in, such as Epic's.
+    signal achievementConnectRequested()
     signal coverRequested()
     signal coverResetRequested()
     signal installationSelected(var installation)
@@ -1646,6 +1657,7 @@ Item {
                     visible: root.selectedInstallation.source === "Steam"
                              || root.selectedInstallation.source === "RetroArch"
                              || root.achievementSourceIsXbox
+                             || (root.achievementSourceIsEpic && root.achievementAccount !== null)
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1661,7 +1673,7 @@ Item {
                             text: root.displayedAchievementTotal > 0
                                   ? Math.round(root.displayedAchievementsUnlocked * 100
                                                / root.displayedAchievementTotal) + "%"
-                                  : (root.game.progress || 0) + "%"
+                                  : root.cardProgress + "%"
                             color: Theme.accent
                             font.family: Theme.fontFamily
                             font.pixelSize: root.sectionLabelSize
@@ -1679,7 +1691,7 @@ Item {
                             width: parent.width * (root.displayedAchievementTotal > 0
                                                    ? root.displayedAchievementsUnlocked
                                                      / root.displayedAchievementTotal
-                                                   : (root.game.progress || 0) / 100)
+                                                   : root.cardProgress / 100)
                             height: parent.height
                             radius: parent.radius
                             color: Theme.accent
@@ -1694,6 +1706,7 @@ Item {
                     visible: root.selectedInstallation.source === "Steam"
                              || root.selectedInstallation.source === "RetroArch"
                              || root.achievementSourceIsXbox
+                             || (root.achievementSourceIsEpic && root.achievementAccount !== null)
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -1743,8 +1756,10 @@ Item {
                                   ? (root.achievementAccount.busy ? "REFRESHING"
                                      : root.achievementSourceIsRetroArch ? "REFRESH RETROACHIEVEMENTS"
                                      : root.achievementSourceIsXbox ? "REFRESH XBOX"
+                                     : root.achievementSourceIsEpic ? "REFRESH EPIC"
                                      : "REFRESH STEAM")
                                   : root.achievementSourceIsRetroArch ? "CONNECT RETROACHIEVEMENTS"
+                                  : root.achievementSourceIsEpic ? "SIGN IN TO EPIC"
                                                                        : "CONNECT STEAM"
                             enabled: !root.achievementAccount || !root.achievementAccount.busy
                             onClicked: {
@@ -1752,7 +1767,7 @@ Item {
                                     root.achievementAccount.refreshAchievements(
                                                 root.selectedInstallation.appId)
                                 } else {
-                                    root.connectRequested()
+                                    root.achievementConnectRequested()
                                 }
                             }
                         }
@@ -1806,7 +1821,8 @@ Item {
                                 Layout.fillWidth: true
                                 displayScale: root.uiScale
                                 sourceLabel: root.achievementSourceIsRetroArch ? "RETROACHIEVEMENTS"
-                                             : root.achievementSourceIsXbox ? "XBOX" : "STEAM"
+                                             : root.achievementSourceIsXbox ? "XBOX"
+                                             : root.achievementSourceIsEpic ? "EPIC" : "STEAM"
                             }
                         }
                     }

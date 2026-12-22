@@ -39,6 +39,7 @@ private slots:
   void parkedGameOutOfViewKeepsResume();
   void prefixSessionFindsXodusGame();
   void resolvesHeroicDirectoryHandoffAndRetroArchIds();
+  void epicGameStartedOutsideOmakadeShowsAchievements();
   void steamAskSaveNoteHistoryAndGuideOnly();
 };
 
@@ -977,6 +978,157 @@ echo ok
   }()), 5000);
   QVERIFY(receivedNote.contains(QStringLiteral("Use Athena dash")));
   QVERIFY(receivedNote.contains(QStringLiteral("Take the Boon of Zeus next.")));
+}
+
+void ResidentGuideTests::epicGameStartedOutsideOmakadeShowsAchievements() {
+  QTemporaryDir root;
+  QVERIFY(root.isValid());
+  const auto bin = root.path() + "/bin", runtime = root.path() + "/runtime",
+             config = root.path() + "/config", data = root.path() + "/data";
+  for (const auto& path : {bin, runtime, config + "/omarchy/plugins/omakade.guide",
+                           config + "/omakade", data + "/omakade"})
+    QVERIFY(QDir().mkpath(path));
+  ::chmod(QFile::encodeName(runtime).constData(), 0700);
+  const auto write = [](const QString& path, const QByteArray& contents, bool executable = false) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    if (file.write(contents) != contents.size()) return false;
+    file.close();
+    return !executable || QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  };
+  QVERIFY(write(config + "/omarchy/plugins/omakade.guide/manifest.json", "{}"));
+  QVERIFY(write(config + "/omarchy/shell.json", R"({"plugins":[{"id":"omakade.guide"}]})"));
+  // Started by Epic's own launcher, so the session has only the install folder.
+  QProcess game;
+  game.start("sleep", {"30"});
+  QVERIFY(game.waitForStarted());
+  const auto cleanupGame = qScopeGuard([&] { game.kill(); game.waitForFinished(); });
+  QFile stat(QStringLiteral("/proc/%1/stat").arg(game.processId()));
+  QVERIFY(stat.open(QIODevice::ReadOnly));
+  const auto raw = stat.readAll();
+  const auto start = raw.mid(raw.lastIndexOf(')') + 2).simplified().split(' ')[19].toLongLong();
+
+  const auto databasePath = data + "/omakade/library.sqlite3";
+  {
+    QSqlDatabase database;
+    QVERIFY(SessionDatabase::open(database, databasePath, "resident-epic-achievements"));
+    QSqlQuery q(database);
+    QVERIFY(q.exec("CREATE TABLE epic_games (game_id TEXT PRIMARY KEY, record TEXT NOT NULL, "
+                   "favorite INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, "
+                   "observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO epic_games VALUES('HikeApp', "
+                   "'{\"path\":\"/games/epic/hike\",\"title\":\"Fixture Hike\"}', 0, 0, 100)"));
+    QVERIFY(q.exec("CREATE TABLE achievement_summary (app_id TEXT PRIMARY KEY, unlocked INTEGER NOT NULL, "
+                   "total INTEGER NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO achievement_summary VALUES('epic:HikeApp', 3, 17, 'epic', 100)"));
+    // The same name from another source is not this game's.
+    QVERIFY(q.exec("INSERT INTO achievement_summary VALUES('HikeApp', 9, 9, 'steam-web', 100)"));
+    QVERIFY(SessionDatabase::beginSession(database, "/games/epic/hike", "Epic Games",
+                                          QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
+    database.close();
+  }
+  QSqlDatabase::removeDatabase("resident-epic-achievements");
+
+  const auto active = QJsonDocument(QJsonObject{{"pid", game.processId()}, {"address", "0x555"}, {"fullscreen", 1}})
+                          .toJson(QJsonDocument::Compact);
+  const auto clients = QJsonDocument(QJsonArray{QJsonObject{{"pid", game.processId()}, {"address", "0x555"}, {"monitor", 0}}})
+                           .toJson(QJsonDocument::Compact);
+  const auto summonFile = root.path() + "/summon.json";
+  QVERIFY(write(bin + "/systemctl",
+                "#!/bin/sh\n[ \"$2\" = show-environment ] || exit 1\n"
+                "echo HYPRLAND_INSTANCE_SIGNATURE=epic-test\n"
+                "echo WAYLAND_DISPLAY=wayland-test\n",
+                true));
+  QVERIFY(write(bin + "/hyprctl",
+                "#!/bin/sh\n[ \"$HYPRLAND_INSTANCE_SIGNATURE\" = epic-test ] || exit 1\n"
+                "if [ \"$1\" = eval ]; then echo ok; exit; fi\n"
+                "case \"$2\" in\n"
+                "activewindow) echo '" + active + "';;\n"
+                "clients) echo '" + clients + "';;\n"
+                "monitors) echo '[{\"id\":0,\"name\":\"TEST-1\"}]';;\n"
+                "esac\n",
+                true));
+  QVERIFY(write(bin + "/omarchy-shell",
+                QString(R"(#!/bin/sh
+if [ "$2" = summon ]; then
+  printf '%s\n' "$4" > '%1.tmp' && mv '%1.tmp' '%1'
+fi
+echo ok
+)").arg(summonFile).toUtf8(),
+                true));
+
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("HYPRLAND_INSTANCE_SIGNATURE");
+  env.remove("WAYLAND_DISPLAY");
+  env.insert("PATH", bin + ':' + env.value("PATH"));
+  env.insert("HOME", root.path());
+  env.insert("XDG_RUNTIME_DIR", runtime);
+  env.insert("TMPDIR", runtime);
+  env.insert("XDG_CONFIG_HOME", config);
+  env.insert("XDG_DATA_HOME", data);
+  env.insert("XDG_STATE_HOME", root.path() + "/state");
+  env.insert("XDG_CACHE_HOME", root.path() + "/cache");
+
+  QVERIFY(QDir().mkpath(config + "/omakade"));
+  QVERIFY(write(config + "/omakade/config.toml", "ask = true\n"));
+  QVERIFY(QDir().mkpath(root.path() + "/.config/omarchy/defaults"));
+  QVERIFY(write(root.path() + "/.config/omarchy/defaults/agent", "codex\n"));
+
+  QVERIFY(QDir().mkpath(runtime + "/hypr/epic-test"));
+  QVERIFY(write(runtime + "/hypr/epic-test/hyprland.lock", QByteArray::number(::getpid()) + "\nwayland-test\n"));
+  QVERIFY(write(runtime + "/wayland-test", ""));
+  QLocalServer events;
+  QVERIFY(events.listen(runtime + "/hypr/epic-test/.socket2.sock"));
+
+  QProcess daemon;
+  daemon.setProcessEnvironment(env);
+  daemon.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"});
+  QVERIFY(daemon.waitForStarted());
+  const auto cleanupDaemon = qScopeGuard([&] { daemon.kill(); daemon.waitForFinished(); });
+
+  const QString controlSock = runtime + QStringLiteral("/omakade-guide-control-%1").arg(::getuid());
+  const auto sendControl = [&](const QJsonObject& cmd) -> QJsonObject {
+    QLocalSocket s;
+    s.connectToServer(controlSock);
+    if (!s.waitForConnected(200)) return {};
+    s.write(QJsonDocument(cmd).toJson(QJsonDocument::Compact) + '\n');
+    s.flush();
+    if (!s.waitForReadyRead(1000)) return {};
+    return QJsonDocument::fromJson(s.readAll().split('\n').first()).object();
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(sendControl({{"action", "status"}}).value("hasGame").toBool(), 5000);
+  QCOMPARE(sendControl({{"action", "toggle"}}).value("result").toString(), QStringLiteral("handled"));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
+
+  QFile sf(summonFile);
+  QVERIFY(sf.open(QIODevice::ReadOnly));
+  const QJsonObject summoned = QJsonDocument::fromJson(sf.readAll()).object();
+  QCOMPARE(summoned.value("data").toObject().value("game").toObject().value("title").toString(),
+           QStringLiteral("Fixture Hike"));
+  const QJsonObject backend = summoned.value("backend").toObject();
+  QLocalSocket guideSock;
+  guideSock.connectToServer(backend.value("socket").toString());
+  QVERIFY(guideSock.waitForConnected(2000));
+  guideSock.write(QJsonDocument(QJsonObject{
+      {"version", GuidePayload::kVersion},
+      {"token", backend.value("token").toString()},
+      {"action", "opened"}}).toJson(QJsonDocument::Compact) + '\n');
+  guideSock.flush();
+
+  QJsonObject achievements;
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    if (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(100)) {
+      for (const QByteArray& line : guideSock.readAll().split('\n')) {
+        const auto received = QJsonDocument::fromJson(line).object().value("payload").toObject()
+                                  .value("data").toObject().value("game").toObject()
+                                  .value("achievements").toObject();
+        if (!received.isEmpty()) achievements = received;
+      }
+    }
+    return !achievements.isEmpty();
+  }()), 5000);
+  QCOMPARE(achievements.value("unlocked").toInt(), 3);
+  QCOMPARE(achievements.value("total").toInt(), 17);
 }
 
 void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {

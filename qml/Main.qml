@@ -1026,6 +1026,14 @@ ApplicationWindow {
             if (Insights) {
                 Insights.loadSteam("")
             }
+        } else if (!DemoMode && selectedInstallation.source === "Epic Games") {
+            Achievements.load("epic:" + selectedInstallation.appId)
+            if (EpicAchievements) {
+                EpicAchievements.refreshAchievementsIfStale(selectedInstallation.appId)
+            }
+            if (Insights) {
+                Insights.loadSteam("")
+            }
         } else {
             Achievements.load("")
             if (Insights) {
@@ -2091,6 +2099,14 @@ ApplicationWindow {
             Achievements.load("xodus:" + installation.appId)
             if (XboxAchievements) {
                 XboxAchievements.refreshAchievementsIfStale(installation.appId)
+            }
+            if (Insights) {
+                Insights.loadSteam("")
+            }
+        } else if (!DemoMode && installation.source === "Epic Games") {
+            Achievements.load("epic:" + installation.appId)
+            if (EpicAchievements) {
+                EpicAchievements.refreshAchievementsIfStale(installation.appId)
             }
             if (Insights) {
                 Insights.loadSteam("")
@@ -3297,7 +3313,22 @@ ApplicationWindow {
                     root.showToast("Original cover restored")
                 }
             }
-            onConnectRequested: { root.loadSettingsPanel().section = 2; root.diagnosticsOpen = true }
+            // Both of these ask for IGDB.
+            onConnectRequested: {
+                const settings = root.loadSettingsPanel()
+                settings.section = 2
+                settings.connection = 2
+                root.diagnosticsOpen = true
+            }
+            onAchievementConnectRequested: {
+                const settings = root.loadSettingsPanel()
+                settings.section = 2
+                // Open the connection for this game's own source, not one left open earlier.
+                const source = root.selectedInstallation.source
+                settings.connection = source === "Epic Games" ? 4 : source === "RetroArch" ? 1
+                                    : source === "Steam" ? 0 : -1
+                root.diagnosticsOpen = true
+            }
             onHiddenRequested: {
                 Library.toggleHidden(root.selectedIndex)
                 root.closeDetails()

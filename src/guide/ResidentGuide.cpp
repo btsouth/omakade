@@ -321,6 +321,8 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
         } else if (source == QStringLiteral("Xodus Nexus")) {
           static const QRegularExpression validXodusId(QStringLiteral("^[a-f0-9]{16}$"));
           if (validXodusId.match(appId).hasMatch()) achKey = QStringLiteral("xodus:") + appId;
+        } else if (source == EpicGames::kSource && EpicGames::validId(appId)) {
+          achKey = QStringLiteral("epic:") + appId;
         }
         if (!achKey.isEmpty()) {
           QSqlQuery sum(database);
@@ -418,6 +420,14 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
               result.metadata.insert("appId", resolvedId);
             }
             if (xq.value(1).toInt() != 0) result.metadata.insert("online", true);
+          }
+        } else if (source == EpicGames::kSource) {
+          // A session is recorded against the install folder; achievements, notes and tags are
+          // kept under the app name, also when Epic's own launcher started the game.
+          if (const QString app = epicGames.key(result.session.value("path").toString()); !app.isEmpty()) {
+            id = app;
+            result.metadata.insert("appId", app);
+            result.session.insert("appId", app);
           }
         } else if (source == QLatin1String("RetroArch") && !id.isEmpty()) {
           QSqlQuery rq(database);

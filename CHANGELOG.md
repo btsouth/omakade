@@ -26,6 +26,7 @@ A major release focused on making gaming on Omarchy feel complete out of the box
 ### New sources and standalone emulators
 
 - Added library discovery, launching, and live tracking for Minecraft (official and Prism Launcher), GeForce NOW, Xbox Cloud Gaming, Bottles, Itch.io, and ScummVM.
+- Games from Epic's Linux launcher now show their Epic achievements on the game page, the library card, the in-game guide and Stats. Sign in to Epic once in Settings → Connections. Epic has no public achievements API, so this uses the same unofficial endpoints as Legendary and Heroic; if Epic changes them, the cached list stays. Contributed by @banxxrr.
 - Expanded standalone emulator support and save layouts for DuckStation, mGBA, Azahar and Citra (3DS), and xemu (original Xbox), and added session tracking profiles for standalone retro emulators.
 
 ### Daily desktop features and cross-machine save sync

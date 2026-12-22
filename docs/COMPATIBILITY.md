@@ -43,6 +43,12 @@ x86_64 and ARM64.
   [Emulator save protection](SAVE-SETS.md). Save states and cloud saves are not included.
 - **Owned but not installed** games come from Steam after an owned-library sync and
   from Heroic's cached libraries.
+- **Achievements** come from Steam, from Xodus Nexus for its Xbox games, from
+  RetroAchievements for RetroArch games, and from Epic for Epic Games launcher games once
+  you sign in to Epic in Settings → Connections. Epic's achievements use the same
+  unofficial Epic endpoints as Legendary and Heroic, so a change at Epic can stop them
+  refreshing; the cached list stays. Epic games installed through Heroic do not show Epic
+  achievements yet.
 - **Omarchy game rules.** On Omarchy 4.6 and later, Omakade tags the windows of games
   it starts itself with Hyprland's `game` tag, so Omarchy's game rules apply to them:
   the screen does not idle while the game is fullscreen, and the touchpad keeps working
@@ -238,6 +244,7 @@ stable release gate can close.
 - A Battle.net library from a real Wine, Proton, or Bottles prefix
 - An Xodus Nexus library from more than one user
 - An Epic Games launcher library with several games, and Fortnite
+- An Epic account with unlocked achievements in a game from the Epic Games launcher
 - Steam Flatpak from a real user
 - Light, scaled, ultrawide, and blur-disabled checks on real displays
 
