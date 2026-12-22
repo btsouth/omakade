@@ -1018,11 +1018,14 @@ void ResidentGuideTests::epicGameStartedOutsideOmakadeShowsAchievements() {
                    "observed_at INTEGER NOT NULL)"));
     QVERIFY(q.exec("INSERT INTO epic_games VALUES('HikeApp', "
                    "'{\"path\":\"/games/epic/hike\",\"title\":\"Fixture Hike\"}', 0, 0, 100)"));
-    QVERIFY(q.exec("CREATE TABLE achievement_summary (app_id TEXT PRIMARY KEY, unlocked INTEGER NOT NULL, "
-                   "total INTEGER NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL)"));
-    QVERIFY(q.exec("INSERT INTO achievement_summary VALUES('epic:HikeApp', 3, 17, 'epic', 100)"));
-    // The same name from another source is not this game's.
-    QVERIFY(q.exec("INSERT INTO achievement_summary VALUES('HikeApp', 9, 9, 'steam-web', 100)"));
+    QVERIFY(q.exec("CREATE TABLE achievements (app_id TEXT, title TEXT, description TEXT, icon_url TEXT, "
+                   "icon_path TEXT, unlocked INTEGER, unlock_time INTEGER, rarity REAL, hidden INTEGER)"));
+    // The bare name belongs to another source, so its row is not this game's.
+    QVERIFY(q.exec("INSERT INTO achievements VALUES "
+                   "('epic:HikeApp', 'Summit', '', '', '', 1, 1700000000, 50, 0), "
+                   "('epic:HikeApp', 'Feather', '', '', '', 0, 0, 10, 0), "
+                   "('epic:HikeApp', 'Fisher', '', '', '', 0, 0, 5, 0), "
+                   "('HikeApp', 'Other', '', '', '', 1, 1700000000, 5, 0)"));
     QVERIFY(SessionDatabase::beginSession(database, "/games/epic/hike", "Epic Games",
                                           QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
     database.close();
@@ -1115,20 +1118,23 @@ echo ok
       {"action", "opened"}}).toJson(QJsonDocument::Compact) + '\n');
   guideSock.flush();
 
-  QJsonObject achievements;
+  // The summon may carry the counts already; the socket then sends only what changed since.
+  QJsonObject achievements = summoned.value("data").toObject().value("game").toObject()
+                                 .value("achievements").toObject();
   QTRY_VERIFY_WITH_TIMEOUT(([&] {
     if (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(100)) {
       for (const QByteArray& line : guideSock.readAll().split('\n')) {
         const auto received = QJsonDocument::fromJson(line).object().value("payload").toObject()
                                   .value("data").toObject().value("game").toObject()
                                   .value("achievements").toObject();
-        if (!received.isEmpty()) achievements = received;
+        for (auto it = received.begin(); it != received.end(); ++it) achievements.insert(it.key(), it.value());
       }
     }
-    return !achievements.isEmpty();
+    return achievements.contains("items");
   }()), 5000);
-  QCOMPARE(achievements.value("unlocked").toInt(), 3);
-  QCOMPARE(achievements.value("total").toInt(), 17);
+  QCOMPARE(achievements.value("unlocked").toInt(), 1);
+  QCOMPARE(achievements.value("total").toInt(), 3);
+  QCOMPARE(achievements.value("items").toArray().size(), 3);
 }
 
 void ResidentGuideTests::steamAskSaveNoteHistoryAndGuideOnly() {
