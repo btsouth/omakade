@@ -172,11 +172,9 @@ Item {
                                               : achievementSourceIsEpic
                                                 ? (typeof EpicAchievements !== "undefined" ? EpicAchievements : null)
                                                 : SteamAccount
-    // The library card's count stands in until the cache loads. For Epic, not after signing out,
-    // which deletes that cache, nor on a linked game whose card shows another source's count.
+    // The library card's count stands in until the cache loads. Epic's card count comes from the
+    // cache this page reads at once, so a copy kept from before a sign-out would only be stale.
     readonly property bool achievementCardCountUsable: !achievementSourceIsEpic
-                                                       || (game.source === "Epic Games" && achievementAccount !== null
-                                                           && achievementAccount.hasApiKey)
     readonly property int cardProgress: achievementCardCountUsable ? (game.progress || 0) : 0
     readonly property int displayedAchievementTotal: Achievements.total > 0
                                                        ? Achievements.total
