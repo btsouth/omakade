@@ -321,6 +321,13 @@ add_test(NAME omakade_cli_prints_without_display
 )
 set_tests_properties(omakade_cli_prints_without_display PROPERTIES TIMEOUT 30)
 
+# Runs alone: save sync waits for any emulator on the machine, including other tests' stand-ins.
+add_test(NAME omakade_headless_save_sync
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/HeadlessSaveSyncTests.py
+          $<TARGET_FILE:omakade>
+)
+set_tests_properties(omakade_headless_save_sync PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
+
 add_test(NAME omakade_couch_thousand_game_navigation
   COMMAND omakade-uitest --couch --stress-test --couch-navigation-test --render-size=1920x1080
 )

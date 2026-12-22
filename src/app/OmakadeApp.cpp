@@ -780,6 +780,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
     // requested source's asynchronous refresh.
     SaveBackups headlessBackups;
     headlessBackups.setEnabled(preferences.protectRetroArchSaves());
+    headlessBackups.setSyncConfig(preferences.saveSyncEnabled(), preferences.saveSyncFolder());
     GameLauncher headlessLauncher;
     // This process exits once the game is out, and nothing would keep a log small then.
     headlessLauncher.setKeepLaunchLogs(false);
