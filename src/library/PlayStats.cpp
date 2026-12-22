@@ -56,7 +56,17 @@ QVariantList sortedBySeconds(const QHash<QString, qint64>& seconds, qint64 total
 QString librarySourceForAchievements(const QString& source) {
   if (source.startsWith(QStringLiteral("steam")))
     return QStringLiteral("Steam");
+  if (source == QStringLiteral("epic"))
+    return QStringLiteral("Epic Games");
   return source;
+}
+
+// The library's app ID for a cached achievement's app ID. Epic rows are cached under
+// `epic:<app name>` so they cannot meet another source's IDs.
+QString libraryAppIdForAchievements(const QString& source, const QString& appId) {
+  if (source == QStringLiteral("epic") && appId.startsWith(QStringLiteral("epic:")))
+    return appId.mid(5);
+  return appId;
 }
 
 // A stretch of wall time and the play credited across it. A session without recorded intervals
@@ -780,7 +790,8 @@ PlayStats::Figures PlayStats::compute(const Snapshot& snapshot) {
           {QStringLiteral("appId"), appId},
           {QStringLiteral("basis"), QStringLiteral("rarity")},
           {QStringLiteral("gameTitle"),
-           titleByAppId.value(librarySourceForAchievements(source) + kUnitSeparator + appId)}};
+           titleByAppId.value(librarySourceForAchievements(source) + kUnitSeparator +
+                              libraryAppIdForAchievements(source, appId))}};
     } else {
       // Not every source publishes a rarity: RetroAchievements rows carry none at all, and
       // filtering them out made a period with unlocks report "None yet". Fall back to the newest
@@ -802,7 +813,8 @@ PlayStats::Figures PlayStats::compute(const Snapshot& snapshot) {
             {QStringLiteral("appId"), appId},
             {QStringLiteral("basis"), QStringLiteral("recent")},
             {QStringLiteral("gameTitle"),
-             titleByAppId.value(librarySourceForAchievements(source) + kUnitSeparator + appId)}};
+             titleByAppId.value(librarySourceForAchievements(source) + kUnitSeparator +
+                              libraryAppIdForAchievements(source, appId))}};
       }
     }
     figures.achievements =

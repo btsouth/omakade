@@ -1,4 +1,5 @@
 #include "achievements/AchievementModel.h"
+#include "achievements/EpicAccountService.h"
 #include "achievements/XodusAchievementsService.h"
 #include "achievements/RetroAchievementsService.h"
 #include "achievements/SteamAccountService.h"
@@ -1026,6 +1027,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
   std::unique_ptr<QTemporaryDir> demoMetadataDir;
   std::unique_ptr<RetroAchievementsService> retroAchievements;
   std::unique_ptr<XodusAchievementsService> xboxAchievements;
+  std::unique_ptr<EpicAccountService> epicAccount;
   if (steamLibrary != nullptr) {
     steamAccount =
         std::make_unique<SteamAccountService>(steamLibrary->databasePath(), &preferences);
@@ -1086,6 +1088,23 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                      });
     QObject::connect(xboxAchievements.get(), &XodusAchievementsService::achievementsUpdated,
                      xodusLibrary, &XodusGameModel::reloadAchievementSummary);
+  }
+  if (epicLibrary != nullptr && steamLibrary != nullptr && !demoMode) {
+    epicAccount =
+        std::make_unique<EpicAccountService>(steamLibrary->databasePath(), &preferences);
+    epicLibrary->setAchievementSummaries(QStringLiteral("epic"), [](const LauncherGameRecord& game) {
+      return EpicAccountService::cacheKey(game.gameId);
+    });
+    QObject::connect(epicAccount.get(), &EpicAccountService::achievementsUpdated, &achievements,
+                     [&achievements](const QString& key) {
+                       if (achievements.appId() == key) achievements.load(key);
+                     });
+    QObject::connect(epicAccount.get(), &EpicAccountService::achievementsUpdated, epicLibrary,
+                     [epicLibrary](const QString& key) { epicLibrary->reloadAchievementSummary(key); });
+    QObject::connect(epicAccount.get(), &EpicAccountService::achievementsCleared, epicLibrary,
+                     [epicLibrary] { epicLibrary->reloadAchievementSummary(); });
+    QObject::connect(epicAccount.get(), &EpicAccountService::achievementsCleared, &achievements,
+                     [&achievements] { achievements.load(achievements.appId()); });
   }
   std::unique_ptr<SaveBackups> saveBackupsOwner;
   app.saveBackupsOwner = &saveBackupsOwner;
@@ -1540,6 +1559,7 @@ int runOmakade(int argc, char* argv[], AppHarness* harness) {
                                            retroAchievements.get());
   engine.rootContext()->setContextProperty(QStringLiteral("XboxAchievements"),
                                            xboxAchievements.get());
+  engine.rootContext()->setContextProperty(QStringLiteral("EpicAchievements"), epicAccount.get());
   engine.rootContext()->setContextProperty(QStringLiteral("Insights"), gameInsights.get());
   engine.rootContext()->setContextProperty(QStringLiteral("Metadata"), gameMetadata.get());
   engine.rootContext()->setContextProperty(QStringLiteral("ProtonDB"), &protonDb);

@@ -50,7 +50,8 @@ Omakade retains:
   Playing, and Highlights continue to work even when playtime history recording
   is turned off. History stays local unless you choose to export it. Optional
   Discord presence is described below.
-- Steam ID, RetroAchievements username, public IGDB client ID, cache limit, and
+- Steam ID, RetroAchievements username, the signed-in Epic account's ID and display
+  name, public IGDB client ID, cache limit, and
   reduced-motion preference, console-view overrides, and cover sizes in
   `$XDG_CONFIG_HOME/omakade/config.toml`
 - What emulators, manual games, native ports and GOG games that Omakade starts print
@@ -83,6 +84,11 @@ logs, or process arguments.
 A RetroAchievements Web API key is stored only through the desktop Secret
 Service under `io.github.tsouth89.Omakade.RetroAchievements`. It is never
 written to Omakade's config, database, logs, or process arguments.
+
+An Epic sign-in is stored only through Secret Service under
+`io.github.tsouth89.Omakade.Epic`: the refresh token, when it expires, and the account
+ID. The access token is kept in memory only. Neither is written to Omakade's config,
+database, logs, or process arguments. See [Epic achievements](#epic-achievements).
 
 Optional IGDB game insights require a Twitch developer client ID and client
 secret supplied by the user. The public client ID is stored in Omakade's config.
@@ -339,10 +345,59 @@ its games. Clear Achievement Art in Settings → Backup & storage deletes the
 downloaded images. Turning the source off keeps the cached achievement list in
 the library database.
 
+## Epic achievements
+
+Epic achievements are off until you sign in to Epic in Settings → Connections → Epic
+Games Achievements. Omakade uses the same unofficial endpoints as Legendary and Heroic,
+which Epic does not document for outside use. It never reads the Epic launcher's own
+sign-in under `~/.local/share/com.epicgames.eglv2`, and never unlocks or changes anything
+in your Epic account.
+
+Open Epic Sign-In opens Epic's login page in your browser
+(`www.epicgames.com/id/login`). You sign in on Epic's website; Omakade never sees your
+password. Epic then shows a page with an authorization code. You copy the page, and Sign
+In With Copied Page reads it from the clipboard once, when you select it, and clears the
+clipboard afterwards; you can paste the page into the field instead. Omakade
+sends that code once to Epic's account service
+(`account-public-service-prod03.ol.epicgames.com`) with the public client ID of Epic's
+own launcher, the one Legendary and Heroic use, and receives an access token, a refresh
+token and your account ID and display name. The account ID and display name go in
+`config.toml`; the tokens are kept as described above. When the access token has expired,
+Omakade sends the refresh token to the same service for a new pair and stores the new
+refresh token.
+
+Omakade asks for achievements when you open the page of a game from the Epic Games
+launcher, or switch a page to that installation, and no cached list exists or it is more
+than 15 minutes old. Selecting Refresh Epic on the page asks again at once. Demo mode
+never asks. It reads the game's namespace from the Epic source's own cache in the library
+database and makes two HTTPS requests to Epic's launcher store GraphQL endpoint
+(`launcher.store.epicgames.com/graphql`): one with the namespace and your locale for the
+game's achievement list, which carries no account information, and one with the namespace
+and your account ID, carrying the access token, for your unlocks and progress. Replies are
+limited to 4 MB and 20 seconds and do not follow redirects.
+
+Omakade keeps each achievement's name, description, image URL, unlock time, progress,
+whether it is hidden and the share of players who have it in the `achievements` and
+`achievement_summary` tables of `$XDG_DATA_HOME/omakade/library.sqlite3`, under the key
+`epic:<app name>`. The game page, its library card, Stats and the in-game guide read that
+cache; the guide makes no requests. A failed refresh keeps the cached list.
+
+Achievement images are downloaded over HTTPS only from `shared-static-prod.epicgames.com`;
+image URLs for any other host are dropped. Image requests carry no account information,
+are limited to 2 MB and 10 seconds, do not follow redirects, and are kept only if they
+decode as an image. They are stored under `$XDG_CACHE_HOME/omakade/achievements/` with the
+other achievement images and bounded by the artwork cache limit. Achievement caches,
+the Epic account ID and the sign-in are not included in personal-library backups.
+
+Sign Out of Epic asks Epic's account service to end the session when Omakade holds a
+current access token, then deletes the stored sign-in from Secret Service, the account ID
+and display name from `config.toml`, and every cached Epic achievement. If Epic stops
+accepting the stored sign-in, Omakade does the same and asks you to sign in again.
+
 ## Removal
 
 The settings panel can clear downloaded achievement art and remove Steam,
-RetroAchievements, IGDB, SteamGridDB, or RomM credentials from Secret Service. Removing Omakade does not remove its XDG
+RetroAchievements, Epic, IGDB, SteamGridDB, or RomM credentials from Secret Service. Removing Omakade does not remove its XDG
 data by default, so users can preserve settings across reinstallations.
 Resetting a custom artwork slot removes its unused Omakade copy and restores
 the source-provided artwork. It does not change the original selected image.

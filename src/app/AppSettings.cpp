@@ -522,6 +522,18 @@ void AppSettings::setRetroAchievementsUsername(const QString& value) {
   emit retroAchievementsUsernameChanged();
 }
 
+void AppSettings::setEpicAccount(const QString& accountId, const QString& displayName) {
+  static const QRegularExpression valid(QStringLiteral("^[0-9a-f]{32}$"));
+  const QString id = valid.match(accountId).hasMatch() ? accountId : QString{};
+  // A display name is the player's own text: one line, kept short.
+  QString name = id.isEmpty() ? QString{} : displayName.simplified().left(64);
+  if (m_epicAccountId == id && m_epicDisplayName == name) return;
+  m_epicAccountId = id;
+  m_epicDisplayName = name;
+  save();
+  emit epicAccountChanged();
+}
+
 bool AppSettings::steamEnabled() const { return m_steamEnabled; }
 
 void AppSettings::setSteamEnabled(bool value) {
@@ -1379,6 +1391,14 @@ void AppSettings::load() {
         .at(0)
         .toString();
   };
+  {
+    static const QRegularExpression epicAccount(QStringLiteral("^[0-9a-f]{32}$"));
+    const QString id = readJsonString(QStringLiteral("epic_account_id"));
+    m_epicAccountId = epicAccount.match(id).hasMatch() ? id : QString{};
+    m_epicDisplayName = m_epicAccountId.isEmpty()
+                            ? QString{}
+                            : readJsonString(QStringLiteral("epic_display_name")).simplified().left(64);
+  }
   m_rommUrl = normalizedRommUrl(readJsonString(QStringLiteral("romm_url")));
   m_rommLibraryRoot =
       normalizedLibraryPath(readJsonString(QStringLiteral("romm_library_root")));
@@ -1737,6 +1757,10 @@ bool AppSettings::save() {
                        jsonString(m_rommUrl), jsonString(m_rommLibraryRoot));
   if (!m_rommHttpApprovedUrl.isEmpty())
     contents += QStringLiteral("romm_http_approved = %1\n").arg(jsonString(m_rommHttpApprovedUrl));
+  if (!m_epicAccountId.isEmpty()) {
+    contents += QStringLiteral("epic_account_id = %1\nepic_display_name = %2\n")
+                    .arg(jsonString(m_epicAccountId), jsonString(m_epicDisplayName));
+  }
   contents += QStringLiteral("save_sync_enabled = %1\n")
                   .arg(m_saveSyncEnabled ? QStringLiteral("true") : QStringLiteral("false"));
   if (!m_saveSyncFolder.isEmpty())

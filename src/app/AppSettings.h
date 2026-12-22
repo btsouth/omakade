@@ -198,6 +198,11 @@ public:
   void setIgdbClientId(const QString& value);
   [[nodiscard]] QString retroAchievementsUsername() const;
   void setRetroAchievementsUsername(const QString& value);
+  // The Epic account signed in for achievements: its ID and display name, never its tokens,
+  // which EpicAccountService keeps in Secret Service. Both empty when no one is signed in.
+  [[nodiscard]] QString epicAccountId() const { return m_epicAccountId; }
+  [[nodiscard]] QString epicDisplayName() const { return m_epicDisplayName; }
+  void setEpicAccount(const QString& accountId, const QString& displayName);
   [[nodiscard]] bool steamEnabled() const;
   void setSteamEnabled(bool value);
   [[nodiscard]] bool lutrisEnabled() const;
@@ -415,6 +420,7 @@ signals:
   void igdbClientIdChanged();
   void discordClientIdChanged();
   void retroAchievementsUsernameChanged();
+  void epicAccountChanged();
   void sourcesChanged();
   void closeAfterLaunchChanged();
   void trackPlaySessionsChanged();
@@ -462,6 +468,8 @@ private:
   QString m_igdbClientId;
   QString m_discordClientId;
   QString m_retroAchievementsUsername;
+  QString m_epicAccountId;
+  QString m_epicDisplayName;
   bool m_steamEnabled = true;
   bool m_lutrisEnabled = true;
   bool m_heroicEnabled = true;
