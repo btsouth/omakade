@@ -673,9 +673,10 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
 
   // Choose the authoritative remote head:
   // - With a single head H, use H (repairing missing/lagging latest.json after SHA-256 verification).
-  // - With competing heads (>= 2), choose the competing head that differs from local state (or
-  //   belongs to another machine) so "Keep Remote" actually restores the other machine's save
-  //   even when our own machine's latest.json won replication.
+  // - With competing heads (>= 2), choose another machine's head before any of ours, so "Keep
+  //   Remote" restores that machine's save even when our own latest.json won replication, or
+  //   when the local files already match it. Among equals, prefer one that differs from the
+  //   local files, then one we have not synced before.
   QString selectedSnapId = heads.first();
   if (heads.size() >= 2) {
     int bestPriority = -1;
@@ -692,10 +693,7 @@ RemoteReadStatus readRemoteLatest(const QString& syncRoot, const QString& portab
       const bool isOwnId = !lastKnownSnapshotId.isEmpty() && id == lastKnownSnapshotId;
       const bool isSameContent = !expectedEqualLocalHash.isEmpty() && headHash == expectedEqualLocalHash;
       const bool isOwnMachine = !localMachineId.isEmpty() && headMachine == localMachineId;
-      int priority = 0;
-      if (!isOwnId && !isSameContent) priority = isOwnMachine ? 2 : 3;
-      else if (!isSameContent) priority = 2;
-      else if (!isOwnId && !isOwnMachine) priority = 1;
+      const int priority = (isOwnMachine ? 0 : 4) + (isSameContent ? 0 : 2) + (isOwnId ? 0 : 1);
       if (priority > bestPriority ||
           (priority == bestPriority &&
            (createdAt > bestCreatedAt || (createdAt == bestCreatedAt && id > bestId)))) {

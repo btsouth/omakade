@@ -76,7 +76,12 @@ private:
                const QString& name = QStringLiteral("ask-20261220-120000-000001.jpg")) const;
   QString log() const { return m_root->filePath(QStringLiteral("log")); }
   static AskService::Game game(qint64 pid = 100) {
-    return {pid, 7, QStringLiteral("Ratchet & Clank"), QStringLiteral("PS4")};
+    AskService::Game game;
+    game.pid = pid;
+    game.procStart = 7;
+    game.title = QStringLiteral("Ratchet & Clank");
+    game.platform = QStringLiteral("PS4");
+    return game;
   }
 };
 

@@ -894,6 +894,47 @@ void SaveSyncTests::legacySnapshotsRetentionStagingPostDeletionAndFirstLaunchGra
              SaveSync::Outcome::UpToDate);
   }
 
+  // 7b. Keep Remote after the local files were put back to match the other machine's competing
+  //     head MUST keep that save, not restore this machine's own older head.
+  {
+    const QString replicaB = dir.filePath(QStringLiteral("match-replica"));
+    const QString stateA = dir.filePath(QStringLiteral("match-state-a"));
+    const QString stateB = dir.filePath(QStringLiteral("match-state-b"));
+    const QString saveA = dir.filePath(QStringLiteral("match-a.srm"));
+    const QString saveB = dir.filePath(QStringLiteral("match-b.srm"));
+    const SaveSync::TargetSet tA{QStringLiteral("retroarch:match"), QStringLiteral("Match Game"),
+                                 false, {{QStringLiteral("sram"), saveA, false, {}, {}}}};
+    const SaveSync::TargetSet tB{QStringLiteral("retroarch:match"), QStringLiteral("Match Game"),
+                                 false, {{QStringLiteral("sram"), saveB, false, {}, {}}}};
+    SaveSync::Options optsA;
+    optsA.machineId = QStringLiteral("machineA");
+    SaveSync::Options optsB;
+    optsB.machineId = QStringLiteral("machineB");
+    writeBytes(saveA, "OLDER-A");
+    writeBytes(saveB, "NEWER-B");
+    QVERIFY(QDir().mkpath(replicaB));
+    const auto pushA = SaveSync::sync(tA, syncRoot, stateA, notRunning, optsA);
+    const auto pushB = SaveSync::sync(tB, replicaB, stateB, notRunning, optsB);
+    QCOMPARE(pushA.outcome, SaveSync::Outcome::Pushed);
+    QCOMPARE(pushB.outcome, SaveSync::Outcome::Pushed);
+    const QString bRel = QStringLiteral("games/retroarch_match/snapshots/") + pushB.snapshotId;
+    QVERIFY(QDir().mkpath(syncRoot + QLatin1Char('/') + bRel + QStringLiteral("/files/sram")));
+    for (const QString& file : {QStringLiteral("/manifest.json"), QStringLiteral("/files/sram/data")}) {
+      QVERIFY(QFile::copy(replicaB + QLatin1Char('/') + bRel + file,
+                          syncRoot + QLatin1Char('/') + bRel + file));
+    }
+
+    writeBytes(saveA, "NEWER-B");
+    QCOMPARE(SaveSync::sync(tA, syncRoot, stateA, notRunning, optsA).outcome,
+             SaveSync::Outcome::Conflict);
+    const auto kept = SaveSync::resolveConflictKeepRemote(tA, syncRoot, stateA, notRunning, optsA);
+    QCOMPARE(kept.outcome, SaveSync::Outcome::Pulled);
+    QCOMPARE(readBytes(saveA), QByteArray("NEWER-B"));
+    QCOMPARE(SaveSync::sync(tB, syncRoot, stateB, notRunning, optsB).outcome,
+             SaveSync::Outcome::UpToDate);
+    QCOMPARE(readBytes(saveB), QByteArray("NEWER-B"));
+  }
+
   // 8. Undeletable recovery journal fails recoverPendingRollbacks safely and keeps hasPendingRecovery true.
   if (::geteuid() != 0) {
     const QString stateU = dir.filePath(QStringLiteral("undeletable-state"));
