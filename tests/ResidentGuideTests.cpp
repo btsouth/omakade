@@ -978,6 +978,26 @@ echo ok
   }()), 5000);
   QVERIFY(receivedNote.contains(QStringLiteral("Use Athena dash")));
   QVERIFY(receivedNote.contains(QStringLiteral("Take the Boon of Zeus next.")));
+
+  // A different answer is kept even when the note already ends with the same words.
+  guideSock.write(QJsonDocument(QJsonObject{
+      {"version", GuidePayload::kVersion},
+      {"token", backend.value("token").toString()},
+      {"action", "ask-save-note"},
+      {"value", QJsonObject{{"text", "Zeus next."}}}}).toJson(QJsonDocument::Compact) + '\n');
+  guideSock.flush();
+  QTRY_VERIFY_WITH_TIMEOUT(([&] {
+    if (guideSock.bytesAvailable() > 0 || guideSock.waitForReadyRead(100)) {
+      for (const QByteArray& line : guideSock.readAll().split('\n')) {
+        if (line.trimmed().isEmpty()) continue;
+        const QJsonObject msg = QJsonDocument::fromJson(line).object();
+        const QString n = msg.value("payload").toObject().value("data").toObject()
+                              .value("game").toObject().value("note").toString();
+        if (!n.isEmpty()) receivedNote = n;
+      }
+    }
+    return receivedNote.endsWith(QStringLiteral("] Zeus next."));
+  }()), 5000);
 }
 
 void ResidentGuideTests::epicGameStartedOutsideOmakadeShowsAchievements() {

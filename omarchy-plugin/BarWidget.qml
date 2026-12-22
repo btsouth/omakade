@@ -194,7 +194,14 @@ BarWidget {
             recording: !!m.recording,
             highlightsAvailable: !!m.highlightsAvailable
           }
-          root.recentGames = Array.isArray(m.recentGames) ? m.recentGames : []
+          var games = Array.isArray(m.recentGames) ? m.recentGames : []
+          // The selection is a row number, so move it with its game when the list changes.
+          if (root.selectedAction.indexOf("game:") === 0) {
+            var old = root.recentGames[parseInt(root.selectedAction.slice(5), 10)]
+            var at = games.findIndex(function(g) { return !!old && !!g && g.playKey === old.playKey })
+            root.selectedAction = at >= 0 ? "game:" + at : ""
+          }
+          root.recentGames = games
           root.recentLabel = String(m.recentLabel || "RECENT GAMES")
         } catch (e) {}
       }

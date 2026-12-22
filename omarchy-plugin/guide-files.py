@@ -1166,12 +1166,11 @@ def bar_recent_games(db_path=None, limit=5):
 
         if 'rpcs3_games' in tables:
             rcols = cols('rpcs3_games')
-            inst_clause = ' AND installed = 1' if 'installed' in rcols else ''
             tid_col = 'title_id' if 'title_id' in rcols else "''"
             p_col = 'path' if 'path' in rcols else "''"
             for gid, tid, p_val, name, fav, hid in cur.execute(
                 f'SELECT game_id, {tid_col}, {p_col}, name, favorite, hidden FROM rpcs3_games '
-                f'WHERE observed_at > 0{inst_clause}'
+                'WHERE observed_at > 0'
             ):
                 add('RPCS3', '', tid or gid, name, 0, fav, 'PS3', hid, (gid, p_val))
 

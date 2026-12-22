@@ -54,7 +54,7 @@ Column {
     if (key === "input") {
       followUpInput.forceActiveFocus()
     } else if (key === "newshot") {
-      if (view.g.asking) return
+      if (view.g.asking || view.g.capturing) return
       var q = followUpInput.text.trim()
       followUpInput.text = ""
       followUpInput.focus = false

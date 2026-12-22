@@ -894,7 +894,7 @@ Item {
       } else if (reqMode === "followup") {
         if (root.showAsk && !root.asking && reqQuestion.trim().length > 0)
           root.notify("ask", {mode: "followup", image: "", question: reqQuestion})
-      } else if (root.showAsk && !root.asking) {
+      } else if (root.showAsk && !root.asking && !root.capturing) {
         root.pendingAskQuestion = reqQuestion
         root.beginCapture("ask")
       }
@@ -984,8 +984,6 @@ Item {
         } else if (root.opened && askToken !== "" && currentToken === askToken) {
           root.pendingAskQuestion = ""
           root.notice("Could not capture game window", "Switch back to the game window before asking")
-        } else {
-          root.pendingAskQuestion = ""
         }
       })
     } else capture.screenshot(function(ok, shotPath) {

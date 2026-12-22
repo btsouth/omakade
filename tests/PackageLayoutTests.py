@@ -424,6 +424,7 @@ class PackageLayoutTests(unittest.TestCase):
                 INSERT INTO battlenet_games VALUES ('wow', 'proton', 'World of Warcraft', '/games/wow', 1700000420, 0, 0, 100);
                 INSERT INTO pcsx2_games VALUES ('g1', 'Shadow of the Colossus', '/roms/sotc.chd', 'SCUS-97472', 1700000410, 0, 0, 100);
                 INSERT INTO rpcs3_games VALUES ('rp1', 'Demon Souls', '/roms/ds', 'BLUS30443', 1, 0, 0, 100);
+                INSERT INTO rpcs3_games VALUES ('rp2', 'Disc Game', '/roms/disc', 'BLES00001', 0, 0, 0, 100);
                 INSERT INTO dolphin_games VALUES ('dol1', 'Wind Waker', '/roms/ww.rvz', 'GameCube', 'org.DolphinEmu.dolphin-emu', 0, 0, 100);
                 INSERT INTO manual_games VALUES ('m-vis', '{"title": "Visible Manual"}', 0, 0, 1);
                 INSERT INTO manual_games VALUES ('m-hid', '{"title": "Hidden Manual"}', 0, 1, 1);
@@ -437,6 +438,7 @@ class PackageLayoutTests(unittest.TestCase):
                 INSERT INTO launch_activity VALUES ('GOG', 'gog-direct', 'cyber', 1700000500);
                 INSERT INTO launch_activity VALUES ('Heroic', 'legendary', 'hades', 1700000100);
                 INSERT INTO launch_activity VALUES ('RPCS3', '', 'BLUS30443', 1700000405);
+                INSERT INTO launch_activity VALUES ('RPCS3', '', 'BLES00001', 1700000300);
             """)
             con.commit()
             con.close()
@@ -457,6 +459,7 @@ class PackageLayoutTests(unittest.TestCase):
                     ("World of Warcraft", "Battle.net", "Battle.net:proton:wow"),
                     ("Shadow of the Colossus", "PCSX2", "PCSX2:SCUS-97472:path:/roms/sotc.chd"),
                     ("Demon Souls", "RPCS3", "RPCS3::BLUS30443"),
+                    ("Disc Game", "RPCS3", "RPCS3::BLES00001"),
                 ],
             )
 

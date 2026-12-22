@@ -1090,8 +1090,7 @@ ResidentGuide::ResidentGuide(std::shared_ptr<LiveSessions::Store> liveSessions, 
                 const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("MMM d"));
                 const QString line = QStringLiteral("[%1] %2").arg(stamp, snippet);
                 // Deduplicate rapid double-clicks on Save to Notes only when all members are synced.
-                if (allMembersSynced &&
-                    (existing.endsWith(line) || existing.endsWith(snippet))) {
+                if (allMembersSynced && existing.endsWith(line)) {
                   if (!q.exec(QStringLiteral("COMMIT"))) {
                     return rollbackAndClose(SaveNoteOutcome::StorageError);
                   }
