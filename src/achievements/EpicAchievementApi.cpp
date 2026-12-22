@@ -157,7 +157,9 @@ QByteArray refreshBody(const QByteArray& refreshToken) {
 EpicApiState classifyHttpResponse(int statusCode, bool networkError) {
   if (statusCode == 401 || statusCode == 403) return EpicApiState::SignedOut;
   if (statusCode == 429) return EpicApiState::RateLimited;
-  if (statusCode >= 200 && statusCode < 300) return EpicApiState::Ready;
+  // A success status on a reply that was cut short, such as by the deadline, is not a success.
+  if (statusCode >= 200 && statusCode < 300)
+    return networkError ? EpicApiState::Offline : EpicApiState::Ready;
   if (statusCode > 0) return EpicApiState::RemoteError;
   return networkError ? EpicApiState::Offline : EpicApiState::RemoteError;
 }
@@ -300,6 +302,10 @@ EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& 
     return fail(EpicApiState::RemoteError, QStringLiteral("Epic sent unreadable achievements."));
   }
   const QJsonArray items = achievements.toArray();
+  // Caching this would record a game that has achievements as one that has none.
+  if (items.isEmpty() && member(product, "totalAchievements").toInt() > 0) {
+    return fail(EpicApiState::RemoteError, QStringLiteral("Epic sent an incomplete achievement list."));
+  }
   if (items.size() > kMaximumAchievements) {
     return fail(EpicApiState::RemoteError, QStringLiteral("Epic listed too many achievements."));
   }
@@ -323,9 +329,9 @@ EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& 
   if (!(gameRecords.isNull() || (gameRecords.isObject() && nullOrArray(records)))) {
     return unreadableProgress();
   }
-  const QJsonArray recordList = records.toArray();
-  if (!recordList.isEmpty()) {
-    const QJsonValue entriesValue = member(recordList.first(), "playerAchievements");
+  // Epic sends one record per game. Should it send more, an unlock in any of them counts.
+  for (const QJsonValue& record : records.toArray()) {
+    const QJsonValue entriesValue = member(record, "playerAchievements");
     if (!nullOrArray(entriesValue)) return unreadableProgress();
     for (const QJsonValue& value : entriesValue.toArray()) {
       const QJsonValue entryValue = member(value, "playerAchievement");
@@ -345,7 +351,7 @@ EpicApiState parseAchievements(const QByteArray& definitions, const QByteArray& 
       const QDateTime when = QDateTime::fromString(
           entry.value(QStringLiteral("unlockDate")).toString(), Qt::ISODateWithMs);
       state.unlockTime = state.unlocked && when.isValid() ? when.toSecsSinceEpoch() : 0;
-      progress.insert(name, state);
+      if (!progress.value(name).unlocked) progress.insert(name, state);
     }
   }
 

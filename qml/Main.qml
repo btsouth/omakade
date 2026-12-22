@@ -3287,12 +3287,20 @@ ApplicationWindow {
                     root.showToast("Original cover restored")
                 }
             }
-            onConnectRequested: { root.loadSettingsPanel().section = 2; root.diagnosticsOpen = true }
+            // Both of these ask for IGDB.
+            onConnectRequested: {
+                const settings = root.loadSettingsPanel()
+                settings.section = 2
+                settings.connection = 2
+                root.diagnosticsOpen = true
+            }
             onAchievementConnectRequested: {
                 const settings = root.loadSettingsPanel()
                 settings.section = 2
-                // Epic's sign-in steps are in its own connection, so open it.
-                if (root.selectedInstallation.source === "Epic Games") settings.connection = 4
+                // Open the connection for this game's own source, not one left open earlier.
+                const source = root.selectedInstallation.source
+                settings.connection = source === "Epic Games" ? 4 : source === "RetroArch" ? 1
+                                    : source === "Steam" ? 0 : -1
                 root.diagnosticsOpen = true
             }
             onHiddenRequested: {

@@ -246,7 +246,7 @@ void EpicAccountService::refreshAchievementsIfStale(const QString& appName) {
   // A message about the last game does not belong on this one.
   if (appName != m_shownAppName) {
     m_shownAppName = appName;
-    if (m_state != QStringLiteral("refreshing") && hasApiKey())
+    if (m_state != QStringLiteral("refreshing") && hasApiKey() && m_refreshNotSaved.isEmpty())
       setStatus(QStringLiteral("connected"), signedInText(username()));
   }
   if (m_busy || m_secretWatcher.isRunning()) {
@@ -398,7 +398,6 @@ void EpicAccountService::finishFetch() {
     setStatus(QStringLiteral("secret-service"),
               m_refreshNotSaved + QStringLiteral(". The renewed Epic sign-in was not saved, so you "
                                                  "may need to sign in again after restarting."));
-    m_refreshNotSaved.clear();
   }
   endRefresh();
 }
@@ -500,6 +499,7 @@ void EpicAccountService::finishSecretOperation() {
                 unavailable() + QStringLiteral(". The Epic sign-in was not saved."));
       return;
     }
+    m_refreshNotSaved.clear();
     // Cached rows belong to whoever was signed in before.
     if (m_settings->epicAccountId() != session.accountId) {
       clearCachedAchievements();
@@ -542,10 +542,14 @@ void EpicAccountService::finishSecretOperation() {
     if (!result.success) {
       qWarning() << "omakade: could not store the refreshed Epic sign-in";
       m_refreshNotSaved = unavailable();
+    } else {
+      m_refreshNotSaved.clear();
     }
     startFetch();
     return;
   case SecretAction::ClearSignOut:
+    // A game opened meanwhile must not refresh under a later sign-in.
+    m_pendingAutoRefresh.clear();
     setBusy(false);
     if (!result.success) {
       setStatus(QStringLiteral("secret-service"),
@@ -579,6 +583,7 @@ bool EpicAccountService::forgetAccount() {
   m_session.accessToken.fill('\0');
   m_session.refreshToken.fill('\0');
   m_session = {};
+  m_refreshNotSaved.clear();
   const bool cleared = clearCachedAchievements();
   m_settings->setEpicAccount({}, {});
   emit achievementsCleared();

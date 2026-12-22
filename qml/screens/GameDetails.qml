@@ -172,10 +172,12 @@ Item {
                                               : achievementSourceIsEpic
                                                 ? (typeof EpicAchievements !== "undefined" ? EpicAchievements : null)
                                                 : SteamAccount
-    // The library card's count stands in until the cache loads, except after signing out of
-    // Epic, which deletes that cache: the card's copy is then out of date.
-    readonly property bool achievementCardCountUsable: !(achievementSourceIsEpic && achievementAccount
-                                                         && !achievementAccount.hasApiKey)
+    // The library card's count stands in until the cache loads. For Epic, not after signing out,
+    // which deletes that cache, nor on a linked game whose card shows another source's count.
+    readonly property bool achievementCardCountUsable: !achievementSourceIsEpic
+                                                       || (game.source === "Epic Games" && achievementAccount !== null
+                                                           && achievementAccount.hasApiKey)
+    readonly property int cardProgress: achievementCardCountUsable ? (game.progress || 0) : 0
     readonly property int displayedAchievementTotal: Achievements.total > 0
                                                        ? Achievements.total
                                                        : achievementCardCountUsable ? (game.achievementsTotal || 0) : 0
@@ -1658,7 +1660,7 @@ Item {
                             text: root.displayedAchievementTotal > 0
                                   ? Math.round(root.displayedAchievementsUnlocked * 100
                                                / root.displayedAchievementTotal) + "%"
-                                  : (root.game.progress || 0) + "%"
+                                  : root.cardProgress + "%"
                             color: Theme.accent
                             font.family: Theme.fontFamily
                             font.pixelSize: root.sectionLabelSize
@@ -1676,7 +1678,7 @@ Item {
                             width: parent.width * (root.displayedAchievementTotal > 0
                                                    ? root.displayedAchievementsUnlocked
                                                      / root.displayedAchievementTotal
-                                                   : (root.game.progress || 0) / 100)
+                                                   : root.cardProgress / 100)
                             height: parent.height
                             radius: parent.radius
                             color: Theme.accent

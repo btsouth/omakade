@@ -104,7 +104,8 @@ private:
 
   AppSettings* m_settings = nullptr;
   QSqlDatabase m_database;
-  // Set when the refresh token Epic just replaced could not be saved: why, for the status.
+  // Why the refresh token Epic last issued is not in Secret Service, for the status. Empty once
+  // one is saved or the account is gone.
   QString m_refreshNotSaved;
   QString m_connectionName;
   QNetworkAccessManager* m_network = nullptr;

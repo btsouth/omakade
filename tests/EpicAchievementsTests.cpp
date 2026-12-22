@@ -391,6 +391,7 @@ private slots:
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":{}}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":["x"]}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":"x"}]}}}})",
+          R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[]},{"playerAchievements":"x"}]}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":"x"}]}]}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"unlocked":true}}]}]}}}})",
           R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[{"playerAchievements":[{"playerAchievement":{"achievementName":"FirstSteps"}}]}]}}}})",
@@ -404,11 +405,25 @@ private slots:
          {"{}", R"({"data":{"Achievement":{}}})",
           R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":"x"}}})",
           R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":{}}}})",
+          R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":{"totalAchievements":2,"achievements":[]}}}})",
           R"({"data":{"Achievement":{"productAchievementsRecordBySandbox":{"achievements":"x"}}}})"}) {
       QVERIFY2(EpicAchievementApi::parseAchievements(definitions, fixture("player.json"),
                                                      &result) == EpicApiState::RemoteError,
                definitions);
     }
+    // An unlock in any record counts, whatever a later record says.
+    QCOMPARE(EpicAchievementApi::parseAchievements(
+                 fixture("definitions.json"),
+                 R"({"data":{"PlayerAchievement":{"playerAchievementGameRecordsBySandbox":{"records":[)"
+                 R"({"playerAchievements":[{"playerAchievement":{"achievementName":"FirstSteps","unlocked":true}}]},)"
+                 R"({"playerAchievements":[{"playerAchievement":{"achievementName":"FirstSteps","unlocked":false}}]}]}}}})",
+                 &result),
+             EpicApiState::Ready);
+    QCOMPARE(result.unlocked, 1);
+    // A reply cut short after a 200 is not read, whatever arrived of it.
+    QCOMPARE(EpicAchievementApi::classifyHttpResponse(200, true), EpicApiState::Offline);
+    QCOMPARE(EpicAchievementApi::classifyHttpResponse(200, false), EpicApiState::Ready);
+    QCOMPARE(EpicAchievementApi::classifyHttpResponse(400, true), EpicApiState::RemoteError);
     QJsonObject twice = QJsonDocument::fromJson(fixture("definitions.json")).object();
     QByteArray duplicated = QJsonDocument(twice).toJson();
     duplicated.replace("\"Collector\"", "\"FirstSteps\"");
@@ -681,7 +696,24 @@ private slots:
       QCOMPARE(service.state(), QStringLiteral("secret-service"));
       QVERIFY(service.statusText().contains(QStringLiteral("not saved")));
       QCOMPARE(memory.secret, signedIn);
+      // Still unsaved, so another refresh and another game keep saying so.
+      service.refreshAchievements(kApp);
+      QTRY_VERIFY(!service.busy());
+      QCOMPARE(updated.size(), 2);
+      QCOMPARE(service.state(), QStringLiteral("secret-service"));
+      service.refreshAchievementsIfStale(QStringLiteral("SomeOtherApp"));
+      QTRY_VERIFY(!service.busy());
       memory.storesFail = false;
+      // A refused access token leads to a new refresh token, which is saved this time.
+      network.player = {fixture("player-unauthorized.json"), 200};
+      service.refreshAchievements(kApp);
+      QTRY_VERIFY(!service.busy());
+      network.player = {fixture("player.json"), 200};
+      service.refreshAchievements(kApp);
+      QTRY_VERIFY(!service.busy());
+      QCOMPARE(service.state(), QStringLiteral("connected"));
+      QVERIFY(memory.secret != signedIn);
+      memory.secret = signedIn;
     }
 
     // Epic ended the sign-in, and the keyring will not delete it: the account stays so
@@ -772,6 +804,9 @@ private slots:
 
     QSignalSpy cleared(&service, &EpicAccountService::achievementsCleared);
     service.signOut();
+    // Opened while signing out: a later sign-in must not go back to it.
+    service.refreshAchievementsIfStale(QStringLiteral("SomeOtherApp"));
+    service.refreshAchievementsIfStale(kApp);
     QTRY_VERIFY(!service.hasApiKey());
     QCOMPARE(service.state(), QStringLiteral("local"));
     QVERIFY(memory.secret.isEmpty());
