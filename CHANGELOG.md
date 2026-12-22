@@ -23,7 +23,7 @@ The biggest Omakade update so far: easier setup on a fresh Omarchy install, a mu
 
 ### Epic achievements
 
-- Games from Epic's Linux launcher show their Epic achievements on the game page, the library card, the in-game guide and Stats. Sign in once in Settings > Connections. Thanks to @banxxrr for building this.
+- Games from Epic's Linux launcher show their Epic achievements on the game page, the library card, the in-game guide and Stats. Sign in once in Settings > Connections. Built by @banxxrr.
 - This is new, and Epic has no official way for apps to read achievements. Omakade uses the same unofficial service as Legendary and Heroic. If Epic changes it, the list you already have stays. Epic games installed through Heroic are not covered yet.
 
 ### Game Mode and Gamescope
@@ -46,6 +46,20 @@ The biggest Omakade update so far: easier setup on a fresh Omarchy install, a mu
 - Save sync (off by default) keeps emulator saves in step between machines through any shared folder, such as Syncthing or a NAS. If both machines changed a save, Omakade asks which one to keep, and it saves a copy before replacing anything.
 - Back up and restore PC game saves with Ludusavi, if you have it installed.
 - Backups made with 2.0 can't be restored by older versions. Backups from older versions restore fine on 2.0.
+
+### Quieter launches and fixes
+
+- Steam, Epic and PCSX2 games start without the launcher window popping up first. Thanks to @usameje for the idea.
+- Stats scrolls all the way down with a controller or the arrow keys.
+- The in-game guide no longer flickers between two sizes on some displays.
+- A long list of collections wraps on the game page instead of running off the side.
+- Hint text in search and other fields is readable on light themes.
+
+### Thank you
+
+- @banxxrr built Epic achievements from start to finish, including the simple copy-and-paste sign-in.
+- @usameje suggested keeping launcher windows out of the way when a game starts.
+- Everyone who has reported a bug, tried a build or suggested something: you shape what gets worked on next.
 
 ## 1.20.1
 
