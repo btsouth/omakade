@@ -5,6 +5,8 @@
 #include "guide/GuideActions.h"
 #include "gamemode/GameModePorts.h"
 #include "guide/GuidePlugin.h"
+#include "guide/PauseSafety.h"
+#include "guide/PlayModes.h"
 #include <QJsonArray>
 #include <QPointer>
 #include <QLocalSocket>
@@ -51,7 +53,6 @@ public:
   void prepare() { refreshGame(); }
   void setSnapshot(const QVariantMap& session, const QVariantMap& metadata, const QString& output,
                    const GameModeWindow& window = {});
-  static bool isOnlineGame(const QVariantMap& session, const QVariantMap& metadata);
   // The guide plugin is installed and enabled, so opening the guide can show something.
   // Without it the shortcut and controller button keep their Game Mode behavior.
   Q_INVOKABLE bool usable() const { return m_enabled && GuidePlugin::usable(m_pluginPaths); }
@@ -117,7 +118,11 @@ private:
   friend class ResidentGuideTests;
   void refreshGame();
   QJsonObject payload(bool includeFull = true) const;
-  bool setPaused(bool paused);
+  // unlessOnline is for a pause nobody asked for just now: the guard first checks that the
+  // game has no live connection, and leaves it running when it has.
+  bool setPaused(bool paused, bool unlessOnline = false);
+  PauseSafety::PlayMode playMode(const QVariantMap& session, const QVariantMap& metadata);
+  void updatePlayMode();
   void stopGuard();
   void poll();
   void shell(const QStringList& arguments, std::function<void(bool, QByteArray)> done = {});
@@ -151,7 +156,7 @@ private:
   HostCallbacks m_host;
   bool m_enabled = false, m_opened = false, m_opening = false, m_paused = false;
   bool m_restoreFocus = true, m_returnParked = false;
-  bool m_pauseWhileOpen = true, m_injectedInput = false, m_polling = false;
+  bool m_pauseWhileOpen = false, m_injectedInput = false, m_polling = false;
   QVariantMap m_session, m_metadata, m_quitSession;
   QString m_output, m_family = "keyboard", m_token, m_socketPath;
   GuideInput m_input;
@@ -171,7 +176,11 @@ private:
   int m_testPadWriter = -1;
   QPointer<QProcess> m_guard;
   QPointer<QProcess> m_stoppingGuard;
-  bool m_pendingPause = false;
+  bool m_pendingPause = false, m_pauseUnlessOnline = false;
+  // Found connected when the guide opened, so it was left running this time.
+  bool m_onlineNow = false;
+  PauseSafety::PlayMode m_playMode = PauseSafety::PlayMode::Unknown;
+  PlayModes m_playModes;
   bool m_persistPauseOnSuccess = false;
   QString m_anrToken;
   QJsonArray m_guardPins;

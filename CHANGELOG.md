@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The in-game guide only pauses a game when it knows that is safe: the game is single-player, or runs in an emulator, and is not connected to anyone online. Before, any game not known to be online was frozen, so opening the guide could drop you from a co-op match or a brand-new online game. This covers every launcher.
+- Games the guide leaves running now say "Not paused" at the top. To pause one anyway, open System in the guide and turn on Pause while open. Your existing choices are kept.
+
 ## 2.0.0
 
 The biggest Omakade update so far: easier setup on a fresh Omarchy install, a much bigger in-game guide, more places to find your games, and save sync between machines.

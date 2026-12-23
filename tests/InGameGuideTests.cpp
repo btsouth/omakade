@@ -82,6 +82,8 @@ private slots:
   void steamChordHint();
   void achievementsTotalsAndInvalidation();
   void onlineGamesSkipPauseAndTogglePersists();
+  void connectedGameKeepsRunning();
+  void modesLearnedWhileOpenCountNextTime();
   void epicAchievementsUseTheirCacheKey();
   void barWidgetShellLayoutOptIn();
 };
@@ -199,6 +201,7 @@ void InGameGuideTests::openingDeadlineResumes() {
   const auto cleanup = qScopeGuard([&] { ::kill(game.processId(), SIGCONT); game.kill(); game.waitForFinished(); });
   InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false); guide.m_enabled = true;
   guide.m_session = {{"pid", game.processId()}, {"procStart", processStart(game.processId())}};
+  guide.m_pauseWhileOpen = true; // As setSnapshot decides for a single-player game.
   guide.toggle();
   guide.m_poll.stop(); // Model an older plugin that keeps reporting opening forever.
   QTRY_COMPARE(processState(game.processId()), 'T'); QVERIFY(guide.showing());
@@ -1481,6 +1484,71 @@ void InGameGuideTests::achievementsTotalsAndInvalidation() {
 
 // Epic achievements are cached under `epic:<app name>`, which the guide reads for a running
 // game from the Epic launcher.
+void InGameGuideTests::modesLearnedWhileOpenCountNextTime() {
+  QTemporaryDir root; QVERIFY(root.isValid());
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
+  QFile shell(root.filePath("omarchy-shell")); QVERIFY(shell.open(QIODevice::WriteOnly));
+  shell.write("#!/bin/sh\necho ok\n"); shell.close();
+  QVERIFY(shell.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+  const auto oldPath = qgetenv("PATH"); qputenv("PATH", root.path().toUtf8() + ':' + oldPath);
+  const auto restore = qScopeGuard([oldPath] {
+    qputenv("PATH", oldPath);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+  });
+  InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false); guide.m_enabled = true;
+  guide.setSnapshot({{"source", "Lutris"}, {"path", "/games/x"}, {"pid", 1004}, {"procStart", 800}},
+                    {{"title", "Test"}, {"gameModes", QStringList{"Single player"}}}, "DP-2", {});
+  QVERIFY(guide.m_pauseWhileOpen);
+  guide.m_opened = true;
+  guide.m_metadata.insert("gameModes", QStringList{"Single player", "Co-operative"});
+  guide.updatePlayMode(); QVERIFY(guide.m_pauseWhileOpen); // The open guide keeps its state.
+  guide.m_opened = false;
+  QVERIFY(guide.toggle()); QVERIFY(!guide.m_pauseWhileOpen); QVERIFY(!guide.m_guard);
+  guide.close();
+}
+
+// A game that is single player on paper but is connected to someone right now is left running.
+// Asking for the pause by hand still works, and the saved choice is not touched.
+void InGameGuideTests::connectedGameKeepsRunning() {
+  QTemporaryDir configHome; QVERIFY(configHome.isValid());
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configHome.path());
+  const auto originalPath = qgetenv("PATH");
+  qputenv("PATH", (QFileInfo(QStringLiteral(OMAKADE_GUIDE_GUARD)).absolutePath() + ':' + originalPath).toUtf8());
+  const auto restore = qScopeGuard([originalPath] {
+    qputenv("PATH", originalPath);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+  });
+  const auto state = [](qint64 pid) {
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(pid)); if (!stat.open(QIODevice::ReadOnly)) return 'X';
+    const auto bytes = stat.readAll(); return bytes.at(bytes.lastIndexOf(')') + 2); };
+  const auto run = [&](const QString& socket, bool online) {
+    QProcess game; const auto stop = qScopeGuard([&game] { game.kill(); game.waitForFinished(); });
+    game.start("python3", {"-c", socket + "print(1, flush=True)\nimport time; time.sleep(60)"});
+    QVERIFY(game.waitForStarted()); QVERIFY(game.waitForReadyRead(10000));
+    qint64 start = -1; for (const auto& process : ProcFs::listProcesses()) if (process.pid == game.processId()) start = process.procStart;
+    QVERIFY(start > 0);
+    InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    guide.setSnapshot({{"source", "Steam"}, {"path", "1030300"}, {"pid", game.processId()}, {"procStart", start}},
+                      {{"title", "Test"}, {"gameModes", QStringList{"Single player"}}}, "DP-2", {});
+    QVERIFY(guide.m_pauseWhileOpen);
+    const auto shown = [&guide] { return guide.payload().value("data").toObject().value("game").toObject(); };
+    guide.m_opened = true; QVERIFY(guide.setPaused(true, true));
+    if (!online) { QTRY_VERIFY(guide.m_paused); QCOMPARE(state(game.processId()), 'T'); QVERIFY(!shown().value("onlineNow").toBool()); guide.stopGuard(); QTRY_VERIFY(state(game.processId()) != 'T'); guide.m_opened = false; return; }
+    QTRY_VERIFY(guide.m_onlineNow);
+    QVERIFY(!guide.m_paused); QVERIFY(state(game.processId()) != 'T');
+    QVERIFY(guide.m_pauseWhileOpen); QVERIFY(!shown().value("pauseWhileOpen").toBool()); QVERIFY(shown().value("onlineNow").toBool());
+    QVERIFY(!QSettings("Omakade", "Omakade").childGroups().contains("guide"));
+    guide.message({{"action", "toggle-pause"}, {"value", true}});
+    QTRY_VERIFY(guide.m_paused); QCOMPARE(state(game.processId()), 'T'); QVERIFY(!shown().value("onlineNow").toBool());
+    guide.stopGuard(); QTRY_VERIFY(state(game.processId()) != 'T'); guide.m_opened = false;
+  };
+  const QString udp = "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\n";
+  run(udp + "for p in range(20400,20600):\n try: s.bind(('0.0.0.0',p)); break\n except OSError: pass\n", true);
+  run("", false);
+  // What Steam's networking library leaves open in a single-player game does not stop the pause.
+  run(udp + "s.bind(('0.0.0.0',0))\n", false);
+}
+
 void InGameGuideTests::epicAchievementsUseTheirCacheKey() {
   QTemporaryDir root;
   QVERIFY(root.isValid());
@@ -1656,48 +1724,35 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
                                             : QString::fromUtf8(prevConfig));
   });
 
-  // IGDB MMO game mode, multiplayer-only without single player, Battle.net, and cached MMO summary
-  // all skip pausing by default.
-  QVERIFY(InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "1284210"}},
-      {{"gameModes", QStringList{"Massively Multiplayer Online (MMO)", "Multiplayer"}}}));
-  QVERIFY(InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "553850"}},
-      {{"gameModes", QStringList{"Co-operative", "Multiplayer"}}}));
-  QVERIFY(InGameGuide::isOnlineGame({{"source", "Battle.net"}, {"path", "wow"}}, {}));
-  QVERIFY(InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "1284210"}},
-      {{"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}}));
-  QVERIFY(InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "39210"}},
-      {{"summary", "Final Fantasy XIV is an MMORPG set in Eorzea."}}));
-  // Singleplayer games that merely mention an optional multiplayer mode or are set in a fictional
-  // MMORPG still pause by default.
-  QVERIFY(!InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "2988580"}},
-      {{"gameModes", QStringList{"Single player", "Multiplayer"}},
-       {"summary", "Plus, the Red Light Raid online multiplayer mode lets you join forces with friends."}}));
-  QVERIFY(!InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "368340"}},
-      {{"summary", "CrossCode is a retro-inspired 2D Action RPG set in a fictional MMORPG."}}));
-  QVERIFY(!InGameGuide::isOnlineGame(
-      {{"source", "Steam"}, {"path", "1091500"}},
-      {{"summary", "Cyberpunk 2077 is an open-world action-adventure game set in Night City."}}));
+  // Store answers saved by a real Omakade on this computer are not part of the test.
+  const auto previousCache = qgetenv("XDG_CACHE_HOME");
+  qputenv("XDG_CACHE_HOME", configHome.filePath("cache").toUtf8());
+  const auto restoreCache = qScopeGuard([previousCache] {
+    if (previousCache.isEmpty()) qunsetenv("XDG_CACHE_HOME"); else qputenv("XDG_CACHE_HOME", previousCache); });
 
-  // Verify setSnapshot defaults pauseWhileOpen=false for an online MMO, updates when online
-  // metadata arrives on a subsequent snapshot for the same game, and toggle-pause persists.
+  // A game nothing is known about keeps running. Learning that it is online keeps it that way.
   InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
   const QVariantMap gw2Session{{"source", "Steam"}, {"path", "1284210"}, {"pid", 1001}, {"procStart", 500}};
   guide.setSnapshot(gw2Session, {{"title", "Guild Wars 2"}}, QStringLiteral("DP-2"), {});
-  QVERIFY(guide.m_pauseWhileOpen);
+  QVERIFY(!guide.m_pauseWhileOpen);
   const QVariantMap gw2Meta{
       {"title", "Guild Wars 2"},
       {"summary", "Guild Wars 2 is an online role-playing game with fast-paced action combat."}};
   guide.setSnapshot(gw2Session, gw2Meta, QStringLiteral("DP-2"), {});
   QVERIFY(!guide.m_pauseWhileOpen);
-  // A transient snapshot that loses metadata must never flip an online game back to auto-pause.
-  guide.setSnapshot(gw2Session, {{"title", "Guild Wars 2"}}, QStringLiteral("DP-2"), {});
+  // Multiplayer sticks for the process, whatever a later snapshot says.
+  guide.setSnapshot(gw2Session, {{"title", "Guild Wars 2"}, {"gameModes", QStringList{"Single player"}}}, QStringLiteral("DP-2"), {});
   QVERIFY(!guide.m_pauseWhileOpen);
+
+  // Game modes that arrive after the game was first seen turn pausing on, and a snapshot that
+  // lost them again does not turn it off.
+  const QVariantMap silksong{{"source", "Steam"}, {"path", "1030300"}, {"pid", 1003}, {"procStart", 700}};
+  guide.setSnapshot(silksong, {{"title", "Hollow Knight: Silksong"}}, QStringLiteral("DP-2"), {});
+  QVERIFY(!guide.m_pauseWhileOpen);
+  guide.setSnapshot(silksong, {{"title", "Hollow Knight: Silksong"}, {"gameModes", QStringList{"Single player"}}}, QStringLiteral("DP-2"), {});
+  QVERIFY(guide.m_pauseWhileOpen);
+  guide.setSnapshot(silksong, {{"title", "Hollow Knight: Silksong"}}, QStringLiteral("DP-2"), {});
+  QVERIFY(guide.m_pauseWhileOpen);
   const auto payloadObj = GuidePayload::build(gw2Session, gw2Meta, QStringLiteral("DP-2"), QStringLiteral("xbox"),
                                               guide.m_pauseWhileOpen, false, {}, false);
   QVERIFY(payloadObj.value("data").toObject().value("game").toObject().value("canPause").toBool());
@@ -1756,7 +1811,7 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
 
   // User flips Pause while open off on a singleplayer game while guide is open; preference persists.
   const QVariantMap spSession{{"source", "Steam"}, {"path", "1091500"}, {"pid", 1002}, {"procStart", 600}};
-  const QVariantMap spMeta{{"title", "Cyberpunk 2077"}};
+  const QVariantMap spMeta{{"title", "Cyberpunk 2077"}, {"gameModes", QStringList{"Single player"}}};
   guide.setSnapshot(spSession, spMeta, QStringLiteral("DP-2"), {});
   QVERIFY(guide.m_pauseWhileOpen);
   guide.m_opened = true;

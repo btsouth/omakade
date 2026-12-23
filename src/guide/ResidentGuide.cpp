@@ -420,6 +420,10 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
               result.metadata.insert("appId", resolvedId);
             }
             if (xq.value(1).toInt() != 0) result.metadata.insert("online", true);
+            QSqlQuery store(database);
+            store.prepare("SELECT store_id FROM xodus_games WHERE game_id = ?");
+            store.addBindValue(id);
+            if (store.exec() && store.next()) result.metadata.insert("storeId", store.value(0).toString());
           }
         } else if (source == EpicGames::kSource) {
           // A session is recorded against the install folder; achievements, notes and tags are
@@ -450,6 +454,21 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
             }
             if (const qint64 secs = rq.value(3).toLongLong(); secs > 0) {
               result.metadata.insert("playtimeSeconds", secs);
+            }
+          }
+        } else if (source == QLatin1String("GOG")) {
+          // A session is recorded against the install folder; the store and metadata know the id.
+          QSqlQuery gog(database);
+          gog.prepare("SELECT app_id FROM heroic_games WHERE runner = 'gog-direct' AND observed_at > 0 "
+                      "AND (app_id = ? OR directory = ?) LIMIT 2");
+          gog.addBindValue(id);
+          gog.addBindValue(result.session.value("path").toString());
+          if (gog.exec() && gog.next()) {
+            const QString resolvedId = gog.value(0).toString();
+            if (!resolvedId.isEmpty() && !gog.next()) {
+              id = resolvedId;
+              result.metadata.insert("appId", resolvedId);
+              result.session.insert("appId", resolvedId);
             }
           }
         } else if (source == QLatin1String("Heroic") && !id.isEmpty()) {

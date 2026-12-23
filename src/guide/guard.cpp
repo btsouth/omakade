@@ -1,5 +1,6 @@
 #include "guide/GuidePause.h"
 #include "guide/GuideAnr.h"
+#include "guide/PauseSafety.h"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
@@ -71,10 +72,13 @@ int main(int argc, char** argv) {
       const auto request = QJsonDocument::fromJson(pending.left(end)).object();
       pending.remove(0, end + 1);
       QString error;
-      bool ok = true;
+      bool ok = true, online = false;
       if (request.value("action") == "pause") {
         resume();
-        anrToken = request.value("anrToken").toString();
+        online = request.value("unlessOnline").toBool() &&
+                 PauseSafety::connectedNow(request.value("pid").toInteger(),
+                                           request.value("ignoreIdle").toBool());
+        if (!online) anrToken = request.value("anrToken").toString();
         std::function<bool(const QJsonObject&)> pin;
         if (request.value("recoverable").toBool()) pin = [signalReadFd = signalPipe[0]](const QJsonObject& identity) {
           const auto report = QJsonDocument(QJsonObject{{"pin", identity}}).toJson(QJsonDocument::Compact) + '\n';
@@ -83,8 +87,9 @@ int main(int argc, char** argv) {
           char ack[64]; const auto size = ::read(STDIN_FILENO, ack, sizeof(ack));
           return size == 7 && QByteArray(ack, size) == "pin-ok\n";
         };
-        ok = anrToken.isEmpty() || GuideAnr::acquire(anrToken, environment);
-        if (ok) ok = paused.stop(request.value("pid").toInteger(), request.value("start").toInteger(), &error, pin);
+        ok = !online && (anrToken.isEmpty() || GuideAnr::acquire(anrToken, environment));
+        if (online) error = "The game is connected online.";
+        else if (ok) ok = paused.stop(request.value("pid").toInteger(), request.value("start").toInteger(), &error, pin);
         else error = "Hyprland's unresponsive dialog could not be suppressed safely.";
         if (!ok) resume();
       } else if (request.value("action") == "resume") {
@@ -92,7 +97,7 @@ int main(int argc, char** argv) {
       } else {
         ok = false;
       }
-      const auto reply = QJsonDocument(QJsonObject{{"ok", ok}, {"error", error}, {"stopped", paused.identities()}}).toJson(QJsonDocument::Compact) + '\n';
+      const auto reply = QJsonDocument(QJsonObject{{"ok", ok}, {"online", online}, {"error", error}, {"stopped", paused.identities()}}).toJson(QJsonDocument::Compact) + '\n';
       if (::write(STDOUT_FILENO, reply.constData(), reply.size()) < 0) return 1;
     }
   }

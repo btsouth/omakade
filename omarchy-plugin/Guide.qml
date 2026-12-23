@@ -706,7 +706,8 @@ Item {
               value: root.system.brightness >= 0 ? (root.system.brightness + "%") : "—"}
     case "pause":
       return {icon: root.icons.pause, label: "Pause while open",
-              value: (root.game && root.game.pauseWhileOpen) ? "On" : "Off"}
+              value: (root.game && root.game.pauseWhileOpen) ? "On"
+                     : (root.game && root.game.onlineNow) ? "Off · online now" : "Off"}
     }
     return {icon: "", label: key, value: ""}
   }
@@ -718,6 +719,7 @@ Item {
         var gameCopy = Object.assign({}, root.game)
         gameCopy.pauseWhileOpen = !gameCopy.pauseWhileOpen
         gameCopy.paused = gameCopy.pauseWhileOpen
+        gameCopy.onlineNow = false
         root.setFixture("game", gameCopy)
         return
       }
@@ -1043,6 +1045,8 @@ Item {
     if (root.known(g.sessionMinutes)) list.push([root.minutesText(Math.max(0, Math.floor(g.sessionMinutes))), "this session"])
     if (root.known(g.totalMinutes) && g.totalMinutes > 0)
       list.push([g.totalMinutes >= 60 ? Math.floor(g.totalMinutes / 60) + " h" : Math.floor(g.totalMinutes) + " min", "total"])
+    // The game can still hurt you while you read this.
+    if (!g.pauseWhileOpen) list.push(["Not paused", ""])
     return list
   }
 

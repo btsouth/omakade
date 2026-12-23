@@ -13,6 +13,7 @@ omakade_add_directory_sources(omakade_guide_runtime
     GuideEnvironment.cpp GuideEnvironment.h
     GuidePlugin.cpp GuidePlugin.h
     InGameGuide.cpp InGameGuide.h
+    PlayModes.cpp PlayModes.h
     ResidentGuide.cpp ResidentGuide.h
   # GUI-host adapter for InGameGuide (used only by the app and its tests).
   TO omakade_core
