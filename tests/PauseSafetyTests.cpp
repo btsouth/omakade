@@ -185,7 +185,9 @@ void PauseSafetyTests::storeAnswers() {
   QCOMPARE(fromXbox(xbox(R"({"Name":"XblLocalMultiPlayer"},{"Name":"SinglePlayer"})"), "9PP5G1F0C2B6"), PlayMode::Multiplayer);
   QCOMPARE(fromXbox(xbox(R"({"Name":"SinglePlayer"})"), "9MZ11KT5KLP6"), PlayMode::Unknown);
 
-  const auto epic = [](const QByteArray& offers) { return R"({"data":{"Catalog":{"catalogOffers":{"elements":[)" + offers + "]}}}}"; };
+  const auto epic = [](const QByteArray& offers, int total = 0) {
+    return R"({"data":{"Catalog":{"catalogOffers":{"paging":{"total":)" +
+           QByteArray::number(total ? total : offers.count("offerType")) + R"(},"elements":[)" + offers + "]}}}}"; };
   const auto offer = [](const QByteArray& type, const QByteArray& tags) { return R"({"offerType":")" + type + R"(","tags":[)" + tags + "]}"; };
   const QByteArray solo = R"({"name":"Single Player","groupName":"feature"})", coop = R"({"name":"Co-op","groupName":"feature"})";
   QCOMPARE(fromEpic(epic(offer("BASE_GAME", solo) + "," + offer("OTHERS", ""))), PlayMode::SinglePlayer);
@@ -194,6 +196,9 @@ void PauseSafetyTests::storeAnswers() {
   // Any part of the game played with others counts, and an expansion alone proves nothing.
   QCOMPARE(fromEpic(epic(offer("BASE_GAME", solo) + "," + offer("EXPERIENCE", coop))), PlayMode::Multiplayer);
   QCOMPARE(fromEpic(epic(offer("DLC", solo))), PlayMode::Unknown);
+  // A list cut short cannot say the rest is single player, but can already show it is not.
+  QCOMPARE(fromEpic(epic(offer("BASE_GAME", solo), 2)), PlayMode::Unknown);
+  QCOMPARE(fromEpic(epic(offer("BASE_GAME", solo + "," + coop), 2)), PlayMode::Multiplayer);
   // A player's vote is not a mode.
   QCOMPARE(fromEpic(epic(offer("BASE_GAME", solo + R"(,{"name":"Great for Online Friends","groupName":"usersay"})"))), PlayMode::SinglePlayer);
   QCOMPARE(fromEpic(R"({"errors":[{"message":"404"}],"data":{"Catalog":{"catalogOffers":null}}})"), PlayMode::Unknown);
@@ -338,7 +343,7 @@ void PauseSafetyTests::epicNamespaces() {
 
 void PauseSafetyTests::epicIsAskedByIdOnly() {
   QTemporaryDir dir; Network network;
-  network.body = R"({"data":{"Catalog":{"catalogOffers":{"elements":[{"offerType":"BASE_GAME","tags":[{"name":"Single Player","groupName":"feature"}]}]}}}})";
+  network.body = R"({"data":{"Catalog":{"catalogOffers":{"paging":{"total":1},"elements":[{"offerType":"BASE_GAME","tags":[{"name":"Single Player","groupName":"feature"}]}]}}}})";
   PlayModes modes(dir.filePath("play-modes.json"), &network); QSignalSpy changed(&modes, &PlayModes::changed);
   const auto game = PlayModes::lookupFor({{"source", "Epic Games"}, {"path", "/home/me/Games/Secret"}},
                                          {{"title", "Secret"}, {"appId", "SecretApp"}, {"epicNamespace", "calluna"}});
@@ -382,6 +387,15 @@ void PauseSafetyTests::answersAreCached() {
   age(); working.body = steam({{2, "Single-player"}, {38, "Online Co-op"}});
   PlayModes updated(path, &working); QSignalSpy updatedSpy(&updated, &PlayModes::changed);
   updated.request(game); QTRY_COMPARE(updatedSpy.count(), 1); QCOMPARE(updated.cached(game), PlayMode::Multiplayer);
+
+  // 2.0.1 read Remote Play Together as multiplayer. Its recent answer holds only until the new one.
+  QFile old(path); QVERIFY(old.open(QIODevice::WriteOnly));
+  old.write(QJsonDocument(QJsonObject{{"steam:42", QJsonObject{{"mode", "multi"}, {"fetched", QDateTime::currentSecsSinceEpoch()}}}}).toJson());
+  old.close(); working.body = steam({{2, "Single-player"}, {44, "Remote Play Together"}});
+  PlayModes upgraded(path, &working); QSignalSpy upgradedSpy(&upgraded, &PlayModes::changed);
+  QCOMPARE(upgraded.cached(game), PlayMode::Multiplayer);
+  upgraded.request(game); QTRY_COMPARE(upgradedSpy.count(), 1); QCOMPARE(upgraded.cached(game), PlayMode::SinglePlayer);
+  const auto asked = working.asked.size(); upgraded.request(game); QCOMPARE(working.asked.size(), asked);
 }
 
 QTEST_GUILESS_MAIN(PauseSafetyTests)

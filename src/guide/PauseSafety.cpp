@@ -189,10 +189,10 @@ PlayMode fromXbox(const QByteArray& json, const QString& storeId) {
 }
 
 PlayMode fromEpic(const QByteArray& json) {
-  const auto offers = QJsonDocument::fromJson(json).object().value(QLatin1String("data")).toObject()
-                          .value(QLatin1String("Catalog")).toObject()
-                          .value(QLatin1String("catalogOffers")).toObject()
-                          .value(QLatin1String("elements")).toArray();
+  const auto catalog = QJsonDocument::fromJson(json).object().value(QLatin1String("data")).toObject()
+                           .value(QLatin1String("Catalog")).toObject()
+                           .value(QLatin1String("catalogOffers")).toObject();
+  const auto offers = catalog.value(QLatin1String("elements")).toArray();
   bool solo = false;
   for (const auto& value : offers) {
     const auto offer = value.toObject();
@@ -207,6 +207,9 @@ PlayMode fromEpic(const QByteArray& json) {
     solo = solo || (mode == PlayMode::SinglePlayer &&
                     offer.value(QLatin1String("offerType")).toString() == QLatin1String("BASE_GAME"));
   }
+  // Part of the list cannot rule out multiplayer in the rest.
+  if (catalog.value(QLatin1String("paging")).toObject().value(QLatin1String("total")).toInt(-1) != offers.size())
+    return PlayMode::Unknown;
   return solo ? PlayMode::SinglePlayer : PlayMode::Unknown;
 }
 

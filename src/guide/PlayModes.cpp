@@ -19,6 +19,8 @@ constexpr qint64 kDay = 86400;
 // GOG's answer includes its whole page text.
 constexpr qint64 kMaxResponse = 2 * 1024 * 1024;
 constexpr int kMaxEntries = 5000;
+// Raise this when PauseSafety reads a store's answer differently, so saved ones are asked for again.
+constexpr int kRules = 2;
 } // namespace
 
 PlayModes::PlayModes(const QString& cachePath, QNetworkAccessManager* network, QObject* parent)
@@ -56,8 +58,8 @@ QUrl PlayModes::Lookup::url() const {
 QByteArray PlayModes::Lookup::body() const {
   if (store != Store::Epic) return {};
   return QJsonDocument(QJsonObject{
-      {"query", "query($ns:String!){Catalog{catalogOffers(namespace:$ns,locale:\"en-US\",params:{count:40})"
-                "{elements{offerType tags{name groupName}}}}}"},
+      {"query", "query($ns:String!){Catalog{catalogOffers(namespace:$ns,locale:\"en-US\",params:{count:1000})"
+                "{paging{total} elements{offerType tags{name groupName}}}}}"},
       {"variables", QJsonObject{{"ns", id}}}}).toJson(QJsonDocument::Compact);
 }
 
@@ -109,6 +111,7 @@ void PlayModes::save(const QString& key, PlayMode mode) {
   m_cache.insert(key, QJsonObject{{"mode", mode == PlayMode::SinglePlayer  ? "single"
                                            : mode == PlayMode::Multiplayer ? "multi"
                                                                            : "unknown"},
+                                  {"rules", kRules},
                                   {"fetched", QDateTime::currentSecsSinceEpoch()}});
   QDir().mkpath(QFileInfo(m_path).absolutePath());
   QSaveFile file(m_path);
@@ -126,7 +129,8 @@ void PlayModes::request(const Lookup& lookup) {
   const auto entry = m_cache.value(key).toObject();
   const qint64 age = now - entry.value(QLatin1String("fetched")).toInteger();
   // Games gain multiplayer in updates, so even a known answer is asked for again.
-  if (!entry.isEmpty() && age >= 0 && age < (cached(lookup) == PlayMode::Unknown ? kDay : 7 * kDay)) return;
+  // An answer read by older rules stands until the new one arrives.
+  if (entry.value(QLatin1String("rules")).toInt() == kRules && age >= 0 && age < (cached(lookup) == PlayMode::Unknown ? kDay : 7 * kDay)) return;
   m_pending.insert(key);
   QNetworkRequest request(lookup.url());
   request.setRawHeader("User-Agent", "Omakade/" OMAKADE_VERSION);
