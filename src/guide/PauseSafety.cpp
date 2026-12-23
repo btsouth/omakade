@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
+#include <algorithm>
 #include <unistd.h>
 
 namespace PauseSafety {
@@ -172,23 +173,65 @@ PlayMode fromXbox(const QByteArray& json, const QString& storeId) {
   return PlayMode::Unknown;
 }
 
-bool isPlayConnection(const Socket& socket) {
-  if (loopback(socket.local) || loopback(socket.remote)) return false;
+Connection connection(const Socket& socket, int firstRandomPort, int lastRandomPort) {
+  if (loopback(socket.local) || loopback(socket.remote)) return Connection::None;
   const auto web = [](int port) { return port == 80 || port == 443; };
   if (!socket.udp) {
     // Established, or still connecting. A listening socket has nobody on it yet.
     const bool live = socket.state == 1 || socket.state == 2 || socket.state == 3;
-    return live && !unset(socket.remote) && !web(socket.remotePort);
+    return live && !unset(socket.remote) && !web(socket.remotePort) ? Connection::Playing : Connection::None;
   }
   // Name lookups, network time, and local device discovery.
   static const QSet<int> housekeeping{53, 123, 1900, 3702, 5353, 5355};
-  if (housekeeping.contains(socket.localPort)) return false;
-  if (!unset(socket.remote)) return !web(socket.remotePort) && !housekeeping.contains(socket.remotePort);
-  // Games mostly send from a UDP socket without connecting it, so an open one is the only sign.
-  return true;
+  if (housekeeping.contains(socket.localPort)) return Connection::None;
+  if (!unset(socket.remote))
+    return web(socket.remotePort) || housekeeping.contains(socket.remotePort) ? Connection::None
+                                                                              : Connection::Playing;
+  // Games mostly send from a UDP socket without connecting it. A port the game picked itself
+  // is one others are told to reach.
+  return socket.localPort >= firstRandomPort && socket.localPort <= lastRandomPort ? Connection::Idle
+                                                                                   : Connection::Playing;
 }
 
-bool connectedNow(qint64 pid) {
+qint64 udpDatagrams(const QByteArray& snmp, const QByteArray& snmp6) {
+  qint64 total = 0;
+  QList<QByteArray> names;
+  for (const auto& line : snmp.split('\n')) {
+    if (!line.startsWith("Udp:")) continue;
+    const auto fields = line.simplified().split(' ');
+    if (names.isEmpty()) { names = fields; continue; }
+    for (qsizetype i = 1; i < qMin(names.size(), fields.size()); ++i)
+      if (names.at(i) == "InDatagrams" || names.at(i) == "OutDatagrams") total += fields.at(i).toLongLong();
+  }
+  for (const auto& line : snmp6.split('\n')) {
+    const auto fields = line.simplified().split(' ');
+    if (fields.size() == 2 && (fields.at(0) == "Udp6InDatagrams" || fields.at(0) == "Udp6OutDatagrams"))
+      total += fields.at(1).toLongLong();
+  }
+  return total;
+}
+
+namespace {
+QByteArray contents(const QString& path) {
+  QFile file(path);
+  return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+// A match sends and receives many times a second. A quiet computer moves a few a second.
+bool udpBusy(qint64 pid) {
+  constexpr int kSampleMs = 500, kBusy = 5;
+  const QString base = QStringLiteral("/proc/%1/net/").arg(pid);
+  const auto read = [&base] { return udpDatagrams(contents(base + QStringLiteral("snmp")), contents(base + QStringLiteral("snmp6"))); };
+  const qint64 before = read();
+  ::usleep(kSampleMs * 1000);
+  return read() - before >= kBusy;
+}
+} // namespace
+
+bool connectedNow(qint64 pid, bool ignoreIdle) {
+  const auto range = contents(QStringLiteral("/proc/sys/net/ipv4/ip_local_port_range")).simplified().split(' ');
+  const int first = range.value(0).toInt(), last = range.value(1).toInt();
+  QHash<QString, qint64> idle; // A process holding an idle socket, per network namespace.
   const auto processes = ProcFs::listProcesses(true);
   auto pids = ProcFs::processTree(processes, pid);
   QSet<QString> prefixes;
@@ -224,10 +267,13 @@ bool connectedNow(qint64 pid) {
       const QByteArrayView name(link, qMax<ssize_t>(0, size));
       if (!name.startsWith("socket:[") || !name.endsWith(']')) continue;
       const auto socket = table->constFind(name.sliced(8, name.size() - 9).toByteArray());
-      if (socket != table->cend() && isPlayConnection(*socket)) return true;
+      if (socket == table->cend()) continue;
+      const auto kind = connection(*socket, first, last);
+      if (kind == Connection::Playing) return true;
+      if (kind == Connection::Idle && !ignoreIdle) idle.insert(network, target);
     }
   }
-  return false;
+  return std::any_of(idle.cbegin(), idle.cend(), udpBusy);
 }
 
 } // namespace PauseSafety

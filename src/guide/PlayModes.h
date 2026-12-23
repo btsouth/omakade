@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QUrl>
 
 class QNetworkAccessManager;
@@ -38,5 +39,5 @@ private:
   QNetworkAccessManager* m_network = nullptr;
   QJsonObject m_cache;
   QHash<QString, qint64> m_retryAfter;
-  QString m_pending;
+  QSet<QString> m_pending;
 };

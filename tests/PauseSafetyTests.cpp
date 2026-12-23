@@ -75,8 +75,9 @@ private slots:
   void classify();
   void emulatorListMatchesTheLauncher();
   void storeAnswers();
-  void playConnections_data();
-  void playConnections();
+  void connections_data();
+  void connections();
+  void countsDatagrams();
   void liveConnections();
   void wineServerSocketsCount();
   void lookups();
@@ -158,50 +159,73 @@ void PauseSafetyTests::storeAnswers() {
   QCOMPARE(combine(PlayMode::Unknown, PlayMode::Unknown), PlayMode::Unknown);
 }
 
-void PauseSafetyTests::playConnections_data() {
+void PauseSafetyTests::connections_data() {
   QTest::addColumn<bool>("udp"); QTest::addColumn<int>("state"); QTest::addColumn<QString>("local"); QTest::addColumn<int>("localPort");
-  QTest::addColumn<QString>("remote"); QTest::addColumn<int>("remotePort"); QTest::addColumn<bool>("play");
+  QTest::addColumn<QString>("remote"); QTest::addColumn<int>("remotePort"); QTest::addColumn<int>("kind");
+  using enum PauseSafety::Connection;
   const QString lan = "0501A8C0", any = "00000000", host = "01010101", self = "0100007F";
-  QTest::newRow("game server over tcp") << false << 1 << lan << 40000 << host << 3724 << true;
-  QTest::newRow("still connecting") << false << 2 << lan << 40000 << host << 3724 << true;
-  QTest::newRow("web request") << false << 1 << lan << 40000 << host << 443 << false;
-  QTest::newRow("closed") << false << 8 << lan << 40000 << host << 3724 << false;
-  QTest::newRow("listening, nobody on it") << false << 10 << any << 55435 << any << 0 << false;
-  QTest::newRow("this computer") << false << 1 << self << 40000 << self << 27060 << false;
-  QTest::newRow("this computer over ipv6") << false << 1 << "00000000000000000000000001000000" << 40000 << "00000000000000000000000001000000" << 27060 << false;
-  QTest::newRow("this computer, ipv4 in ipv6") << false << 1 << "0000000000000000FFFF00000100007F" << 40000 << "0000000000000000FFFF00000100007F" << 27060 << false;
-  QTest::newRow("game socket") << true << 7 << any << 27015 << any << 0 << true;
-  QTest::newRow("game socket over ipv6") << true << 7 << QString(32, '0') << 27015 << QString(32, '0') << 0 << true;
-  QTest::newRow("connected to a player") << true << 1 << lan << 40000 << host << 27015 << true;
-  QTest::newRow("name lookup") << true << 1 << lan << 40000 << host << 53 << false;
-  QTest::newRow("web request over quic") << true << 1 << lan << 40000 << host << 443 << false;
-  QTest::newRow("device discovery") << true << 7 << any << 5353 << any << 0 << false;
-  QTest::newRow("local only") << true << 7 << self << 26760 << any << 0 << false;
+  QTest::newRow("game server over tcp") << false << 1 << lan << 40000 << host << 3724 << int(Playing);
+  QTest::newRow("still connecting") << false << 2 << lan << 40000 << host << 3724 << int(Playing);
+  QTest::newRow("web request") << false << 1 << lan << 40000 << host << 443 << int(None);
+  QTest::newRow("closed") << false << 8 << lan << 40000 << host << 3724 << int(None);
+  QTest::newRow("listening, nobody on it") << false << 10 << any << 55435 << any << 0 << int(None);
+  QTest::newRow("this computer") << false << 1 << self << 40000 << self << 27060 << int(None);
+  QTest::newRow("this computer over ipv6") << false << 1 << "00000000000000000000000001000000" << 40000 << "00000000000000000000000001000000" << 27060 << int(None);
+  QTest::newRow("this computer, ipv4 in ipv6") << false << 1 << "0000000000000000FFFF00000100007F" << 40000 << "0000000000000000FFFF00000100007F" << 27060 << int(None);
+  QTest::newRow("port the game chose") << true << 7 << any << 27015 << any << 0 << int(Playing);
+  QTest::newRow("port the game chose, ipv6") << true << 7 << QString(32, '0') << 27015 << QString(32, '0') << 0 << int(Playing);
+  // Silksong, which has no online play at all, holds 28 of these at its title screen.
+  QTest::newRow("Steam's networking library") << true << 7 << any << 46330 << any << 0 << int(Idle);
+  QTest::newRow("connected to a player") << true << 1 << lan << 40000 << host << 27015 << int(Playing);
+  QTest::newRow("name lookup") << true << 1 << lan << 40000 << host << 53 << int(None);
+  QTest::newRow("web request over quic") << true << 1 << lan << 40000 << host << 443 << int(None);
+  QTest::newRow("device discovery") << true << 7 << any << 5353 << any << 0 << int(None);
+  QTest::newRow("local only") << true << 7 << self << 26760 << any << 0 << int(None);
 }
-void PauseSafetyTests::playConnections() {
+void PauseSafetyTests::connections() {
   QFETCH(bool, udp); QFETCH(int, state); QFETCH(QString, local); QFETCH(int, localPort);
-  QFETCH(QString, remote); QFETCH(int, remotePort); QFETCH(bool, play);
-  QCOMPARE(PauseSafety::isPlayConnection({udp, state, local, remote, localPort, remotePort}), play);
+  QFETCH(QString, remote); QFETCH(int, remotePort); QFETCH(int, kind);
+  QCOMPARE(int(PauseSafety::connection({udp, state, local, remote, localPort, remotePort}, 32768, 60999)), kind);
+}
+
+void PauseSafetyTests::countsDatagrams() {
+  const QByteArray snmp = "Tcp: InSegs OutSegs\nTcp: 900 900\n"
+                          "Udp: InDatagrams NoPorts InErrors OutDatagrams RcvbufErrors\nUdp: 100 7 3 20 1\n"
+                          "UdpLite: InDatagrams NoPorts InErrors OutDatagrams\nUdpLite: 5 5 5 5\n";
+  const QByteArray snmp6 = "Ip6InReceives \t 500\nUdp6InDatagrams                 \t4\nUdp6NoPorts \t9\nUdp6OutDatagrams                \t6\nUdpLite6InDatagrams \t8\n";
+  QCOMPARE(PauseSafety::udpDatagrams(snmp, snmp6), 130);
+  QCOMPARE(PauseSafety::udpDatagrams({}, {}), 0);
 }
 
 void PauseSafetyTests::liveConnections() {
   const QString python = QStandardPaths::findExecutable("python3"); QVERIFY(!python.isEmpty());
-  QProcess offline, local, online, parent;
+  const QString udp = "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\n";
+  // The first free port below the random ones, as a game server or host uses.
+  const QString chosen = "for p in range(20000,20200):\n try: s.bind(('0.0.0.0',p)); break\n except OSError: pass\n";
+  QProcess offline, local, online, parent, idle, busy;
   QVERIFY(hold(offline, python, ""));
   QVERIFY(!PauseSafety::connectedNow(offline.processId()));
-  QVERIFY(hold(local, python, "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('127.0.0.1',0))\n"
+  QVERIFY(hold(local, python, udp + "s.bind(('127.0.0.1',0))\n"
                               "l=socket.socket(); l.bind(('127.0.0.1',0)); l.listen(); c=socket.create_connection(l.getsockname())"));
   QVERIFY(!PauseSafety::connectedNow(local.processId()));
-  QVERIFY(hold(online, python, "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('0.0.0.0',0))"));
+  QVERIFY(hold(online, python, udp + chosen));
   QVERIFY(PauseSafety::connectedNow(online.processId()));
+  QVERIFY(PauseSafety::connectedNow(online.processId(), true));
+  // Steam's sockets carry nothing in a single-player game, and everything in an online one.
+  QVERIFY(hold(idle, python, udp + "s.bind(('0.0.0.0',0))"));
+  QVERIFY(!PauseSafety::connectedNow(idle.processId(), true));
+  busy.start(python, {"-c", udp + "s.bind(('0.0.0.0',0)); a=('127.0.0.1',s.getsockname()[1])\nprint(1,flush=True)\n"
+                                  "import time\nfor _ in range(3000): s.sendto(b'x',a); s.recv(9); time.sleep(.02)"});
+  QVERIFY(busy.waitForStarted()); QVERIFY(busy.waitForReadyRead(10000));
+  QVERIFY(PauseSafety::connectedNow(busy.processId()));
   // A launcher script whose child is the game.
-  QVERIFY(hold(parent, python, "import subprocess,sys\np=subprocess.Popen([sys.executable,'-c',"
-      "\"import socket,time;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind(('0.0.0.0',0));print(1,flush=True);time.sleep(60)\"],stdout=subprocess.PIPE)\n"
-      "p.stdout.readline()"));
+  const QString child = udp + chosen + "print(1,flush=True)\nimport time; time.sleep(60)";
+  QVERIFY(hold(parent, python, QString::fromUtf8("import subprocess,sys,base64\np=subprocess.Popen([sys.executable,'-c',base64.b64decode('%1').decode()],stdout=subprocess.PIPE)\n"
+      "p.stdout.readline()").arg(QString::fromLatin1(child.toUtf8().toBase64()))));
   QVERIFY(PauseSafety::connectedNow(parent.processId()));
-  // The sleeping grandchild would outlive its parent.
+  // The sleeping child would outlive its parent.
   for (const auto& process : ProcFs::listProcesses()) if (process.parentPid == parent.processId()) QVERIFY(ProcFs::sendSignal(process.pid, SIGTERM));
-  for (auto* process : {&offline, &local, &online, &parent}) { process->kill(); process->waitForFinished(); }
+  for (auto* process : {&offline, &local, &online, &parent, &idle, &busy}) { process->kill(); process->waitForFinished(); }
 }
 
 void PauseSafetyTests::wineServerSocketsCount() {
@@ -219,7 +243,8 @@ void PauseSafetyTests::wineServerSocketsCount() {
   elsewhere.setProcessEnvironment(with(dir.filePath("other"))); QVERIFY(hold(elsewhere, python, ""));
   QVERIFY(!PauseSafety::connectedNow(game.processId()));
   server.setProcessEnvironment(with(dir.filePath("pfx")));
-  QVERIFY(hold(server, dir.filePath("wineserver"), "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('0.0.0.0',0))"));
+  QVERIFY(hold(server, dir.filePath("wineserver"), "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\n"
+      "for p in range(20200,20400):\n try: s.bind(('0.0.0.0',p)); break\n except OSError: pass\n"));
   QVERIFY(PauseSafety::connectedNow(game.processId()));
   QVERIFY(!PauseSafety::connectedNow(elsewhere.processId()));
   for (auto* process : {&game, &elsewhere, &server}) { process->kill(); process->waitForFinished(); }
@@ -245,10 +270,12 @@ void PauseSafetyTests::answersAreCached() {
   const auto game = PlayModes::lookupFor({{"source", "Steam"}, {"path", "42"}}, {});
   Network network; PlayModes modes(path, &network); QSignalSpy changed(&modes, &PlayModes::changed);
   QCOMPARE(modes.cached(game), PlayMode::Unknown);
-  // A failure is not an answer, and is not asked again at once.
-  network.status = 500; network.body = "{}"; modes.request(game); modes.request(game);
-  QTRY_COMPARE(network.asked.size(), 1); QTest::qWait(20); modes.request(game);
-  QCOMPARE(network.asked.size(), 1); QCOMPARE(changed.count(), 0); QVERIFY(!QFile::exists(path));
+  // A failure is not an answer, and is not asked again at once. Neither is a game the player
+  // returns to before its answer arrives.
+  const auto other = PlayModes::lookupFor({{"source", "Steam"}, {"path", "43"}}, {});
+  network.status = 500; network.body = "{}"; modes.request(game); modes.request(other); modes.request(game);
+  QTRY_COMPARE(network.asked.size(), 2); QTest::qWait(20); modes.request(game);
+  QCOMPARE(network.asked.size(), 2); QCOMPARE(changed.count(), 0); QVERIFY(!QFile::exists(path));
 
   Network working; working.body = steam({{2, "Single-player"}});
   PlayModes fresh(path, &working); QSignalSpy answered(&fresh, &PlayModes::changed);

@@ -1518,8 +1518,11 @@ void InGameGuideTests::connectedGameKeepsRunning() {
     QTRY_VERIFY(guide.m_paused); QCOMPARE(state(game.processId()), 'T'); QVERIFY(!shown().value("onlineNow").toBool());
     guide.stopGuard(); QTRY_VERIFY(state(game.processId()) != 'T'); guide.m_opened = false;
   };
-  run("import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(('0.0.0.0',0))\n", true);
+  const QString udp = "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\n";
+  run(udp + "for p in range(20400,20600):\n try: s.bind(('0.0.0.0',p)); break\n except OSError: pass\n", true);
   run("", false);
+  // What Steam's networking library leaves open in a single-player game does not stop the pause.
+  run(udp + "s.bind(('0.0.0.0',0))\n", false);
 }
 
 void InGameGuideTests::epicAchievementsUseTheirCacheKey() {
@@ -1696,6 +1699,12 @@ void InGameGuideTests::onlineGamesSkipPauseAndTogglePersists() {
                        prevConfig.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
                                             : QString::fromUtf8(prevConfig));
   });
+
+  // Store answers saved by a real Omakade on this computer are not part of the test.
+  const auto previousCache = qgetenv("XDG_CACHE_HOME");
+  qputenv("XDG_CACHE_HOME", configHome.filePath("cache").toUtf8());
+  const auto restoreCache = qScopeGuard([previousCache] {
+    if (previousCache.isEmpty()) qunsetenv("XDG_CACHE_HOME"); else qputenv("XDG_CACHE_HOME", previousCache); });
 
   // A game nothing is known about keeps running. Learning that it is online keeps it that way.
   InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);

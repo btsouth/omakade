@@ -276,7 +276,8 @@ store which modes it has, so it never pauses a multiplayer game: `store.steampow
 game, without an account or cookies, at most once a week per game (once a day while the
 store has no answer). The answers are kept in `$XDG_CACHE_HOME/omakade/play-modes.json`.
 To see whether a game is connected online before pausing it, the guide reads that game's
-open connections on this computer. They are not stored, logged or sent anywhere.
+open connections and this computer's total count of UDP packets. They are not stored,
+logged or sent anywhere.
 
 Omakade may request missing covers and achievement icons from Steam's public
 HTTPS artwork hosts, missing Battle.net covers and banners from Lutris's

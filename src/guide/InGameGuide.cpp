@@ -962,6 +962,9 @@ bool InGameGuide::setPaused(bool paused, bool unlessOnline) {
   auto* guard = new QProcess(this); m_guard = guard; m_guardPins = {};
   m_anrToken = QUuid::createUuid().toString(QUuid::Id128);
   guard->setProcessEnvironment(m_environment);
+  // Steam's networking library leaves idle sockets in most Steam games.
+  const bool ignoreIdle = m_playMode == PauseSafety::PlayMode::SinglePlayer &&
+                          m_session.value("source").toString() == QLatin1String("Steam");
   auto pending = std::make_shared<QByteArray>();
   const auto failed = [this, guard] {
     if (m_guard != guard) return;
@@ -973,10 +976,10 @@ bool InGameGuide::setPaused(bool paused, bool unlessOnline) {
       if (notifyFailure) toast("Could not pause this game", "It stays running while the guide is open");
     }
   };
-  connect(guard, &QProcess::started, this, [this, guard, pid, start, unlessOnline, token = m_anrToken] {
+  connect(guard, &QProcess::started, this, [this, guard, pid, start, unlessOnline, ignoreIdle, token = m_anrToken] {
     if (m_guard != guard) { guard->closeWriteChannel(); return; }
     guard->write(QJsonDocument(QJsonObject{{"action", "pause"}, {"pid", pid}, {"start", start}, {"recoverable", true},
-                                           {"unlessOnline", unlessOnline}, {"anrToken", token}}).toJson(QJsonDocument::Compact) + '\n');
+                                           {"unlessOnline", unlessOnline}, {"ignoreIdle", ignoreIdle}, {"anrToken", token}}).toJson(QJsonDocument::Compact) + '\n');
   });
   connect(guard, &QProcess::readyReadStandardOutput, this, [this, guard, pending, failed] {
     pending->append(guard->readAllStandardOutput());

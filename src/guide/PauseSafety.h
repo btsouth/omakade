@@ -32,12 +32,20 @@ struct Socket {
   QString local, remote; // procfs hex addresses, without the port.
   int localPort = 0, remotePort = 0;
 };
-// True for a connection to other players or a game server. Web requests, name lookups,
-// device discovery and anything inside this computer are not.
-[[nodiscard]] bool isPlayConnection(const Socket& socket);
+// Idle: an unconnected UDP socket on a random port. Steam's networking library opens a few
+// dozen in games that never go online, and also plays through them, so only traffic tells.
+enum class Connection { None, Idle, Playing };
+// Playing is a connection to other players or a game server. Web requests, name lookups,
+// device discovery and anything inside this computer are None.
+[[nodiscard]] Connection connection(const Socket& socket, int firstRandomPort, int lastRandomPort);
+// UDP datagrams sent and received since boot, from /proc/net/snmp and snmp6.
+[[nodiscard]] qint64 udpDatagrams(const QByteArray& snmp, const QByteArray& snmp6);
 // Reads the live connections of a game, its children and the Wine server that holds a
-// Windows game's sockets. Also true when they cannot be read. Walks procfs, so it belongs
-// in the pause guard, never on a thread that draws or polls input.
-[[nodiscard]] bool connectedNow(qint64 pid);
+// Windows game's sockets. Also true when they cannot be read. Idle sockets count when UDP
+// data is moving on this computer: Linux does not say whose it is, so another app's can keep
+// a game running, never the reverse. ignoreIdle is for a game Steam's library is expected in
+// and that is known to be played alone. Blocks for up to half a second, so it belongs in the
+// pause guard.
+[[nodiscard]] bool connectedNow(qint64 pid, bool ignoreIdle = false);
 
 } // namespace PauseSafety

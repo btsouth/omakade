@@ -39,6 +39,7 @@ private slots:
   void parkedGameOutOfViewKeepsResume();
   void prefixSessionFindsXodusGame();
   void resolvesHeroicDirectoryHandoffAndRetroArchIds();
+  void directGogGameFindsItsModes();
   void epicGameStartedOutsideOmakadeShowsAchievements();
   void steamAskSaveNoteHistoryAndGuideOnly();
 };
@@ -780,6 +781,77 @@ void ResidentGuideTests::prefixSessionFindsXodusGame() {
   const auto self = ResidentGuide::readWindowProcess(QCoreApplication::applicationPid());
   QVERIFY(self.has_value()); QVERIFY(self->procStart > 0); QVERIFY(!self->program.isEmpty());
   QVERIFY(!ResidentGuide::readWindowProcess(1).has_value());
+}
+
+// A GOG game Omakade starts itself is recorded by its folder. Its game modes are kept under its
+// store id, so the guide has to find that id before it can know the game is safe to pause.
+void ResidentGuideTests::directGogGameFindsItsModes() {
+  QTemporaryDir root; QVERIFY(root.isValid());
+  const auto bin = root.path() + "/bin", runtime = root.path() + "/runtime",
+             config = root.path() + "/config", data = root.path() + "/data";
+  for (const auto& path : {bin, runtime + "/hypr/gog-test", config + "/omarchy/plugins/omakade.guide", data + "/omakade"})
+    QVERIFY(QDir().mkpath(path));
+  ::chmod(QFile::encodeName(runtime).constData(), 0700);
+  const auto write = [](const QString& path, const QByteArray& contents, bool executable = false) {
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly) || file.write(contents) != contents.size()) return false;
+    file.close();
+    return !executable || QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  };
+  QVERIFY(write(config + "/omarchy/plugins/omakade.guide/manifest.json", "{}"));
+  QVERIFY(write(config + "/omarchy/shell.json", R"({"plugins":[{"id":"omakade.guide"}]})"));
+  QProcess game; game.start("sleep", {"30"}); QVERIFY(game.waitForStarted());
+  const auto cleanupGame = qScopeGuard([&] { game.kill(); game.waitForFinished(); });
+  qint64 start = -1;
+  for (const auto& process : ProcFs::listProcesses()) if (process.pid == game.processId()) start = process.procStart;
+  QVERIFY(start > 0);
+  {
+    QSqlDatabase database;
+    QVERIFY(SessionDatabase::open(database, data + "/omakade/library.sqlite3", "resident-direct-gog"));
+    QSqlQuery q(database);
+    QVERIFY(q.exec("CREATE TABLE heroic_games (game_key TEXT PRIMARY KEY, app_id TEXT NOT NULL, runner TEXT NOT NULL, "
+                   "name TEXT NOT NULL, directory TEXT, observed_at INTEGER NOT NULL)"));
+    QVERIFY(q.exec("INSERT INTO heroic_games VALUES('gog-direct:witcher', 'witcher', 'gog-direct', 'The Witcher', '/games/gog/witcher', 100)"));
+    QVERIFY(q.exec("INSERT INTO heroic_games VALUES('gog:other', 'other', 'gog', 'Other', '/games/gog/witcher', 100)"));
+    QVERIFY(q.exec("CREATE TABLE game_metadata (game_key TEXT PRIMARY KEY, payload TEXT NOT NULL)"));
+    q.prepare("INSERT INTO game_metadata VALUES(?, ?)");
+    q.addBindValue(QStringLiteral("GOG") + QChar(0) + QChar(0) + QStringLiteral("witcher"));
+    q.addBindValue(QStringLiteral(R"({"gameModes":["Single player"]})")); QVERIFY(q.exec());
+    QVERIFY(SessionDatabase::beginSession(database, "/games/gog/witcher", "GOG", QDateTime::currentSecsSinceEpoch(), game.processId(), start) > 0);
+    database.close();
+  }
+  QSqlDatabase::removeDatabase("resident-direct-gog");
+  const auto window = QJsonObject{{"pid", game.processId()}, {"address", "0x555"}, {"fullscreen", 1}, {"monitor", 0}};
+  const auto summonFile = root.path() + "/summon.json";
+  QVERIFY(write(bin + "/systemctl", "#!/bin/sh\n[ \"$2\" = show-environment ] || exit 1\necho HYPRLAND_INSTANCE_SIGNATURE=gog-test\necho WAYLAND_DISPLAY=wayland-test\n", true));
+  QVERIFY(write(bin + "/hyprctl", "#!/bin/sh\nif [ \"$1\" = eval ]; then echo ok; exit; fi\ncase \"$2\" in\n"
+      "activewindow) echo '" + QJsonDocument(window).toJson(QJsonDocument::Compact) + "';;\n"
+      "clients) echo '" + QJsonDocument(QJsonArray{window}).toJson(QJsonDocument::Compact) + "';;\n"
+      "monitors) echo '[{\"id\":0,\"name\":\"TEST-1\"}]';;\nesac\n", true));
+  QVERIFY(write(bin + "/omarchy-shell", QString("#!/bin/sh\nif [ \"$2\" = summon ]; then printf '%s\\n' \"$4\" > '%1.tmp' && mv '%1.tmp' '%1'; fi\necho ok\n").arg(summonFile).toUtf8(), true));
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove("HYPRLAND_INSTANCE_SIGNATURE"); env.remove("WAYLAND_DISPLAY");
+  env.insert("PATH", bin + ':' + env.value("PATH")); env.insert("HOME", root.path());
+  env.insert("XDG_RUNTIME_DIR", runtime); env.insert("TMPDIR", runtime); env.insert("XDG_CONFIG_HOME", config);
+  env.insert("XDG_DATA_HOME", data); env.insert("XDG_STATE_HOME", root.path() + "/state"); env.insert("XDG_CACHE_HOME", root.path() + "/cache");
+  QVERIFY(write(runtime + "/hypr/gog-test/hyprland.lock", QByteArray::number(::getpid()) + "\nwayland-test\n"));
+  QVERIFY(write(runtime + "/wayland-test", ""));
+  QLocalServer events; QVERIFY(events.listen(runtime + "/hypr/gog-test/.socket2.sock"));
+  QProcess daemon; daemon.setProcessEnvironment(env);
+  daemon.start(QStringLiteral(OMAKADE_SESSIOND), {"--guide-only"}); QVERIFY(daemon.waitForStarted());
+  const auto cleanupDaemon = qScopeGuard([&] { daemon.kill(); daemon.waitForFinished(); });
+  const auto control = [&](const QString& action) -> QJsonObject {
+    QLocalSocket socket; socket.connectToServer(runtime + QStringLiteral("/omakade-guide-control-%1").arg(::getuid()));
+    if (!socket.waitForConnected(200)) return {};
+    socket.write(QJsonDocument(QJsonObject{{"action", action}}).toJson(QJsonDocument::Compact) + '\n'); socket.flush();
+    return socket.waitForReadyRead(1000) ? QJsonDocument::fromJson(socket.readAll().split('\n').first()).object() : QJsonObject{};
+  };
+  QTRY_VERIFY_WITH_TIMEOUT(control("status").value("hasGame").toBool(), 5000);
+  QCOMPARE(control("toggle").value("result").toString(), QStringLiteral("handled"));
+  QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(summonFile), 5000);
+  QFile file(summonFile); QVERIFY(file.open(QIODevice::ReadOnly));
+  const auto shown = QJsonDocument::fromJson(file.readAll()).object().value("data").toObject().value("game").toObject();
+  QVERIFY(shown.value("canPause").toBool()); QVERIFY(shown.value("pauseWhileOpen").toBool());
 }
 
 void ResidentGuideTests::resolvesHeroicDirectoryHandoffAndRetroArchIds() {

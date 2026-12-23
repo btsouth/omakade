@@ -456,6 +456,21 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
               result.metadata.insert("playtimeSeconds", secs);
             }
           }
+        } else if (source == QLatin1String("GOG")) {
+          // A session is recorded against the install folder; the store and metadata know the id.
+          QSqlQuery gog(database);
+          gog.prepare("SELECT app_id FROM heroic_games WHERE runner = 'gog-direct' AND observed_at > 0 "
+                      "AND (app_id = ? OR directory = ?) LIMIT 2");
+          gog.addBindValue(id);
+          gog.addBindValue(result.session.value("path").toString());
+          if (gog.exec() && gog.next()) {
+            const QString resolvedId = gog.value(0).toString();
+            if (!resolvedId.isEmpty() && !gog.next()) {
+              id = resolvedId;
+              result.metadata.insert("appId", resolvedId);
+              result.session.insert("appId", resolvedId);
+            }
+          }
         } else if (source == QLatin1String("Heroic") && !id.isEmpty()) {
           // When Heroic hands off a launch to an already-running instance and the stub exits,
           // the recorder matches by install directory without app_id or runner. Resolve the

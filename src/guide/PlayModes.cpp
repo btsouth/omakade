@@ -105,14 +105,14 @@ void PlayModes::save(const QString& key, PlayMode mode) {
 
 void PlayModes::request(const Lookup& lookup) {
   const QString key = lookup.key();
-  if (key.isEmpty() || m_pending == key) return;
+  if (key.isEmpty() || m_pending.contains(key)) return;
   const qint64 now = QDateTime::currentSecsSinceEpoch();
   if (m_retryAfter.value(key) > now) return;
   const auto entry = m_cache.value(key).toObject();
   const qint64 age = now - entry.value(QLatin1String("fetched")).toInteger();
   // Games gain multiplayer in updates, so even a known answer is asked for again.
   if (!entry.isEmpty() && age >= 0 && age < (cached(lookup) == PlayMode::Unknown ? kDay : 7 * kDay)) return;
-  m_pending = key;
+  m_pending.insert(key);
   QNetworkRequest request(lookup.url());
   request.setRawHeader("User-Agent", "Omakade/" OMAKADE_VERSION);
   request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -125,7 +125,7 @@ void PlayModes::request(const Lookup& lookup) {
     if (reply->bytesAvailable() > kMaxResponse) reply->abort();
   });
   connect(reply, &QNetworkReply::finished, this, [this, reply, lookup, key] {
-    if (m_pending == key) m_pending.clear();
+    m_pending.remove(key);
     const auto body = reply->error() == QNetworkReply::NoError &&
                               reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200
                           ? reply->read(kMaxResponse + 1) : QByteArray{};
