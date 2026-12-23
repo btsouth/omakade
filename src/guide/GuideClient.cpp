@@ -204,9 +204,12 @@ void GuideClient::requestShortcut(const QString& node, QObject* owner,
   const auto begin = [retry, clock] { clock->start(); retry->start(0); };
   if (!runningSessiondHasDeletedBinary()) { begin(); return; }
   // An update replaced the service while it ran, and nothing else restarts it before the next
-  // login. Do it now, so a fix is not a login away, unless this press closes an open guide.
+  // login. Do it now, so a fix is not a login away, but only when it says no guide is open or
+  // on its way. A service that does not answer gets the press, and the retry above handles it.
   request({{"action", "status"}}, owner, [owner, begin](const QString&, const QJsonObject& reply) {
-    if (reply.value("opened").toBool()) begin(); else ensureResident(owner, begin);
+    const bool closed = reply.value("opened").isBool() && !reply.value("opened").toBool() &&
+                        !reply.value("opening").toBool();
+    if (closed) ensureResident(owner, begin); else begin();
   });
 }
 

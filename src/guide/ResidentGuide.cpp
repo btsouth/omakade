@@ -1288,7 +1288,7 @@ QJsonObject ResidentGuide::command(const QJsonObject& data) {
   const auto action = data.value("action").toString();
   QJsonObject reply{{"result", "handled"}};
   if (action == "status") {
-    reply.insert("opened", m_guide.opened()); reply.insert("usable", m_guide.usable()); reply.insert("hasGame", m_guide.hasGame()); reply.insert("ready", m_ready);
+    reply.insert("opened", m_guide.opened()); reply.insert("opening", m_guide.showing() && !m_guide.opened()); reply.insert("usable", m_guide.usable()); reply.insert("hasGame", m_guide.hasGame()); reply.insert("ready", m_ready);
     reply.insert("version", QStringLiteral(OMAKADE_VERSION));
   } else if (action == "prepare") refresh();
   else if (action == "publish") {

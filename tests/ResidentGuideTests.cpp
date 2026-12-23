@@ -638,22 +638,28 @@ void ResidentGuideTests::shortcutRestartsReplacedDaemon() {
   QProcess replaced; replaced.start(binary, {"30"}); QVERIFY(replaced.waitForStarted());
   const auto stop = qScopeGuard([&] { replaced.kill(); replaced.waitForFinished(); });
   QVERIFY(QFile::remove(binary));
-  bool opened = true; QStringList actions;
+  QJsonObject status{{"opened", true}}; QStringList actions;
   QLocalServer server; QVERIFY(server.listen(fixture.endpoint()));
   connect(&server, &QLocalServer::newConnection, &server, [&] {
     auto* peer = server.nextPendingConnection();
     connect(peer, &QLocalSocket::readyRead, peer, [&, peer] {
       const auto action = QJsonDocument::fromJson(peer->readAll()).object().value("action").toString();
       if (action == "shortcut") { QFile file(log); actions.append(file.open(QIODevice::ReadOnly) && file.readAll().contains("try-restart omakade-sessiond.service") ? "after restart" : "no restart"); }
-      peer->write(QJsonDocument(QJsonObject{{"result", "handled"}, {"ready", true}, {"opened", opened}, {"version", OMAKADE_VERSION}}).toJson(QJsonDocument::Compact) + '\n'); peer->flush();
+      QJsonObject reply{{"result", "handled"}, {"ready", true}, {"version", OMAKADE_VERSION}};
+      for (auto it = status.begin(); it != status.end(); ++it) reply.insert(it.key(), it.value());
+      peer->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n'); peer->flush();
     });
   });
   QString result; const auto done = [&](const QString& reply, const QJsonObject&) { result = reply; };
+  // Open, on its way, and unknown all leave the service alone. Only a closed guide restarts it.
+  for (const QJsonObject& kept : {QJsonObject{{"opened", true}}, QJsonObject{{"opened", false}, {"opening", true}}, QJsonObject{}}) {
+    status = kept; result.clear(); actions.clear();
+    GuideClient::requestShortcut({}, this, done); QTRY_COMPARE(result, QString("handled"));
+    QCOMPARE(actions, QStringList{"no restart"});
+  }
+  status = {{"opened", false}, {"opening", false}}; result.clear(); actions.clear();
   GuideClient::requestShortcut({}, this, done); QTRY_COMPARE(result, QString("handled"));
-  QCOMPARE(actions, QStringList{"no restart"});
-  opened = false; result.clear();
-  GuideClient::requestShortcut({}, this, done); QTRY_COMPARE(result, QString("handled"));
-  QCOMPARE(actions, (QStringList{"no restart", "after restart"}));
+  QCOMPARE(actions, QStringList{"after restart"});
 }
 void ResidentGuideTests::ambiguousEnvironmentIsUnavailable() {
   Fixture fixture;

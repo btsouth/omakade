@@ -2,11 +2,13 @@
 # Run by pacman after Omakade is upgraded. Services that are already running keep the old
 # version until they restart, so restart them for everyone who is logged in instead of leaving
 # a fix for the next login. A game the guide had paused resumes first, and playtime carries on.
-# Stopped services stay stopped. Nothing here may fail or hold up an upgrade.
+# Stopped services stay stopped, so the button service must not pull in a stopped recorder.
+# Nothing here may fail or hold up an upgrade.
 [ -d /run/systemd/system ] || exit 0
 for runtime in /run/user/*; do
   [ -S "$runtime/bus" ] || continue
-  timeout 5 systemctl --user --machine="${runtime##*/}@.host" try-restart \
+  timeout 5 systemctl --user --machine="${runtime##*/}@.host" \
+    --job-mode=ignore-dependencies try-restart \
     omakade-sessiond.service omakade-guide-button.service >/dev/null 2>&1
 done
 exit 0
