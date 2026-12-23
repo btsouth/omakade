@@ -1,6 +1,7 @@
 #include "tracking/EpicGames.h"
 
 #include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -72,6 +73,44 @@ QString title(const QSqlDatabase& database, const QString& gamePath) {
       found = record.value(QStringLiteral("title")).toString();
   });
   return found;
+}
+
+QString nameSpace(const QSqlDatabase& database, const QString& appName) {
+  if (!database.isOpen()) return {};
+  QSqlQuery query(database);
+  query.prepare(QStringLiteral("SELECT record FROM epic_games WHERE game_id = ?"));
+  query.addBindValue(appName);
+  if (!query.exec() || !query.next()) return {};
+  // The record's serial is the launcher's `<namespace>:<item id>:<app name>`.
+  const QStringList parts = QJsonDocument::fromJson(query.value(0).toByteArray())
+                                .object()
+                                .value(QStringLiteral("serial"))
+                                .toString()
+                                .split(QLatin1Char(':'));
+  if (parts.size() != 3 || parts.at(2) != appName) return {};
+  for (const QString& part : parts)
+    if (!validId(part)) return {};
+  return parts.first();
+}
+
+QString heroicNameSpace(const QString& appName) {
+  if (!validId(appName)) return {};
+  constexpr qint64 kMaximumBytes = 4 * 1024 * 1024;
+  const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+  const QString flatpak = QDir::homePath() + QStringLiteral("/.var/app/com.heroicgameslauncher.hgl/config");
+  // Older Heroic versions share Legendary's own folder.
+  for (const QString& folder : {config + QStringLiteral("/heroic/legendaryConfig/legendary"),
+                                flatpak + QStringLiteral("/heroic/legendaryConfig/legendary"),
+                                config + QStringLiteral("/legendary"), flatpak + QStringLiteral("/legendary")}) {
+    QFile file(folder + QStringLiteral("/metadata/") + appName + QStringLiteral(".json"));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaximumBytes) continue;
+    const auto game = QJsonDocument::fromJson(file.readAll()).object();
+    QStringList ids{game.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("namespace")).toString()};
+    for (const auto& asset : game.value(QStringLiteral("asset_infos")).toObject())
+      ids.append(asset.toObject().value(QStringLiteral("namespace")).toString());
+    for (const QString& id : std::as_const(ids)) if (validId(id)) return id;
+  }
+  return {};
 }
 
 bool sourceEnabled(const QString& configContents) {

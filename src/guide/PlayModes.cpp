@@ -1,9 +1,11 @@
 #include "guide/PlayModes.h"
+#include "tracking/EpicGames.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -11,6 +13,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrlQuery>
+#include <algorithm>
 
 namespace {
 using PauseSafety::PlayMode;
@@ -18,6 +21,18 @@ constexpr qint64 kDay = 86400;
 // GOG's answer includes its whole page text.
 constexpr qint64 kMaxResponse = 2 * 1024 * 1024;
 constexpr int kMaxEntries = 5000;
+// Raise this when PauseSafety reads a store's answer differently, so saved ones are asked for again.
+constexpr int kRules = 2;
+
+// Epic reports its own failures, such as a timeout, inside a successful reply. Not listing
+// the game is an answer.
+bool failed(const QJsonObject& reply, PlayModes::Lookup::Store store) {
+  if (store != PlayModes::Lookup::Store::Epic) return false;
+  const auto errors = reply.value(QLatin1String("errors")).toArray();
+  return std::any_of(errors.begin(), errors.end(), [](const QJsonValue& error) {
+    return error.toObject().value(QLatin1String("status")).toInt() != 404;
+  });
+}
 } // namespace
 
 PlayModes::PlayModes(const QString& cachePath, QNetworkAccessManager* network, QObject* parent)
@@ -33,6 +48,7 @@ QString PlayModes::Lookup::key() const {
   case Store::Steam: return QStringLiteral("steam:") + id;
   case Store::Gog: return QStringLiteral("gog:") + id;
   case Store::Xbox: return QStringLiteral("xbox:") + id;
+  case Store::Epic: return QStringLiteral("epic:") + id;
   case Store::None: break;
   }
   return {};
@@ -45,9 +61,18 @@ QUrl PlayModes::Lookup::url() const {
   case Store::Gog: return QUrl(QStringLiteral("https://api.gog.com/v2/games/%1?locale=en-US").arg(id));
   case Store::Xbox:
     return QUrl(QStringLiteral("https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=%1&market=US&languages=en-US").arg(id));
+  case Store::Epic: return QUrl(QStringLiteral("https://store.epicgames.com/graphql"));
   case Store::None: break;
   }
   return {};
+}
+
+QByteArray PlayModes::Lookup::body() const {
+  if (store != Store::Epic) return {};
+  return QJsonDocument(QJsonObject{
+      {"query", "query($ns:String!){Catalog{catalogOffers(namespace:$ns,locale:\"en-US\",params:{count:999})"
+                "{paging{total} elements{offerType tags{name groupName}}}}}"},
+      {"variables", QJsonObject{{"ns", id}}}}).toJson(QJsonDocument::Compact);
 }
 
 PlayModes::Lookup PlayModes::lookupFor(const QVariantMap& session, const QVariantMap& metadata) {
@@ -68,6 +93,10 @@ PlayModes::Lookup PlayModes::lookupFor(const QVariantMap& session, const QVarian
   } else if (source == QLatin1String("Xodus Nexus")) {
     const QString store = metadata.value(QStringLiteral("storeId")).toString();
     if (product.match(store).hasMatch()) return {Lookup::Store::Xbox, store.toUpper()};
+  } else if (source == EpicGames::kSource ||
+             (source == QLatin1String("Heroic") && runner == QLatin1String("legendary"))) {
+    const QString nameSpace = metadata.value(QStringLiteral("epicNamespace")).toString();
+    if (EpicGames::validId(nameSpace)) return {Lookup::Store::Epic, nameSpace};
   }
   return {};
 }
@@ -94,6 +123,7 @@ void PlayModes::save(const QString& key, PlayMode mode) {
   m_cache.insert(key, QJsonObject{{"mode", mode == PlayMode::SinglePlayer  ? "single"
                                            : mode == PlayMode::Multiplayer ? "multi"
                                                                            : "unknown"},
+                                  {"rules", kRules},
                                   {"fetched", QDateTime::currentSecsSinceEpoch()}});
   QDir().mkpath(QFileInfo(m_path).absolutePath());
   QSaveFile file(m_path);
@@ -111,7 +141,8 @@ void PlayModes::request(const Lookup& lookup) {
   const auto entry = m_cache.value(key).toObject();
   const qint64 age = now - entry.value(QLatin1String("fetched")).toInteger();
   // Games gain multiplayer in updates, so even a known answer is asked for again.
-  if (!entry.isEmpty() && age >= 0 && age < (cached(lookup) == PlayMode::Unknown ? kDay : 7 * kDay)) return;
+  // An answer read by older rules stands until the new one arrives.
+  if (entry.value(QLatin1String("rules")).toInt() == kRules && age >= 0 && age < (cached(lookup) == PlayMode::Unknown ? kDay : 7 * kDay)) return;
   m_pending.insert(key);
   QNetworkRequest request(lookup.url());
   request.setRawHeader("User-Agent", "Omakade/" OMAKADE_VERSION);
@@ -119,7 +150,9 @@ void PlayModes::request(const Lookup& lookup) {
   request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
   request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
   request.setTransferTimeout(15000);
-  auto* reply = m_network->get(request);
+  const QByteArray question = lookup.body();
+  if (!question.isEmpty()) request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+  auto* reply = question.isEmpty() ? m_network->get(request) : m_network->post(request, question);
   reply->setReadBufferSize(kMaxResponse + 1);
   connect(reply, &QNetworkReply::readyRead, this, [reply] {
     if (reply->bytesAvailable() > kMaxResponse) reply->abort();
@@ -130,12 +163,14 @@ void PlayModes::request(const Lookup& lookup) {
                               reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200
                           ? reply->read(kMaxResponse + 1) : QByteArray{};
     reply->deleteLater();
-    if (!QJsonDocument::fromJson(body).isObject()) {
+    const auto answer = QJsonDocument::fromJson(body);
+    if (!answer.isObject() || failed(answer.object(), lookup.store)) {
       m_retryAfter.insert(key, QDateTime::currentSecsSinceEpoch() + 600);
       return;
     }
     const auto mode = lookup.store == Lookup::Store::Steam ? PauseSafety::fromSteam(body, lookup.id)
                       : lookup.store == Lookup::Store::Gog ? PauseSafety::fromGog(body)
+                      : lookup.store == Lookup::Store::Epic ? PauseSafety::fromEpic(body)
                                                            : PauseSafety::fromXbox(body, lookup.id);
     // A store that stops listing a game says nothing new about it.
     save(key, mode == PlayMode::Unknown ? cached(lookup) : mode);

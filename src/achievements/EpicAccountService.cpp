@@ -134,23 +134,8 @@ QString EpicAccountService::cacheKey(const QString& appName) {
   return QStringLiteral("epic:") + appName;
 }
 
-// The game's namespace, which is its achievement sandbox, from the launcher source's cache:
-// the record's serial is the launcher's `<namespace>:<item id>:<app name>`.
 QString EpicAccountService::sandboxId(const QString& appName) const {
-  if (!m_database.isOpen()) return {};
-  QSqlQuery query(m_database);
-  query.prepare(QStringLiteral("SELECT record FROM epic_games WHERE game_id = ?"));
-  query.addBindValue(appName);
-  if (!query.exec() || !query.next()) return {};
-  const QStringList parts = QJsonDocument::fromJson(query.value(0).toByteArray())
-                                .object()
-                                .value(QStringLiteral("serial"))
-                                .toString()
-                                .split(QLatin1Char(':'));
-  if (parts.size() != 3 || parts.at(2) != appName) return {};
-  for (const QString& part : parts)
-    if (!EpicGames::validId(part)) return {};
-  return parts.first();
+  return EpicGames::nameSpace(m_database, appName);
 }
 
 bool EpicAccountService::accessTokenValid() const {

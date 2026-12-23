@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- More single-player games pause again when you open the guide. Epic games are now checked against Epic's own store, with no account needed. Games Omakade knows nothing about, such as ones from Lutris, Bottles or itch.io, native ports and games you added yourself, pause when they have no outside connection at all. Multiplayer games still keep running.
+- Steam games that are only shared by streaming them to a friend, such as Half-Life 2, pause again.
+
 ## 2.0.1
 
 A fix for the in-game guide pausing online games. If you play online or co-op games, please update.

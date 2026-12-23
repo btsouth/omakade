@@ -20,10 +20,12 @@ public:
   explicit PlayModes(const QString& cachePath = {}, QNetworkAccessManager* network = nullptr,
                      QObject* parent = nullptr);
   struct Lookup {
-    enum class Store { None, Steam, Gog, Xbox } store = Store::None;
+    enum class Store { None, Steam, Gog, Xbox, Epic } store = Store::None;
     QString id;
     QString key() const;
     QUrl url() const;
+    // What is posted to the store, or empty for a plain request.
+    QByteArray body() const;
   };
   static Lookup lookupFor(const QVariantMap& session, const QVariantMap& metadata);
   // The last answer, however old: a store being unreachable must not undo it.
