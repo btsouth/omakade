@@ -188,7 +188,9 @@ jobs:
           test -f stage/usr/share/omakade/skills/omakade-tv-gaming/SKILL.md
           test -f stage/usr/share/omakade/omarchy-plugin/manifest.json
           test -f stage/usr/share/omakade/omarchy-plugin/Guide.qml
-          grep -qx 'Exec = /usr/share/omakade/restart-services' stage/usr/share/libalpm/hooks/90-omakade-restart.hook
+          # The hook names the script where the configured prefix puts it, not in the staging folder.
+          prefix="$(sed -n 's/^CMAKE_INSTALL_PREFIX:PATH=//p' build/release/CMakeCache.txt)"
+          grep -qx "Exec = $prefix/share/omakade/restart-services" stage/usr/share/libalpm/hooks/90-omakade-restart.hook
           test -x stage/usr/share/omakade/restart-services
           test ! -e stage/usr/share/omakade/omarchy-plugin/__pycache__
           test -f stage/usr/share/omakade/skills/omakade-tv-gaming/references/session.md

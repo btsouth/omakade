@@ -259,7 +259,12 @@ jobs:
           omakade-guide-button --list
           test -f /usr/share/omakade/omarchy-plugin/manifest.json
           python3 -c "import json; assert json.load(open('/usr/share/omakade/omarchy-plugin/manifest.json'))['id'] == 'omakade.guide'"
-          pacman -U --noconfirm "$PACKAGE_FILE"
+          # Installing over itself is an upgrade to pacman, so its restart hook has to run.
+          test -x "$(sed -n 's/^Exec = //p' /usr/share/libalpm/hooks/90-omakade-restart.hook)"
+          reinstall="$(pacman -U --noconfirm "$PACKAGE_FILE" 2>&1)" || { echo "$reinstall"; exit 1; }
+          echo "$reinstall"
+          grep -q "Restarting Omakade's background services" <<<"$reinstall"
+          if grep -q 'command failed to execute' <<<"$reinstall"; then exit 1; fi
           pacman -R --noconfirm omakade
           test ! -e /usr/bin/omakade
           test ! -e /usr/bin/omakade-guide-button
