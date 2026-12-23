@@ -87,6 +87,7 @@ private slots:
   void lookups();
   void epicNamespaces();
   void epicIsAskedByIdOnly();
+  void epicFailuresAreNotAnswers();
   void answersAreCached();
 };
 
@@ -352,6 +353,29 @@ void PauseSafetyTests::epicIsAskedByIdOnly() {
   QCOMPARE(network.asked, QList<QUrl>{QUrl("https://store.epicgames.com/graphql")});
   QCOMPARE(QJsonDocument::fromJson(network.sent).object().value("variables").toObject(), (QJsonObject{{"ns", "calluna"}}));
   QVERIFY(!network.sent.contains("Secret"));
+}
+
+void PauseSafetyTests::epicFailuresAreNotAnswers() {
+  const PlayModes::Lookup game{PlayModes::Lookup::Store::Epic, "calluna"};
+  const auto failure = [](int status) {
+    return R"({"errors":[{"message":"failed","status":)" + QByteArray::number(status) +
+           R"(}],"data":{"Catalog":{"catalogOffers":null}}})"; };
+  // Epic answers a timeout with 200, inside a 200 reply. It is asked again by the next run.
+  for (const int status : {200, 400, 500}) {
+    QTemporaryDir dir; const QString path = dir.filePath("play-modes.json");
+    Network network; network.body = failure(status);
+    PlayModes modes(path, &network); QSignalSpy changed(&modes, &PlayModes::changed);
+    modes.request(game); QCOMPARE(network.asked.size(), 1); QTest::qWait(20);
+    QCOMPARE(changed.count(), 0); QVERIFY(!QFile::exists(path));
+    modes.request(game); QCOMPARE(network.asked.size(), 1);
+    PlayModes(path, &network).request(game); QCOMPARE(network.asked.size(), 2);
+  }
+  // A game Epic does not list is not asked about again the same day.
+  QTemporaryDir dir; const QString path = dir.filePath("play-modes.json");
+  Network network; network.body = failure(404);
+  PlayModes modes(path, &network); QSignalSpy changed(&modes, &PlayModes::changed);
+  modes.request(game); QTRY_COMPARE(changed.count(), 1); QCOMPARE(modes.cached(game), PlayMode::Unknown);
+  PlayModes(path, &network).request(game); QCOMPARE(network.asked.size(), 1);
 }
 
 void PauseSafetyTests::answersAreCached() {

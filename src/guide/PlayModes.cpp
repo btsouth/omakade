@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -12,6 +13,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrlQuery>
+#include <algorithm>
 
 namespace {
 using PauseSafety::PlayMode;
@@ -21,6 +23,16 @@ constexpr qint64 kMaxResponse = 2 * 1024 * 1024;
 constexpr int kMaxEntries = 5000;
 // Raise this when PauseSafety reads a store's answer differently, so saved ones are asked for again.
 constexpr int kRules = 2;
+
+// Epic reports its own failures, such as a timeout, inside a successful reply. Not listing
+// the game is an answer.
+bool failed(const QJsonObject& reply, PlayModes::Lookup::Store store) {
+  if (store != PlayModes::Lookup::Store::Epic) return false;
+  const auto errors = reply.value(QLatin1String("errors")).toArray();
+  return std::any_of(errors.begin(), errors.end(), [](const QJsonValue& error) {
+    return error.toObject().value(QLatin1String("status")).toInt() != 404;
+  });
+}
 } // namespace
 
 PlayModes::PlayModes(const QString& cachePath, QNetworkAccessManager* network, QObject* parent)
@@ -58,7 +70,7 @@ QUrl PlayModes::Lookup::url() const {
 QByteArray PlayModes::Lookup::body() const {
   if (store != Store::Epic) return {};
   return QJsonDocument(QJsonObject{
-      {"query", "query($ns:String!){Catalog{catalogOffers(namespace:$ns,locale:\"en-US\",params:{count:1000})"
+      {"query", "query($ns:String!){Catalog{catalogOffers(namespace:$ns,locale:\"en-US\",params:{count:999})"
                 "{paging{total} elements{offerType tags{name groupName}}}}}"},
       {"variables", QJsonObject{{"ns", id}}}}).toJson(QJsonDocument::Compact);
 }
@@ -151,7 +163,8 @@ void PlayModes::request(const Lookup& lookup) {
                               reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200
                           ? reply->read(kMaxResponse + 1) : QByteArray{};
     reply->deleteLater();
-    if (!QJsonDocument::fromJson(body).isObject()) {
+    const auto answer = QJsonDocument::fromJson(body);
+    if (!answer.isObject() || failed(answer.object(), lookup.store)) {
       m_retryAfter.insert(key, QDateTime::currentSecsSinceEpoch() + 600);
       return;
     }
