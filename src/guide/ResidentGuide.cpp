@@ -420,6 +420,10 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
               result.metadata.insert("appId", resolvedId);
             }
             if (xq.value(1).toInt() != 0) result.metadata.insert("online", true);
+            QSqlQuery store(database);
+            store.prepare("SELECT store_id FROM xodus_games WHERE game_id = ?");
+            store.addBindValue(id);
+            if (store.exec() && store.next()) result.metadata.insert("storeId", store.value(0).toString());
           }
         } else if (source == EpicGames::kSource) {
           // A session is recorded against the install folder; achievements, notes and tags are

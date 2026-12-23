@@ -270,6 +270,14 @@ agent as described under [Ask](#ask).
 
 When a Steam game is detected, the in-game guide may download missing wide hero artwork and logos from the same Steam CDN (`shared.steamstatic.com`), using only the Steam App ID.
 
+When a Steam, GOG or Xodus Nexus game is running, the in-game guide asks that game's own
+store which modes it has, so it never pauses a multiplayer game: `store.steampowered.com`,
+`api.gog.com` or `displaycatalog.mp.microsoft.com`. It sends only the store's ID for the
+game, without an account or cookies, at most once a week per game (once a day while the
+store has no answer). The answers are kept in `$XDG_CACHE_HOME/omakade/play-modes.json`.
+To see whether a game is connected online before pausing it, the guide reads that game's
+open connections on this computer. They are not stored, logged or sent anywhere.
+
 Omakade may request missing covers and achievement icons from Steam's public
 HTTPS artwork hosts, missing Battle.net covers and banners from Lutris's
 public game-art URLs, Xodus Nexus game posters and banners from Microsoft's public

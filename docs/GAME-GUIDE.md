@@ -62,9 +62,31 @@ GUI.
 
 ## Pause and input
 
-Pause defaults on; games tagged online or multiplayer default to running.
-Existing per-game pause preferences are respected. The card reports the actual
-pause state. Desktop resumes the game before Game Mode hides it, so it runs,
+Pausing freezes the game, which would drop an online game's connection. So the
+guide pauses a game by itself only when both of these are true:
+
+- **It is known to be played alone.** The game is in an emulator, or IGDB or its
+  store lists it as single-player and nothing else. Steam, GOG and Xbox games are
+  looked up in their own store, with no account needed. Any sign of multiplayer
+  wins, local co-op included, because stores leave online play off games that
+  gained it later.
+- **It is not connected to anyone right now.** The guide looks at the game's own
+  connections each time it opens, from any launcher, so emulator netplay and
+  multiplayer mods keep running too. Web requests, and anything that stays inside
+  your computer, do not count.
+
+Every other game keeps running, including new games nothing is known about yet,
+and the card says **Not paused**. Epic, Lutris, itch.io, Bottles and manually added
+games need IGDB connected in Settings > Connections to be recognized as single-player.
+
+To choose for one game, open **System** in the guide and change **Pause while open**.
+Omakade remembers it. A game you turned it on for still keeps running while it is
+connected online; the row then says **Off · online now**, and turning it on there
+pauses the game this once. A game that reaches its server only through web requests
+cannot be told apart from one that is just checking for news, so turn pausing off for
+a game like that if its store calls it single-player.
+
+Desktop resumes the game before Game Mode hides it, so it runs,
 muted, while you are on the desktop, as a Game Mode park always has.
 
 The guide pins verified process identities with pidfds. Its guard stops only the

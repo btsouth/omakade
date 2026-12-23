@@ -100,6 +100,7 @@ QStringList discoverSteamRoots() {
 InGameGuide::InGameGuide(PlaySessionStore* sessions, HostCallbacks host, bool enabled,
                           QObject* parent)
     : QObject(parent), m_sessions(sessions), m_host(std::move(host)), m_enabled(enabled) {
+  connect(&m_playModes, &PlayModes::changed, this, &InGameGuide::updatePlayMode);
   m_socketPath = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) +
                  QStringLiteral("/omakade-guide-%1").arg(::getuid());
   m_server.setSocketOptions(QLocalServer::UserAccessOption);
@@ -237,46 +238,23 @@ void InGameGuide::refreshGame() {
   process->start("hyprctl", {"-j", "activewindow"});
 }
 
-bool InGameGuide::isOnlineGame(const QVariantMap& session, const QVariantMap& metadata) {
-  if (metadata.value("online").toBool()) return true;
-  if (session.value("source").toString().compare(QStringLiteral("Battle.net"), Qt::CaseInsensitive) == 0)
-    return true;
-  for (const auto& tag : metadata.value("tags").toStringList()) {
-    const QString t = tag.trimmed().toLower();
-    if (t == QLatin1String("online") || t == QLatin1String("multiplayer") || t == QLatin1String("mmo") ||
-        t == QLatin1String("mmorpg") || t == QLatin1String("online-only") || t == QLatin1String("co-op") ||
-        t == QLatin1String("coop") || t == QLatin1String("pvp"))
-      return true;
-  }
-  const QStringList modes = metadata.value("gameModes").toStringList();
-  bool hasSinglePlayer = false;
-  bool hasMultiplayer = false;
-  for (const auto& mode : modes) {
-    const QString m = mode.trimmed().toLower();
-    if (m.contains(QLatin1String("massively multiplayer")) || m.contains(QLatin1String("mmo")) ||
-        m.contains(QLatin1String("battle royale")))
-      return true;
-    if (m.contains(QLatin1String("single player")) || m.contains(QLatin1String("single-player")))
-      hasSinglePlayer = true;
-    if (m.contains(QLatin1String("multiplayer")) || m.contains(QLatin1String("co-operative")) ||
-        m.contains(QLatin1String("co-op")))
-      hasMultiplayer = true;
-  }
-  if (hasMultiplayer && !hasSinglePlayer) return true;
-  for (const auto& genre : metadata.value("genres").toStringList()) {
-    const QString g = genre.trimmed().toLower();
-    if (g.contains(QLatin1String("massively multiplayer")) || g == QLatin1String("mmo") ||
-        g == QLatin1String("mmorpg"))
-      return true;
-  }
-  // Fallback for cached IGDB payloads predating gameModes: match only explicit online-RPG/MMO descriptions.
-  if (modes.isEmpty()) {
-    static const QRegularExpression onlineSummary(
-        QStringLiteral(R"(\bis an? (?:free-to-play )?(?:mmorpg|massively multiplayer(?:\s+online)?|online (?:role-playing|action|multiplayer|rpg|shooter|game))\b)"),
-        QRegularExpression::CaseInsensitiveOption);
-    if (onlineSummary.match(metadata.value("summary").toString()).hasMatch()) return true;
-  }
-  return false;
+PauseSafety::PlayMode InGameGuide::playMode(const QVariantMap& session, const QVariantMap& metadata) {
+  const auto known = PauseSafety::classify(session, metadata);
+  const auto lookup = PlayModes::lookupFor(session, metadata);
+  // Also asked when IGDB says single player: the store hears about new multiplayer first.
+  if (m_enabled && known != PauseSafety::PlayMode::Multiplayer) m_playModes.request(lookup);
+  return PauseSafety::combine(known, m_playModes.cached(lookup));
+}
+
+void InGameGuide::updatePlayMode() {
+  if (m_opened || m_opening || m_session.isEmpty() || WindowSession::isWindowSession(m_session)) return;
+  const auto mode = playMode(m_session, m_metadata);
+  // Multiplayer sticks for the process, and a snapshot that lost its metadata changes nothing.
+  if (mode == m_playMode || mode == PauseSafety::PlayMode::Unknown ||
+      m_playMode == PauseSafety::PlayMode::Multiplayer) return;
+  m_playMode = mode;
+  if (!QSettings("Omakade", "Omakade").contains("guide/pause/" + preferenceKey(m_session)))
+    m_pauseWhileOpen = mode == PauseSafety::PlayMode::SinglePlayer;
 }
 
 void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& metadata,
@@ -293,22 +271,16 @@ void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& met
   m_session = session; m_metadata = nextMetadata; m_output = output; m_window = window;
   if (changedGame) {
     stopGuard();
-    const bool online = isOnlineGame(session, nextMetadata);
+    m_onlineNow = false;
+    m_playMode = playMode(session, nextMetadata);
     QSettings preferences("Omakade", "Omakade");
-    m_pauseWhileOpen = preferences.value("guide/pause/" + preferenceKey(session), !online).toBool();
+    m_pauseWhileOpen = preferences.value("guide/pause/" + preferenceKey(session),
+                                         m_playMode == PauseSafety::PlayMode::SinglePlayer).toBool();
     m_retroArchCombo = RetroArchHome::menuCombo(session.value("pid").toLongLong());
     // A window session has no process to pause: it may be the user's own browser.
     if (WindowSession::isWindowSession(session)) { m_pauseWhileOpen = false; m_retroArchCombo.clear(); }
-  } else if (!WindowSession::isWindowSession(session) && !session.isEmpty()) {
-    // Re-evaluate auto-pause if online metadata arrives after initial detection and the user has
-    // not saved an explicit per-game preference yet. Keep online detection sticky for the
-    // process so a transient snapshot without metadata never flips an MMO back to auto-pause.
-    if (m_pauseWhileOpen && isOnlineGame(session, nextMetadata)) {
-      QSettings preferences("Omakade", "Omakade");
-      if (!preferences.contains("guide/pause/" + preferenceKey(session))) {
-        m_pauseWhileOpen = false;
-      }
-    }
+  } else {
+    updatePlayMode(); // Metadata can arrive after the game was first seen.
   }
   cacheAchievements();
   if (m_enabled && changedGame) {
@@ -917,7 +889,7 @@ GameModeWindow InGameGuide::gameWindow(const QVariantMap& session) const {
 }
 
 QJsonObject InGameGuide::payload(bool includeFull) const {
-  auto data = GuidePayload::build(m_session, m_metadata, m_output, m_family, m_pauseWhileOpen, m_paused, {}, false);
+  auto data = GuidePayload::build(m_session, m_metadata, m_output, m_family, m_pauseWhileOpen && !m_onlineNow, m_paused, {}, false);
   auto model = data.value("data").toObject();
   if (!m_session.isEmpty()) {
     auto game = model.value("game").toObject();
@@ -947,6 +919,7 @@ QJsonObject InGameGuide::payload(bool includeFull) const {
       if (includeFull) achievements.insert("items", items);
       game.insert("achievements", achievements);
     }
+    game.insert("onlineNow", m_onlineNow);
     model.insert("game", game);
     const auto stats = GuideActions::performance(m_session.value("performanceSource").toMap());
     if (!stats.isEmpty()) model.insert("performance", stats);
@@ -972,7 +945,7 @@ QJsonObject InGameGuide::payload(bool includeFull) const {
   return data;
 }
 
-bool InGameGuide::setPaused(bool paused) {
+bool InGameGuide::setPaused(bool paused, bool unlessOnline) {
   if (!paused) { stopGuard(); return true; }
   if (m_paused || m_guard) return true;
   // Never pause a window session: its process may be the user's whole browser.
@@ -980,6 +953,7 @@ bool InGameGuide::setPaused(bool paused) {
   const auto pid = m_session.value("pid").toLongLong(), start = m_session.value("procStart").toLongLong();
   if (start <= 0 || !ProcFs::processAlive(pid, start)) return false;
   // Wait for any previous stopping guard to finish its exit SIGCONT before starting a new guard.
+  m_pauseUnlessOnline = unlessOnline;
   if (m_stoppingGuard && m_stoppingGuard->state() != QProcess::NotRunning) {
     m_pendingPause = true;
     return true;
@@ -999,9 +973,10 @@ bool InGameGuide::setPaused(bool paused) {
       if (notifyFailure) toast("Could not pause this game", "It stays running while the guide is open");
     }
   };
-  connect(guard, &QProcess::started, this, [this, guard, pid, start, token = m_anrToken] {
+  connect(guard, &QProcess::started, this, [this, guard, pid, start, unlessOnline, token = m_anrToken] {
     if (m_guard != guard) { guard->closeWriteChannel(); return; }
-    guard->write(QJsonDocument(QJsonObject{{"action", "pause"}, {"pid", pid}, {"start", start}, {"recoverable", true}, {"anrToken", token}}).toJson(QJsonDocument::Compact) + '\n');
+    guard->write(QJsonDocument(QJsonObject{{"action", "pause"}, {"pid", pid}, {"start", start}, {"recoverable", true},
+                                           {"unlessOnline", unlessOnline}, {"anrToken", token}}).toJson(QJsonDocument::Compact) + '\n');
   });
   connect(guard, &QProcess::readyReadStandardOutput, this, [this, guard, pending, failed] {
     pending->append(guard->readAllStandardOutput());
@@ -1014,6 +989,14 @@ bool InGameGuide::setPaused(bool paused) {
         if (!m_resumeTree.adopt(m_guardPins)) { failed(); return; }
         guard->write("pin-ok\n");
       } else if (reply.contains("ok")) {
+        if (reply.value("online").toBool()) {
+          // Nothing was stopped. The game keeps its connection, and its preference stands for
+          // the next time it is played alone.
+          stopGuard(); m_onlineNow = true;
+          qInfo("Guide: the game is connected online and keeps running.");
+          if (m_opened) send({{"type", "update"}, {"payload", payload()}});
+          return;
+        }
         if (!reply.value("ok").toBool()) { failed(); return; }
         m_paused = true;
         if (std::exchange(m_persistPauseOnSuccess, false) && !m_session.isEmpty()) {
@@ -1057,7 +1040,7 @@ void InGameGuide::stopGuard() {
       if (m_stoppingGuard == guard) m_stoppingGuard = nullptr;
       if (m_pendingPause && (m_opened || m_opening) && m_pauseWhileOpen && !m_session.isEmpty()) {
         m_pendingPause = false;
-        if (!setPaused(true)) {
+        if (!setPaused(true, m_pauseUnlessOnline)) {
           m_pauseWhileOpen = false;
           m_persistPauseOnSuccess = false;
           if (m_opened) {
@@ -1089,7 +1072,8 @@ bool InGameGuide::toggle(const QString& node, bool fallback) {
   m_grabWarning = error;
   if (!node.isEmpty()) m_family = pad;
   m_opening = true;
-  if (!m_session.isEmpty() && m_pauseWhileOpen && !setPaused(true)) {
+  m_onlineNow = false;
+  if (!m_session.isEmpty() && m_pauseWhileOpen && !setPaused(true, true)) {
     m_pauseWhileOpen = false;
     qWarning("Guide: pause unavailable; the game remains running.");
   }
@@ -1311,6 +1295,7 @@ void InGameGuide::message(const QJsonObject& data) {
   } else if (action == "toggle-pause" && m_opened && !m_session.isEmpty() &&
              !WindowSession::isWindowSession(m_session)) {
     const bool wantPause = data.value("value").toBool();
+    m_onlineNow = false; // The user's choice, made knowing the game is online.
     if (wantPause) {
       m_pauseWhileOpen = true;
       m_persistPauseOnSuccess = true;
