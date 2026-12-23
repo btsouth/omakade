@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2.0.1
 
-- The in-game guide only pauses a game when it knows that is safe: the game is single-player, or runs in an emulator, and is not connected to anyone online. Before, any game not known to be online was frozen, so opening the guide could drop you from a co-op match or a brand-new online game. This covers every launcher.
-- Games the guide leaves running now say "Not paused" at the top. To pause one anyway, open System in the guide and turn on Pause while open. Your existing choices are kept.
+A fix for the in-game guide pausing online games. If you play online or co-op games, please update.
+
+- Opening the guide no longer freezes a game that might be online. Before, it froze every game Omakade did not already know was online, which could drop you from a co-op match or a new game. Now a game pauses only when it is single-player, or runs in an emulator, and is not connected to other players.
+- This works for games from every launcher. Steam, GOG and Xbox games are checked against their store, with no account needed. For other launchers, connect IGDB in Settings > Connections so Omakade can tell which games are single-player.
+- When a game keeps running behind the guide, the guide now says "Not paused" next to your play time.
+- You can still choose for each game. Open System in the guide and change Pause while open. Choices you already made are kept, but a game that is connected online now keeps running even if you turned pausing on.
 
 ## 2.0.0
 

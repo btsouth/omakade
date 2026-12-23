@@ -44,6 +44,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="2.0.1" date="2026-12-22">
+      <description>
+        <p>Opening the in-game guide no longer freezes games that may be online. It pauses a game only when the game is known to be single-player, or runs in an emulator, and is not connected to other players.</p>
+      </description>
+    </release>
     <release version="2.0.0" date="2026-12-21">
       <description>
         <p>First-run Omarchy gaming setup checklist and always-on live game tracking, decoupled from playtime history recording so the in-game guide, Now Playing, and Highlights work out of the box.</p>
