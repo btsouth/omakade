@@ -34,6 +34,7 @@ private slots:
   void justStartedResidentIsNotRestarted();
   void staleResidentIsRestarted();
   void restartsMismatchedDaemonVersion();
+  void shortcutRestartsReplacedDaemon();
   void ambiguousEnvironmentIsUnavailable();
   void gameLaunchCancelsRescan();
   void parkedGameOutOfViewKeepsResume();
@@ -620,6 +621,39 @@ void ResidentGuideTests::restartsMismatchedDaemonVersion() {
   GuideClient::ensureResident(this, [&] { done = true; });
   QTRY_VERIFY(done);
   QVERIFY(!QFileInfo::exists(log));
+}
+// After an update the old service keeps running from its deleted file. The first shortcut or
+// Home press restarts it before opening the guide, but never while a guide is open.
+void ResidentGuideTests::shortcutRestartsReplacedDaemon() {
+  Fixture fixture;
+  const auto log = fixture.root.filePath("systemctl.log"), state = fixture.root.filePath("state");
+  QVERIFY(QDir().mkpath(state + "/omakade")); QVERIFY(writeTestFile(state + "/omakade/sessiond-enabled", ""));
+  QVERIFY(writeTestFile(fixture.bin + "/systemctl", "#!/bin/sh\necho \"$@\" >> '" + log.toUtf8() + "'\nexit 0\n", true));
+  const auto oldRuntime = qgetenv("XDG_RUNTIME_DIR"), oldPath = qgetenv("PATH"), oldState = qgetenv("XDG_STATE_HOME");
+  qputenv("XDG_RUNTIME_DIR", fixture.runtime.toUtf8()); qputenv("PATH", fixture.environment.value("PATH").toUtf8());
+  qputenv("XDG_STATE_HOME", state.toUtf8());
+  const auto cleanup = qScopeGuard([&] { qputenv("XDG_RUNTIME_DIR", oldRuntime); qputenv("PATH", oldPath); qputenv("XDG_STATE_HOME", oldState); });
+  const QString binary = fixture.root.filePath("omakade-sessiond");
+  QVERIFY(QFile::copy(QStandardPaths::findExecutable("sleep"), binary));
+  QProcess replaced; replaced.start(binary, {"30"}); QVERIFY(replaced.waitForStarted());
+  const auto stop = qScopeGuard([&] { replaced.kill(); replaced.waitForFinished(); });
+  QVERIFY(QFile::remove(binary));
+  bool opened = true; QStringList actions;
+  QLocalServer server; QVERIFY(server.listen(fixture.endpoint()));
+  connect(&server, &QLocalServer::newConnection, &server, [&] {
+    auto* peer = server.nextPendingConnection();
+    connect(peer, &QLocalSocket::readyRead, peer, [&, peer] {
+      const auto action = QJsonDocument::fromJson(peer->readAll()).object().value("action").toString();
+      if (action == "shortcut") { QFile file(log); actions.append(file.open(QIODevice::ReadOnly) && file.readAll().contains("try-restart omakade-sessiond.service") ? "after restart" : "no restart"); }
+      peer->write(QJsonDocument(QJsonObject{{"result", "handled"}, {"ready", true}, {"opened", opened}, {"version", OMAKADE_VERSION}}).toJson(QJsonDocument::Compact) + '\n'); peer->flush();
+    });
+  });
+  QString result; const auto done = [&](const QString& reply, const QJsonObject&) { result = reply; };
+  GuideClient::requestShortcut({}, this, done); QTRY_COMPARE(result, QString("handled"));
+  QCOMPARE(actions, QStringList{"no restart"});
+  opened = false; result.clear();
+  GuideClient::requestShortcut({}, this, done); QTRY_COMPARE(result, QString("handled"));
+  QCOMPARE(actions, (QStringList{"no restart", "after restart"}));
 }
 void ResidentGuideTests::ambiguousEnvironmentIsUnavailable() {
   Fixture fixture;

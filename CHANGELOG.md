@@ -9,6 +9,7 @@ A fix for the in-game guide pausing online games. If you play online or co-op ga
 - When a game keeps running behind the guide, the guide now says "Not paused" next to your play time.
 - You can still choose for each game. Open System in the guide and change Pause while open. Choices you already made are kept, but if Omakade sees that a game is connected online, it keeps running even with pausing turned on.
 - Omakade cannot spot every connection. A game listed as single-player can still pause if it reaches its server only through normal web traffic, or through a multiplayer mod that uses Steam. Turn Pause while open off for those.
+- Updating Omakade now restarts its background service, so fixes like this one apply right away instead of after your next login.
 
 ## 2.0.0
 

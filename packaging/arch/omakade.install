@@ -1,4 +1,16 @@
 post_upgrade() {
+  # Services that are already running keep the old version until they restart. Restart them for
+  # everyone who is logged in, so a fix does not wait for the next login. A paused game resumes
+  # first, and playtime carries on. Stopped services stay stopped.
+  if [ -d /run/systemd/system ]; then
+    for _runtime in /run/user/*; do
+      [ -S "$_runtime/bus" ] || continue
+      timeout 5 systemctl --user --machine="${_runtime##*/}@.host" try-restart \
+        omakade-sessiond.service omakade-guide-button.service >/dev/null 2>&1 || :
+    done
+    unset _runtime
+  fi
+
   # Since 1.19.0 the package no longer starts the recorder for every account at login.
   if [ "$(vercmp "$2" 1.19.0)" -lt 0 ]; then
     echo ">>> omakade-sessiond no longer starts at login for every account."
