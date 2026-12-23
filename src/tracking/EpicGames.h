@@ -38,6 +38,13 @@ inline const QString kSource = QStringLiteral("Epic Games");
 // The title the library shows for an install folder, or an empty string.
 [[nodiscard]] QString title(const QSqlDatabase& database, const QString& gamePath);
 
+// The namespace Epic's store knows a game by, which is also its achievement sandbox, from the
+// library's cache of the launcher's games. Empty when it is not there.
+[[nodiscard]] QString nameSpace(const QSqlDatabase& database, const QString& appName);
+// The same for a game Heroic installed, from Legendary's own file for it. Heroic's config
+// folder is looked up in the usual places, its Flatpak's included.
+[[nodiscard]] QString heroicNameSpace(const QString& appName);
+
 // The `epic_enabled` setting in config.toml. An absent key means on.
 [[nodiscard]] bool sourceEnabled(const QString& configContents);
 

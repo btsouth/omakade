@@ -63,21 +63,21 @@ GUI.
 ## Pause and input
 
 Pausing freezes the game, which would drop an online game's connection. So the
-guide pauses a game by itself only when both of these are true:
+guide looks at what the game is, and at the game's own connections each time it opens:
 
-- **It is known to be played alone.** The game is in an emulator, or IGDB or its
-  store lists it as single-player and nothing else. Steam, GOG and Xbox games are
-  looked up in their own store, with no account needed. Any sign of multiplayer
-  wins, local co-op included, because stores leave online play off games that
-  gained it later.
-- **It is not connected to anyone right now.** The guide looks at the game's own
-  connections each time it opens, from any launcher, so emulator netplay keeps
-  running too. Web requests, and anything that stays inside your computer, do not
-  count.
+- **Single-player games pause,** unless they are connected to someone right now. The
+  game is in an emulator, or IGDB or its store lists it as single-player and nothing
+  else. Steam, Epic, GOG and Xbox games are looked up in their own store, with no
+  account needed. Emulator netplay keeps running. Web requests, and anything that
+  stays inside your computer, do not count as being connected.
+- **Multiplayer games keep running.** Any sign of multiplayer wins, local co-op
+  included, because stores leave online play off games that gained it later.
+- **Games nothing is known about pause only with no outside connection at all,** not
+  even a web request. Most Lutris, Bottles, itch.io, native and manually added games
+  are here unless IGDB is connected in Settings > Connections. A Steam game keeps
+  running until its store has answered once, because Steam itself can carry a match.
 
-Every other game keeps running, including new games nothing is known about yet,
-and the card says **Not paused**. Epic, Lutris, itch.io, Bottles and manually added
-games need IGDB connected in Settings > Connections to be recognized as single-player.
+A game that keeps running shows **Not paused** on the card.
 
 To choose for one game, open **System** in the guide and change **Pause while open**.
 Omakade remembers it. A game you turned it on for still keeps running while it is

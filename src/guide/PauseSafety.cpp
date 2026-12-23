@@ -110,6 +110,11 @@ PlayMode combine(PlayMode a, PlayMode b) {
                                                                     : PlayMode::Unknown;
 }
 
+bool pausesByDefault(PlayMode mode, const QString& source) {
+  return mode == PlayMode::SinglePlayer ||
+         (mode == PlayMode::Unknown && source != QLatin1String("Steam"));
+}
+
 PlayMode classify(const QVariantMap& session, const QVariantMap& metadata) {
   const QString source = session.value(QStringLiteral("source")).toString();
   if (metadata.value(QStringLiteral("online")).toBool() ||
@@ -138,15 +143,18 @@ PlayMode fromSteam(const QByteArray& json, const QString& appId) {
   if (!entry.value(QLatin1String("success")).toBool()) return PlayMode::Unknown;
   const auto data = entry.value(QLatin1String("data")).toObject();
   // Steam's category ids do not change with the language: every kind of play with others,
-  // plus Valve Anti-Cheat and Remote Play Together.
-  static const QSet<int> shared{1, 8, 9, 20, 24, 27, 36, 37, 38, 39, 44, 47, 48, 49};
-  constexpr int kSinglePlayer = 2;
+  // plus Valve Anti-Cheat.
+  static const QSet<int> shared{1, 8, 9, 20, 24, 27, 36, 37, 38, 39, 47, 48, 49};
+  // Remote Play Together streams the picture to a friend. Half-Life 2 lists it and nothing
+  // else shared, and pausing drops nobody.
+  constexpr int kSinglePlayer = 2, kRemotePlayTogether = 44;
   QStringList names;
   bool solo = false;
   for (const auto& value : data.value(QLatin1String("categories")).toArray()) {
     const auto category = value.toObject();
     const int id = category.value(QLatin1String("id")).toInt();
     if (shared.contains(id)) return PlayMode::Multiplayer;
+    if (id == kRemotePlayTogether) continue;
     solo = solo || id == kSinglePlayer;
     names.append(category.value(QLatin1String("description")).toString());
   }
@@ -180,20 +188,43 @@ PlayMode fromXbox(const QByteArray& json, const QString& storeId) {
   return PlayMode::Unknown;
 }
 
+PlayMode fromEpic(const QByteArray& json) {
+  const auto offers = QJsonDocument::fromJson(json).object().value(QLatin1String("data")).toObject()
+                          .value(QLatin1String("Catalog")).toObject()
+                          .value(QLatin1String("catalogOffers")).toObject()
+                          .value(QLatin1String("elements")).toArray();
+  bool solo = false;
+  for (const auto& value : offers) {
+    const auto offer = value.toObject();
+    QStringList names;
+    for (const auto& tag : offer.value(QLatin1String("tags")).toArray())
+      // Players' own votes are tags too.
+      if (tag.toObject().value(QLatin1String("groupName")).toString() == QLatin1String("feature"))
+        names.append(tag.toObject().value(QLatin1String("name")).toString());
+    const auto mode = names.contains(QLatin1String("Competitive")) ? PlayMode::Multiplayer : fromNames(names);
+    if (mode == PlayMode::Multiplayer) return mode;
+    // An expansion's tags say less than the game's own.
+    solo = solo || (mode == PlayMode::SinglePlayer &&
+                    offer.value(QLatin1String("offerType")).toString() == QLatin1String("BASE_GAME"));
+  }
+  return solo ? PlayMode::SinglePlayer : PlayMode::Unknown;
+}
+
 Connection connection(const Socket& socket, int firstRandomPort, int lastRandomPort) {
   if (loopback(socket.local) || loopback(socket.remote)) return Connection::None;
   const auto web = [](int port) { return port == 80 || port == 443; };
   if (!socket.udp) {
     // Established, or still connecting. A listening socket has nobody on it yet.
     const bool live = socket.state == 1 || socket.state == 2 || socket.state == 3;
-    return live && !unset(socket.remote) && !web(socket.remotePort) ? Connection::Playing : Connection::None;
+    if (!live || unset(socket.remote)) return Connection::None;
+    return web(socket.remotePort) ? Connection::Web : Connection::Playing;
   }
   // Name lookups, network time, and local device discovery.
   static const QSet<int> housekeeping{53, 123, 1900, 3702, 5353, 5355};
   if (housekeeping.contains(socket.localPort)) return Connection::None;
   if (!unset(socket.remote))
-    return web(socket.remotePort) || housekeeping.contains(socket.remotePort) ? Connection::None
-                                                                              : Connection::Playing;
+    return web(socket.remotePort) ? Connection::Web
+           : housekeeping.contains(socket.remotePort) ? Connection::None : Connection::Playing;
   // Games mostly send from a UDP socket without connecting it. A port the game picked itself
   // is one others are told to reach.
   return socket.localPort >= firstRandomPort && socket.localPort <= lastRandomPort ? Connection::Idle
@@ -235,7 +266,7 @@ bool udpBusy(qint64 pid) {
 }
 } // namespace
 
-bool connectedNow(qint64 pid, bool ignoreIdle) {
+bool connectedNow(qint64 pid, Check check) {
   const auto range = contents(QStringLiteral("/proc/sys/net/ipv4/ip_local_port_range")).simplified().split(' ');
   const int first = range.value(0).toInt(), last = range.value(1).toInt();
   QHash<QString, qint64> idle; // A process holding an idle socket, per network namespace.
@@ -276,8 +307,8 @@ bool connectedNow(qint64 pid, bool ignoreIdle) {
       const auto socket = table->constFind(name.sliced(8, name.size() - 9).toByteArray());
       if (socket == table->cend()) continue;
       const auto kind = connection(*socket, first, last);
-      if (kind == Connection::Playing) return true;
-      if (kind == Connection::Idle && !ignoreIdle) idle.insert(network, target);
+      if (kind == Connection::Playing || (check == Check::Any && kind != Connection::None)) return true;
+      if (kind == Connection::Idle && check == Check::Usual) idle.insert(network, target);
     }
   }
   return std::any_of(idle.cbegin(), idle.cend(), udpBusy);

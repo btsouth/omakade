@@ -77,7 +77,9 @@ int main(int argc, char** argv) {
         resume();
         online = request.value("unlessOnline").toBool() &&
                  PauseSafety::connectedNow(request.value("pid").toInteger(),
-                                           request.value("ignoreIdle").toBool());
+                                           request.value("anyConnection").toBool() ? PauseSafety::Check::Any
+                                           : request.value("ignoreIdle").toBool() ? PauseSafety::Check::IgnoreIdle
+                                                                                  : PauseSafety::Check::Usual);
         if (!online) anrToken = request.value("anrToken").toString();
         std::function<bool(const QJsonObject&)> pin;
         if (request.value("recoverable").toBool()) pin = [signalReadFd = signalPipe[0]](const QJsonObject& identity) {

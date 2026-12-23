@@ -1,4 +1,5 @@
 #include "guide/PlayModes.h"
+#include "tracking/EpicGames.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -33,6 +34,7 @@ QString PlayModes::Lookup::key() const {
   case Store::Steam: return QStringLiteral("steam:") + id;
   case Store::Gog: return QStringLiteral("gog:") + id;
   case Store::Xbox: return QStringLiteral("xbox:") + id;
+  case Store::Epic: return QStringLiteral("epic:") + id;
   case Store::None: break;
   }
   return {};
@@ -45,9 +47,18 @@ QUrl PlayModes::Lookup::url() const {
   case Store::Gog: return QUrl(QStringLiteral("https://api.gog.com/v2/games/%1?locale=en-US").arg(id));
   case Store::Xbox:
     return QUrl(QStringLiteral("https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds=%1&market=US&languages=en-US").arg(id));
+  case Store::Epic: return QUrl(QStringLiteral("https://store.epicgames.com/graphql"));
   case Store::None: break;
   }
   return {};
+}
+
+QByteArray PlayModes::Lookup::body() const {
+  if (store != Store::Epic) return {};
+  return QJsonDocument(QJsonObject{
+      {"query", "query($ns:String!){Catalog{catalogOffers(namespace:$ns,locale:\"en-US\",params:{count:40})"
+                "{elements{offerType tags{name groupName}}}}}"},
+      {"variables", QJsonObject{{"ns", id}}}}).toJson(QJsonDocument::Compact);
 }
 
 PlayModes::Lookup PlayModes::lookupFor(const QVariantMap& session, const QVariantMap& metadata) {
@@ -68,6 +79,10 @@ PlayModes::Lookup PlayModes::lookupFor(const QVariantMap& session, const QVarian
   } else if (source == QLatin1String("Xodus Nexus")) {
     const QString store = metadata.value(QStringLiteral("storeId")).toString();
     if (product.match(store).hasMatch()) return {Lookup::Store::Xbox, store.toUpper()};
+  } else if (source == EpicGames::kSource ||
+             (source == QLatin1String("Heroic") && runner == QLatin1String("legendary"))) {
+    const QString nameSpace = metadata.value(QStringLiteral("epicNamespace")).toString();
+    if (EpicGames::validId(nameSpace)) return {Lookup::Store::Epic, nameSpace};
   }
   return {};
 }
@@ -119,7 +134,9 @@ void PlayModes::request(const Lookup& lookup) {
   request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
   request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
   request.setTransferTimeout(15000);
-  auto* reply = m_network->get(request);
+  const QByteArray question = lookup.body();
+  if (!question.isEmpty()) request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+  auto* reply = question.isEmpty() ? m_network->get(request) : m_network->post(request, question);
   reply->setReadBufferSize(kMaxResponse + 1);
   connect(reply, &QNetworkReply::readyRead, this, [reply] {
     if (reply->bytesAvailable() > kMaxResponse) reply->abort();
@@ -136,6 +153,7 @@ void PlayModes::request(const Lookup& lookup) {
     }
     const auto mode = lookup.store == Lookup::Store::Steam ? PauseSafety::fromSteam(body, lookup.id)
                       : lookup.store == Lookup::Store::Gog ? PauseSafety::fromGog(body)
+                      : lookup.store == Lookup::Store::Epic ? PauseSafety::fromEpic(body)
                                                            : PauseSafety::fromXbox(body, lookup.id);
     // A store that stops listing a game says nothing new about it.
     save(key, mode == PlayMode::Unknown ? cached(lookup) : mode);

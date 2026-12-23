@@ -83,6 +83,7 @@ private slots:
   void achievementsTotalsAndInvalidation();
   void onlineGamesSkipPauseAndTogglePersists();
   void connectedGameKeepsRunning();
+  void unknownGamePausesOnlyWithoutConnections();
   void modesLearnedWhileOpenCountNextTime();
   void epicAchievementsUseTheirCacheKey();
   void barWidgetShellLayoutOptIn();
@@ -1547,6 +1548,44 @@ void InGameGuideTests::connectedGameKeepsRunning() {
   run("", false);
   // What Steam's networking library leaves open in a single-player game does not stop the pause.
   run(udp + "s.bind(('0.0.0.0',0))\n", false);
+}
+
+// A game nothing is known about pauses while it has no way out of this computer, and keeps
+// running with any, even one that could be a plain web request.
+void InGameGuideTests::unknownGamePausesOnlyWithoutConnections() {
+  QTemporaryDir configHome; QVERIFY(configHome.isValid());
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, configHome.path());
+  const auto originalPath = qgetenv("PATH");
+  qputenv("PATH", (QFileInfo(QStringLiteral(OMAKADE_GUIDE_GUARD)).absolutePath() + ':' + originalPath).toUtf8());
+  const auto restore = qScopeGuard([originalPath] {
+    qputenv("PATH", originalPath);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+  });
+  const auto run = [](const QString& script, const QString& source, bool offered, bool pauses, bool chosen = false) {
+    QProcess game; const auto stop = qScopeGuard([&game] { game.kill(); game.waitForFinished(); });
+    game.start("python3", {"-c", script + "print(1, flush=True)\nimport time; time.sleep(60)"});
+    QVERIFY(game.waitForStarted()); QVERIFY(game.waitForReadyRead(10000));
+    qint64 start = -1; for (const auto& process : ProcFs::listProcesses()) if (process.pid == game.processId()) start = process.procStart;
+    QVERIFY(start > 0);
+    InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false);
+    const QVariantMap session{{"source", source}, {"path", "/games/x"}, {"pid", game.processId()}, {"procStart", start}};
+    if (chosen) QSettings("Omakade", "Omakade").setValue("guide/pause/" + QString::fromLatin1(source.toUtf8().toHex() + '/' + QByteArray("/games/x").toHex()), true);
+    guide.setSnapshot(session, {{"title", "Test"}}, "DP-2", {});
+    QCOMPARE(guide.m_pauseWhileOpen, offered);
+    if (!offered) return;
+    guide.m_opened = true; QVERIFY(guide.setPaused(true, true));
+    if (pauses) QTRY_VERIFY(guide.m_paused); else { QTRY_VERIFY(guide.m_onlineNow); QVERIFY(!guide.m_paused); }
+    guide.stopGuard(); guide.m_opened = false;
+  };
+  const QString idle = "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\ns.bind(('0.0.0.0',0))\n";
+  run("", "Lutris", true, true);
+  run(idle, "Lutris", true, false);
+  // Connecting a datagram socket sends nothing. This one looks like a web request.
+  const QString web = "import socket\ns=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)\ns.connect(('192.0.2.1',443))\n";
+  run(web, "Lutris", true, false);
+  run("", "Steam", false, false);
+  // Turning pausing on for a game is knowing something about it.
+  run(web, "Bottles", true, true, true);
 }
 
 void InGameGuideTests::epicAchievementsUseTheirCacheKey() {

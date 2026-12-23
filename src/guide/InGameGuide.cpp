@@ -254,7 +254,7 @@ void InGameGuide::updatePlayMode() {
       m_playMode == PauseSafety::PlayMode::Multiplayer) return;
   m_playMode = mode;
   if (!QSettings("Omakade", "Omakade").contains("guide/pause/" + preferenceKey(m_session)))
-    m_pauseWhileOpen = mode == PauseSafety::PlayMode::SinglePlayer;
+    m_pauseWhileOpen = PauseSafety::pausesByDefault(mode, m_session.value("source").toString());
 }
 
 void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& metadata,
@@ -275,7 +275,7 @@ void InGameGuide::setSnapshot(const QVariantMap& session, const QVariantMap& met
     m_playMode = playMode(session, nextMetadata);
     QSettings preferences("Omakade", "Omakade");
     m_pauseWhileOpen = preferences.value("guide/pause/" + preferenceKey(session),
-                                         m_playMode == PauseSafety::PlayMode::SinglePlayer).toBool();
+                                         PauseSafety::pausesByDefault(m_playMode, session.value("source").toString())).toBool();
     m_retroArchCombo = RetroArchHome::menuCombo(session.value("pid").toLongLong());
     // A window session has no process to pause: it may be the user's own browser.
     if (WindowSession::isWindowSession(session)) { m_pauseWhileOpen = false; m_retroArchCombo.clear(); }
@@ -965,6 +965,9 @@ bool InGameGuide::setPaused(bool paused, bool unlessOnline) {
   // Steam's networking library leaves idle sockets in most Steam games.
   const bool ignoreIdle = m_playMode == PauseSafety::PlayMode::SinglePlayer &&
                           m_session.value("source").toString() == QLatin1String("Steam");
+  // Nothing says this game is played alone, and nobody asked for the pause.
+  const bool anyConnection = m_playMode == PauseSafety::PlayMode::Unknown &&
+                             !QSettings("Omakade", "Omakade").contains("guide/pause/" + preferenceKey(m_session));
   auto pending = std::make_shared<QByteArray>();
   const auto failed = [this, guard] {
     if (m_guard != guard) return;
@@ -976,10 +979,11 @@ bool InGameGuide::setPaused(bool paused, bool unlessOnline) {
       if (notifyFailure) toast("Could not pause this game", "It stays running while the guide is open");
     }
   };
-  connect(guard, &QProcess::started, this, [this, guard, pid, start, unlessOnline, ignoreIdle, token = m_anrToken] {
+  connect(guard, &QProcess::started, this, [this, guard, pid, start, unlessOnline, ignoreIdle, anyConnection, token = m_anrToken] {
     if (m_guard != guard) { guard->closeWriteChannel(); return; }
     guard->write(QJsonDocument(QJsonObject{{"action", "pause"}, {"pid", pid}, {"start", start}, {"recoverable", true},
-                                           {"unlessOnline", unlessOnline}, {"ignoreIdle", ignoreIdle}, {"anrToken", token}}).toJson(QJsonDocument::Compact) + '\n');
+                                           {"unlessOnline", unlessOnline}, {"ignoreIdle", ignoreIdle},
+                                           {"anyConnection", anyConnection}, {"anrToken", token}}).toJson(QJsonDocument::Compact) + '\n');
   });
   connect(guard, &QProcess::readyReadStandardOutput, this, [this, guard, pending, failed] {
     pending->append(guard->readAllStandardOutput());

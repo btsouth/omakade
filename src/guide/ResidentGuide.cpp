@@ -432,6 +432,7 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
             id = app;
             result.metadata.insert("appId", app);
             result.session.insert("appId", app);
+            result.metadata.insert("epicNamespace", EpicGames::nameSpace(database, app));
           }
         } else if (source == QLatin1String("RetroArch") && !id.isEmpty()) {
           QSqlQuery rq(database);
@@ -519,6 +520,8 @@ Snapshot snapshot(const QJsonObject& active, const QJsonArray& clients, const QJ
           }
         }
         if (!runner.isEmpty()) result.metadata.insert("runner", runner);
+        if (source == QLatin1String("Heroic") && runner == QLatin1String("legendary"))
+          result.metadata.insert("epicNamespace", EpicGames::heroicNameSpace(id));
         loadCatalogDetails(source, id, runner, result.session.value("path").toString());
       }
     } else if (result.session.isEmpty() && !candidates.isEmpty()) {
