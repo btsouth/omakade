@@ -1046,7 +1046,7 @@ Item {
     if (root.known(g.totalMinutes) && g.totalMinutes > 0)
       list.push([g.totalMinutes >= 60 ? Math.floor(g.totalMinutes / 60) + " h" : Math.floor(g.totalMinutes) + " min", "total"])
     // The game can still hurt you while you read this.
-    if (g.canPause === true && !g.pauseWhileOpen) list.push(["Not paused", ""])
+    if (!g.pauseWhileOpen) list.push(["Not paused", ""])
     return list
   }
 

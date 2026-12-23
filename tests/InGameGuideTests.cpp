@@ -83,6 +83,7 @@ private slots:
   void achievementsTotalsAndInvalidation();
   void onlineGamesSkipPauseAndTogglePersists();
   void connectedGameKeepsRunning();
+  void modesLearnedWhileOpenCountNextTime();
   void epicAchievementsUseTheirCacheKey();
   void barWidgetShellLayoutOptIn();
 };
@@ -1483,6 +1484,29 @@ void InGameGuideTests::achievementsTotalsAndInvalidation() {
 
 // Epic achievements are cached under `epic:<app name>`, which the guide reads for a running
 // game from the Epic launcher.
+void InGameGuideTests::modesLearnedWhileOpenCountNextTime() {
+  QTemporaryDir root; QVERIFY(root.isValid());
+  QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
+  QFile shell(root.filePath("omarchy-shell")); QVERIFY(shell.open(QIODevice::WriteOnly));
+  shell.write("#!/bin/sh\necho ok\n"); shell.close();
+  QVERIFY(shell.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+  const auto oldPath = qgetenv("PATH"); qputenv("PATH", root.path().toUtf8() + ':' + oldPath);
+  const auto restore = qScopeGuard([oldPath] {
+    qputenv("PATH", oldPath);
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
+  });
+  InGameGuide guide(nullptr, nullptr, nullptr, nullptr, nullptr, false); guide.m_enabled = true;
+  guide.setSnapshot({{"source", "Lutris"}, {"path", "/games/x"}, {"pid", 1004}, {"procStart", 800}},
+                    {{"title", "Test"}, {"gameModes", QStringList{"Single player"}}}, "DP-2", {});
+  QVERIFY(guide.m_pauseWhileOpen);
+  guide.m_opened = true;
+  guide.m_metadata.insert("gameModes", QStringList{"Single player", "Co-operative"});
+  guide.updatePlayMode(); QVERIFY(guide.m_pauseWhileOpen); // The open guide keeps its state.
+  guide.m_opened = false;
+  QVERIFY(guide.toggle()); QVERIFY(!guide.m_pauseWhileOpen); QVERIFY(!guide.m_guard);
+  guide.close();
+}
+
 // A game that is single player on paper but is connected to someone right now is left running.
 // Asking for the pause by hand still works, and the saved choice is not touched.
 void InGameGuideTests::connectedGameKeepsRunning() {
