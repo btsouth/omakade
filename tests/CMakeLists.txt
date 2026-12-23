@@ -1467,6 +1467,7 @@ set_tests_properties(omakade_in_game_guide_tests PROPERTIES TIMEOUT 30)
 
 qt_add_executable(omakade_pause_safety_tests PauseSafetyTests.cpp)
 target_link_libraries(omakade_pause_safety_tests PRIVATE omakade_core Qt6::Test)
+target_compile_definitions(omakade_pause_safety_tests PRIVATE OMAKADE_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME omakade_pause_safety_tests COMMAND omakade_pause_safety_tests)
 set_tests_properties(omakade_pause_safety_tests PROPERTIES TIMEOUT 30)
 

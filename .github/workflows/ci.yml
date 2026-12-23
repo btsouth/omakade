@@ -188,6 +188,8 @@ jobs:
           test -f stage/usr/share/omakade/skills/omakade-tv-gaming/SKILL.md
           test -f stage/usr/share/omakade/omarchy-plugin/manifest.json
           test -f stage/usr/share/omakade/omarchy-plugin/Guide.qml
+          grep -qx 'Exec = /usr/share/omakade/restart-services' stage/usr/share/libalpm/hooks/90-omakade-restart.hook
+          test -x stage/usr/share/omakade/restart-services
           test ! -e stage/usr/share/omakade/omarchy-plugin/__pycache__
           test -f stage/usr/share/omakade/skills/omakade-tv-gaming/references/session.md
           test -x stage/usr/share/omakade/skills/omakade-tv-gaming/scripts/omakade-tv-game.py

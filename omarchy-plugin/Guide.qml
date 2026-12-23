@@ -707,7 +707,7 @@ Item {
     case "pause":
       return {icon: root.icons.pause, label: "Pause while open",
               value: (root.game && root.game.pauseWhileOpen) ? "On"
-                     : (root.game && root.game.onlineNow) ? "Off · online now" : "Off"}
+                     : (root.game && root.game.onlineNow) ? "Off · may be online" : "Off"}
     }
     return {icon: "", label: key, value: ""}
   }
@@ -763,7 +763,9 @@ Item {
     case "notes":
       return {icon: root.icons.notes, label: "Notes"}
     case "system":
-      return {icon: root.icons.system, label: "System"}
+      // Points from "Not paused" to the switch for it.
+      return {icon: root.icons.system, label: "System",
+              value: root.game && root.game.canPause === true && !root.game.pauseWhileOpen ? "Pause off" : ""}
     // The urgent colour and the clip's time while a clip runs.
     // Three tiles share the row with a replay buffer, so their labels are shorter.
     case "record": return root.recording ? {icon: root.icons.stop, urgent: true, label: (root.threeTiles ? "Stop" : "Stop clip") + " \u00b7 " + root.recordingTime}

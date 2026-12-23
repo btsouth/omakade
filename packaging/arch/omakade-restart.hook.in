@@ -1,0 +1,9 @@
+[Trigger]
+Type = Package
+Operation = Upgrade
+Target = omakade
+
+[Action]
+Description = Restarting Omakade's background services...
+When = PostTransaction
+Exec = @CMAKE_INSTALL_FULL_DATADIR@/omakade/restart-services

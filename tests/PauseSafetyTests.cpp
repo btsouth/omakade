@@ -73,7 +73,7 @@ class PauseSafetyTests final : public QObject {
 private slots:
   void classify_data();
   void classify();
-  void emulatorListMatchesTheLauncher();
+  void everyEmulatorIsKnown();
   void storeAnswers();
   void connections_data();
   void connections();
@@ -117,7 +117,16 @@ void PauseSafetyTests::classify() {
   QCOMPARE(int(PauseSafety::classify(session, metadata)), mode);
 }
 
-void PauseSafetyTests::emulatorListMatchesTheLauncher() {
+void PauseSafetyTests::everyEmulatorIsKnown() {
+  // Every emulator the recorder can name a session after, so one added there is not forgotten.
+  QFile profiles(QStringLiteral(OMAKADE_SOURCE_DIR "/resources/sessiond-profiles.json"));
+  QVERIFY(profiles.open(QIODevice::ReadOnly));
+  const auto recorded = QJsonDocument::fromJson(profiles.readAll()).object().value("emulators").toArray();
+  QVERIFY(recorded.size() > 20);
+  for (const auto& entry : recorded) {
+    const QString name = entry.toObject().value("name").toString();
+    QVERIFY2(PauseSafety::isEmulator(name), qPrintable(name));
+  }
   for (const char* source : {"RetroArch", "PCSX2", "RPCS3", "PPSSPP", "Ryujinx", "Cemu", "melonDS", "Dolphin", "shadPS4", "RomM"}) {
     QVERIFY2(GameLauncher::isEmulatorSourceName(source), source);
     QVERIFY2(PauseSafety::isEmulator(source), source);

@@ -75,6 +75,17 @@ foreach(omakade_unit omakade-sessiond omakade-guide-button)
 endforeach()
 # No .wants link here: that would start the service for every account on the machine.
 # On Omarchy, Omakade enables it for each user the first time they open it.
+# On Arch, updating the package restarts the running services. A pacman hook rather than the
+# install script, so every package built from this source has it and it runs once the new files
+# are all in place.
+if(EXISTS /usr/share/libalpm/hooks)
+  configure_file(packaging/arch/omakade-restart.hook.in packaging/90-omakade-restart.hook @ONLY)
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/packaging/90-omakade-restart.hook"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/libalpm/hooks")
+  install(PROGRAMS packaging/arch/restart-services
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/omakade")
+endif()
+
 install(FILES packaging/io.github.tsouth89.Omakade.desktop
   DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
 )

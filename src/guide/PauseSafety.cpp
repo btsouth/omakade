@@ -88,12 +88,19 @@ QString canonicalPrefix(const QString& prefix) {
 } // namespace
 
 bool isEmulator(const QString& source) {
+  // Sources the library names, then the ones only the recorder does, from
+  // resources/sessiond-profiles.json.
   static const QSet<QString> emulators{
       QStringLiteral("RetroArch"), QStringLiteral("PCSX2"),   QStringLiteral("RPCS3"),
       QStringLiteral("PPSSPP"),    QStringLiteral("Ryujinx"), QStringLiteral("Cemu"),
       QStringLiteral("melonDS"),   QStringLiteral("Dolphin"), QStringLiteral("shadPS4"),
       QStringLiteral("RomM"),      QStringLiteral("Xenia"),   QStringLiteral("Lichii"),
-      QStringLiteral("Kyty"),      QStringLiteral("ScummVM")};
+      QStringLiteral("Kyty"),      QStringLiteral("ScummVM"),
+      QStringLiteral("Eden"),      QStringLiteral("mGBA"),    QStringLiteral("SameBoy"),
+      QStringLiteral("bsnes"),     QStringLiteral("Snes9x"),  QStringLiteral("Nestopia"),
+      QStringLiteral("FCEUX"),     QStringLiteral("Mednafen"), QStringLiteral("Mupen64Plus"),
+      QStringLiteral("BlastEm"),   QStringLiteral("Gens"),    QStringLiteral("Flycast"),
+      QStringLiteral("DuckStation"), QStringLiteral("Azahar"), QStringLiteral("xemu")};
   return emulators.contains(source);
 }
 
