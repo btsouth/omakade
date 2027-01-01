@@ -571,7 +571,7 @@
       "name": "PrimeRecomp",
       "game": "Metroid Prime Remastered",
       "system": "switch",
-      "repo": "https://github.com/gminustwo/primerecomp",
+      "repo": "https://github.com/gminustwo/reprimed",
       "linux": true,
       "serials": [
         "010012101468C000"
