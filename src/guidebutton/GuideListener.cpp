@@ -523,7 +523,8 @@ void GuideListener::readSteam(const QString& node) {
       guideDown(node, name);
     }
   }
-  if (device = m_steam.find(node); device != m_steam.end()) {
+  // The hold check reads too, in between batches: the next batch is then already on its way.
+  if (device = m_steam.find(node); device != m_steam.end() && device->notifier->isEnabled()) {
     QSocketNotifier* notifier = device->notifier;
     notifier->setEnabled(false);
     QTimer::singleShot(kSteamReadIntervalMs, notifier, [notifier] { notifier->setEnabled(true); });
