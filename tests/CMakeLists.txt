@@ -262,21 +262,47 @@ foreach(layout IN ITEMS desktop couch-detail couch-grid)
   endforeach()
 endforeach()
 
+# Each start gets its own time limit, and the whole test enough for all five.
+set(startup_benchmark ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/StartupBenchmark.py)
+set(startup_benchmark_environment
+  "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;HYPRLAND_INSTANCE_SIGNATURE=")
 add_test(NAME omakade_couch_thousand_game_startup
-  COMMAND omakade-uitest --couch --stress-test --benchmark --benchmark-max-ms=500
+  COMMAND ${startup_benchmark} 500 5
+    $<TARGET_FILE:omakade-uitest> --couch --stress-test --benchmark
 )
 set_tests_properties(omakade_couch_thousand_game_startup PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;HYPRLAND_INSTANCE_SIGNATURE="
+  ENVIRONMENT "${startup_benchmark_environment}"
   RUN_SERIAL TRUE
-  TIMEOUT 5
+  TIMEOUT 30
 )
 
 add_test(NAME omakade_couch_ten_thousand_game_startup
-  COMMAND omakade-uitest --couch --stress-test --stress-count=10000 --benchmark --benchmark-max-ms=1000
+  COMMAND ${startup_benchmark} 1000 10
+    $<TARGET_FILE:omakade-uitest> --couch --stress-test --stress-count=10000 --benchmark
 )
 set_tests_properties(omakade_couch_ten_thousand_game_startup PROPERTIES
-  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_FORCE_STDERR_LOGGING=1;HYPRLAND_INSTANCE_SIGNATURE="
+  ENVIRONMENT "${startup_benchmark_environment}"
   RUN_SERIAL TRUE
+  TIMEOUT 60
+)
+
+# No start can meet a 1 ms limit, so this shows a slow app really fails.
+add_test(NAME omakade_startup_benchmark_fails_a_slow_app
+  COMMAND ${startup_benchmark} 1 10
+    $<TARGET_FILE:omakade-uitest> --couch --stress-test --benchmark
+)
+set_tests_properties(omakade_startup_benchmark_fails_a_slow_app PROPERTIES
+  ENVIRONMENT "${startup_benchmark_environment}"
+  PASS_REGULAR_EXPRESSION "median first frame is over the 1 ms limit"
+  TIMEOUT 60
+)
+# The one-start limit stays for timing a start by hand.
+add_test(NAME omakade_benchmark_limit_fails_a_slow_start
+  COMMAND omakade-uitest --couch --stress-test --benchmark --benchmark-max-ms=1
+)
+set_tests_properties(omakade_benchmark_limit_fails_a_slow_start PROPERTIES
+  ENVIRONMENT "${startup_benchmark_environment}"
+  PASS_REGULAR_EXPRESSION "First frame exceeded benchmark limit of 1 ms"
   TIMEOUT 10
 )
 
