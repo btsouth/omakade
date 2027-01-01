@@ -361,7 +361,7 @@ void ResidentGuideTests::missingServiceHomeFallback() {
   const int writer = ::open(QFile::encodeName(node).constData(), O_RDWR | O_NONBLOCK); QVERIFY(writer >= 0);
   const auto cleanupNode = qScopeGuard([&] { ::close(writer); });
   QProcess button; button.setProcessEnvironment(fixture.environment);
-  button.start(QStringLiteral(OMAKADE_GUIDE_BUTTON), {"--dev-dir", dev, "--sys-dir", fixture.root.filePath("sys"), "--command", "omakade --game-mode-toggle"});
+  button.start(QStringLiteral(OMAKADE_GUIDE_BUTTON), {"--dev-dir", dev, "--sys-dir", fixture.root.filePath("sys"), "--hid-dev-dir", dev, "--hid-sys-dir", fixture.root.filePath("sys"), "--command", "omakade --game-mode-toggle"});
   QVERIFY(button.waitForStarted());
   const auto cleanup = qScopeGuard([&] { button.kill(); button.waitForFinished(); });
   QTest::qWait(1200); QCOMPARE(button.state(), QProcess::Running);

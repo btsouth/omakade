@@ -87,7 +87,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(omakade-sessiond PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# The controller Guide button listener. Qt Core only, and read-only access to evdev.
+# The controller Guide button listener. Qt Core only, and read-only access to evdev and hidraw.
 add_library(omakade_guide STATIC)
 target_include_directories(omakade_guide PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(omakade_guide PUBLIC Qt6::Core)

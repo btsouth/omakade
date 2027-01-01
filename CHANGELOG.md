@@ -4,6 +4,7 @@
 
 - More single-player games pause again when you open the guide. Epic games are now checked against Epic's own store, with no account needed. Games Omakade knows nothing about, such as ones from Lutris, Bottles or itch.io, native ports and games you added yourself, pause when they have no outside connection at all. Multiplayer games still keep running.
 - Steam games that are only shared by streaming them to a friend, such as Half-Life 2, pause again.
+- The Steam button on the Steam Controller (2026) now works as the Home button while Steam is open. Before, Steam kept the press to itself and the in-game guide never opened.
 
 ## 2.0.1
 

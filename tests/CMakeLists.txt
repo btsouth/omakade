@@ -1452,7 +1452,8 @@ target_link_libraries(omakade_guide_button_tests PRIVATE omakade_core omakade_gu
 add_test(NAME omakade_guide_button_tests COMMAND omakade_guide_button_tests)
 set_tests_properties(omakade_guide_button_tests PROPERTIES TIMEOUT 30)
 add_test(NAME omakade_guide_button_list COMMAND omakade-guide-button --list
-  --dev-dir=${CMAKE_CURRENT_BINARY_DIR} --sys-dir=${CMAKE_CURRENT_BINARY_DIR})
+  --dev-dir=${CMAKE_CURRENT_BINARY_DIR} --sys-dir=${CMAKE_CURRENT_BINARY_DIR}
+  --hid-dev-dir=${CMAKE_CURRENT_BINARY_DIR} --hid-sys-dir=${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(omakade_guide_button_list PROPERTIES TIMEOUT 10
   PASS_REGULAR_EXPRESSION "No controllers with a Guide or Home button are connected")
 

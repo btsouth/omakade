@@ -3,6 +3,7 @@
 // Hyprland to run the same command the keyboard shortcut runs.
 
 #include "guidebutton/GuideListener.h"
+#include "guidebutton/SteamController.h"
 #include "guide/GuideClient.h"
 
 #include <QCommandLineParser>
@@ -115,25 +116,43 @@ int main(int argc, char* argv[]) {
                             QStringLiteral("/dev/input"));
   QCommandLineOption sysDir(QStringLiteral("sys-dir"), {}, QStringLiteral("path"),
                             QStringLiteral("/sys/class/input"));
+  QCommandLineOption hidDevDir(QStringLiteral("hid-dev-dir"), {}, QStringLiteral("path"),
+                               QStringLiteral("/dev"));
+  QCommandLineOption hidSysDir(QStringLiteral("hid-sys-dir"), {}, QStringLiteral("path"),
+                               QStringLiteral("/sys/class/hidraw"));
   QCommandLineOption command(QStringLiteral("command"), {}, QStringLiteral("command"),
                              QStringLiteral("omakade --game-mode-toggle"));
-  for (QCommandLineOption* hidden : {&devDir, &sysDir, &command}) {
+  for (QCommandLineOption* hidden : {&devDir, &sysDir, &hidDevDir, &hidSysDir, &command}) {
     hidden->setFlags(QCommandLineOption::HiddenFromHelp);
   }
-  parser.addOptions({list, devDir, sysDir, command});
+  parser.addOptions({list, devDir, sysDir, hidDevDir, hidSysDir, command});
   parser.process(application);
 
   if (parser.isSet(list)) {
     QTextStream out(stdout);
     const QList<GuideListener::Controller> controllers =
         GuideListener::scan(parser.value(devDir), parser.value(sysDir));
-    if (controllers.isEmpty()) {
+    const QList<SteamController::Node> steamControllers =
+        SteamController::scan(parser.value(hidDevDir), parser.value(hidSysDir));
+    if (controllers.isEmpty() && steamControllers.isEmpty()) {
       out << "No controllers with a Guide or Home button are connected.\n";
     }
     for (const GuideListener::Controller& controller : controllers) {
       const QString path = parser.value(devDir) + QLatin1Char('/') + controller.node;
       out << controller.node << '\t' << controller.name
           << (controller.virtualDevice ? "\tvirtual" : "")
+          << (::access(QFile::encodeName(path).constData(), R_OK) == 0 ? "" : "\tno read access")
+          << '\n';
+    }
+    QSet<QString> nodes;
+    for (const SteamController::Node& controller : steamControllers) {
+      nodes.insert(controller.node);
+    }
+    const QSet<QString> used = SteamController::openElsewhere(parser.value(hidDevDir), nodes);
+    for (const SteamController::Node& controller : steamControllers) {
+      const QString path = parser.value(hidDevDir) + QLatin1Char('/') + controller.node;
+      out << controller.node << '\t' << controller.name
+          << (used.contains(controller.node) ? "\tin use by Steam" : "\twatched while Steam uses it")
           << (::access(QFile::encodeName(path).constData(), R_OK) == 0 ? "" : "\tno read access")
           << '\n';
     }
@@ -151,6 +170,7 @@ int main(int argc, char* argv[]) {
   }
 
   GuideListener listener(parser.value(devDir), parser.value(sysDir));
+  listener.watchSteamControllers(parser.value(hidDevDir), parser.value(hidSysDir));
   const QString toggleCommand = parser.value(command);
   QObject::connect(&listener, &GuideListener::preparing, &application, [&application](const QString& node, const QString&) {
     qInfo("Guide timing: Home down mono_ns=%lld node=%s", qint64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()), qPrintable(node));

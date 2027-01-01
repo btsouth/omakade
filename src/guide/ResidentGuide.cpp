@@ -1339,7 +1339,7 @@ QJsonObject ResidentGuide::command(const QJsonObject& data) {
     // Parked from the guide's Desktop: come back to the game with the guide open (never on guideOnly).
     if (!guideOnly && action == "shortcut" && !m_guide.showing() && m_guide.returnPending()) {
       const auto node = data.value("node").toString();
-      static const QRegularExpression device("^event[0-9]+$");
+      static const QRegularExpression device("^(event|hidraw)[0-9]+$");
       m_reopenNode = device.match(node).hasMatch() ? node : QString();
       m_reopenClock.start();
       launch("--game-mode-return");
