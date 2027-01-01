@@ -84,7 +84,7 @@ private:
     QString name;
     QSocketNotifier* notifier = nullptr;
     quint32 buttons = 0;
-    bool padTouched = false;
+    quint32 padTouches = 0;
   };
 
   void rescan();

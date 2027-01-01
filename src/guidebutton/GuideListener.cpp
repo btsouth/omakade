@@ -424,10 +424,19 @@ void GuideListener::rescanSteam() {
   // A watch belongs to the device, and goes with it. Adding one again is how a new controller
   // that reuses a node name gets its own.
   m_steamWatches.removeIf([&names](const auto& watch) { return !names.contains(watch.key()); });
+  // Without a watch there would be no telling when Steam lets go, so that node is left alone.
+  QSet<QString> watched;
   for (auto controller = names.cbegin(); controller != names.cend(); ++controller) {
     const QString path = m_hidDevDir + QLatin1Char('/') + controller.key();
     const int watch = ::inotify_add_watch(m_steamWatch, QFile::encodeName(path).constData(),
                                           IN_OPEN | IN_CLOSE | IN_ATTRIB);
+    if (watch >= 0) {
+      watched.insert(controller.key());
+    } else if (m_steamWatches.value(controller.key()) >= 0) {
+      qWarning().noquote() << QStringLiteral("Cannot watch %1 (%2): %3")
+                                  .arg(controller.key(), controller.value(),
+                                       QString::fromLocal8Bit(strerror(errno)));
+    }
     const auto known = m_steamWatches.constFind(controller.key());
     if (known != m_steamWatches.cend() && *known != watch) {
       closeSteam(controller.key());
@@ -435,8 +444,7 @@ void GuideListener::rescanSteam() {
     m_steamWatches.insert(controller.key(), watch);
   }
   // Only after the watches are in place, so a program opening one from here on is seen.
-  const QSet<QString> used =
-      SteamController::openElsewhere(m_hidDevDir, QSet<QString>(names.keyBegin(), names.keyEnd()));
+  const QSet<QString> used = SteamController::openElsewhere(m_hidDevDir, watched);
   bool changed = false;
   const QStringList open = m_steam.keys();
   for (const QString& node : open) {
@@ -529,7 +537,7 @@ bool GuideListener::steamReport(const QString& node, SteamDevice& device, const 
   if (report.kind == SteamController::Report::Kind::Connection) {
     // The Steam button also switches the controller on, and that press is not for Omakade.
     device.buttons = 0;
-    device.padTouched = false;
+    device.padTouches = 0;
     m_press.opened(node, now);
     return false;
   }
@@ -537,7 +545,7 @@ bool GuideListener::steamReport(const QString& node, SteamDevice& device, const 
     return false;
   }
   // Each report holds the whole state, so one that was missed corrects itself with the next. The
-  // Steam button goes last, so a button that went down with it makes a chord.
+  // Steam button goes after the others, so a button that went down with it makes a chord.
   const quint32 changed = report.buttons ^ device.buttons;
   for (int bit = 0; bit < 32; ++bit) {
     const quint32 mask = 1U << bit;
@@ -546,14 +554,16 @@ bool GuideListener::steamReport(const QString& node, SteamDevice& device, const 
                                       (report.buttons & mask) != 0 ? 1 : 0, now));
     }
   }
-  // Steam moves the mouse with the Steam button and a trackpad, which is a chord too. A thumb
-  // already resting there when the button goes down is not.
-  if (report.padTouched && !device.padTouched) {
+  const bool fired = (changed & SteamController::kSteamButton) != 0 &&
+                     m_press.event(node, EV_KEY, BTN_MODE,
+                                   (report.buttons & SteamController::kSteamButton) != 0 ? 1 : 0,
+                                   now);
+  // Steam moves the mouse with the Steam button and a trackpad, which is a chord too, even when
+  // both go down at once. A thumb already resting there when the button goes down is not.
+  if ((report.padTouches & ~device.padTouches) != 0) {
     static_cast<void>(m_press.event(node, EV_ABS, ABS_HAT0X, 1, now));
   }
   device.buttons = report.buttons;
-  device.padTouched = report.padTouched;
-  return (changed & SteamController::kSteamButton) != 0 &&
-         m_press.event(node, EV_KEY, BTN_MODE,
-                       (report.buttons & SteamController::kSteamButton) != 0 ? 1 : 0, now);
+  device.padTouches = report.padTouches;
+  return fired;
 }

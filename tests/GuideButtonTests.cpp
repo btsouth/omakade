@@ -119,6 +119,7 @@ constexpr quint32 kSteam = 1U << 16;
 constexpr quint32 kSteamA = 1U << 0;
 constexpr quint32 kSteamRightTrigger = 1U << 23;
 constexpr quint32 kSteamRightPadTouch = 1U << 21;
+constexpr quint32 kSteamLeftPadTouch = 1U << 25;
 constexpr quint32 kSteamGripTouches = 3U << 28;
 
 QByteArray steamReport(quint32 buttons, char id = 0x42, qsizetype size = 54) {
@@ -172,6 +173,15 @@ public:
                 {QStringLiteral("-c"), QStringLiteral("exec 3<>\"$0\"; echo open; exec sleep 60"),
                  devDir() + QLatin1Char('/') + node});
     QVERIFY(steam.waitForReadyRead());
+  }
+  // A second omakade-guide-button, which goes by the name this process has.
+  void startCopy(QProcess& copy, const QString& node) const {
+    copy.start(QStringLiteral("sh"),
+               {QStringLiteral("-c"),
+                QStringLiteral("read -r name </proc/$PPID/comm; printf %s \"$name\" >/proc/$$/comm; exec 3<>\"$0\"; echo open; "
+                               "read -r line"),
+                devDir() + QLatin1Char('/') + node});
+    QVERIFY(copy.waitForReadyRead());
   }
   static void stopSteam(QProcess& steam) {
     steam.kill();
@@ -598,7 +608,7 @@ private slots:
       const auto report = parse(steamReport(kSteam | kSteamA, id, size));
       QCOMPARE(report.kind, Kind::Buttons);
       QCOMPARE(report.buttons, kSteam | kSteamA);
-      QVERIFY(!report.padTouched);
+      QCOMPARE(report.padTouches, 0U);
     }
     // The Steam button is bit 0 of byte 4.
     QByteArray steam(54, '\0');
@@ -608,7 +618,7 @@ private slots:
     // Hands resting on the grips and a trackpad press nothing.
     const auto resting = parse(steamReport(kSteamGripTouches | kSteamRightPadTouch));
     QCOMPARE(resting.buttons, 0U);
-    QVERIFY(resting.padTouched);
+    QCOMPARE(resting.padTouches, kSteamRightPadTouch);
     // Battery, mouse and keyboard reports, and ones too short to hold buttons.
     QCOMPARE(parse(steamReport(kSteam, 0x43, 15)).kind, Kind::Other);
     QCOMPARE(parse(steamReport(kSteam, 0x40, 8)).kind, Kind::Other);
@@ -648,8 +658,12 @@ private slots:
     QProcess steam;
     hid.startSteam(steam, node);
     QTRY_COMPARE(listener.openNodes(), QStringList{node});
+    // Two listeners must not take each other for Steam, or neither would ever let go.
+    QProcess copy;
+    hid.startCopy(copy, node);
     FakeHid::stopSteam(steam);
     QTRY_VERIFY(listener.openNodes().isEmpty());
+    FakeHid::stopSteam(copy);
 
     // And again when Steam comes back, or was already running before this.
     QProcess again;
@@ -697,6 +711,11 @@ private slots:
     }
     hid.send(node, steamReport(kSteam));
     hid.press(node, kSteam | kSteamRightPadTouch);
+    hid.press(node, kSteam | kSteamRightPadTouch);
+    // One thumb resting does not hide the other.
+    hid.send(node, steamReport(kSteamLeftPadTouch));
+    hid.send(node, steamReport(kSteamLeftPadTouch | kSteam));
+    hid.press(node, kSteamLeftPadTouch | kSteamRightPadTouch | kSteam);
     QTest::qWait(150);
     QCOMPARE(pressed.size(), 1);
 

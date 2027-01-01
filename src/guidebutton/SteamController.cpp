@@ -30,6 +30,11 @@ constexpr quint32 kTouch = kPadTouch | 1U << 20 | 1U << 24 | 1U << 28 | 1U << 29
 // The two highest bits have no known meaning.
 constexpr quint32 kUnknown = 3U << 30;
 
+QByteArray processName(const QByteArray& pid) {
+  QFile comm(QStringLiteral("/proc/%1/comm").arg(QString::fromLatin1(pid)));
+  return comm.open(QIODevice::ReadOnly) ? comm.readAll() : QByteArray();
+}
+
 bool sameDevice(const struct stat& a, const struct stat& b) {
   // A sandboxed Steam can have its own /dev, where only the device number is the same.
   return S_ISCHR(a.st_mode) ? S_ISCHR(b.st_mode) && a.st_rdev == b.st_rdev
@@ -78,9 +83,9 @@ QSet<QString> SteamController::openElsewhere(const QString& devDir, const QSet<Q
   if (processes == nullptr) {
     return open;
   }
-  const QByteArray self = QByteArray::number(::getpid());
+  const QByteArray self = processName("self");
   while (const dirent* process = ::readdir(processes)) {
-    if (process->d_name[0] < '0' || process->d_name[0] > '9' || self == process->d_name) {
+    if (process->d_name[0] < '0' || process->d_name[0] > '9') {
       continue;
     }
     // Another user's processes cannot be read here, and cannot be this user's Steam.
@@ -89,7 +94,8 @@ QSet<QString> SteamController::openElsewhere(const QString& devDir, const QSet<Q
     if (files == nullptr) {
       continue;
     }
-    while (const dirent* file = ::readdir(files)) {
+    const bool copy = processName(process->d_name) == self;
+    while (const dirent* file = copy ? nullptr : ::readdir(files)) {
       // The link's text settles nearly every descriptor without touching the file behind it,
       // which could be on a filesystem that is slow to answer.
       std::array<char, 512> target{};
@@ -134,7 +140,7 @@ SteamController::Report SteamController::parse(const QByteArray& report) {
     const quint32 bits = byte(2) | byte(3) << 8 | byte(4) << 16 | byte(5) << 24;
     return {.kind = Report::Kind::Buttons,
             .buttons = bits & ~(kTouch | kUnknown),
-            .padTouched = (bits & kPadTouch) != 0};
+            .padTouches = bits & kPadTouch};
   }
   default:
     return {};

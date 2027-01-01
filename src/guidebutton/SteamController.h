@@ -19,8 +19,9 @@ struct Node {
 // pair with, connected or not.
 [[nodiscard]] QList<Node> scan(const QString& devDir, const QString& sysDir);
 
-// The given nodes that a process other than this one has open. Opening a node that nothing else
-// is using would itself make the kernel remove its gamepad, so these are the only ones to read.
+// The given nodes that another program has open. Opening a node that nothing else is using would
+// itself make the kernel remove its gamepad, so these are the only ones to read. A second copy of
+// this program does not count, or the two would keep each other's nodes open after Steam closes.
 [[nodiscard]] QSet<QString> openElsewhere(const QString& devDir, const QSet<QString>& nodes);
 
 struct Report {
@@ -33,8 +34,8 @@ struct Report {
   Kind kind = Kind::Other;
   // Only what is pressed: a thumb resting on a stick, pad or grip is not a button.
   quint32 buttons = 0;
-  // A finger on either trackpad.
-  bool padTouched = false;
+  // The trackpads with a finger on them, a bit for each.
+  quint32 padTouches = 0;
 };
 
 // Room for the longest report; each read returns one.
