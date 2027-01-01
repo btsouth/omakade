@@ -286,24 +286,13 @@ set_tests_properties(omakade_couch_ten_thousand_game_startup PROPERTIES
   TIMEOUT 60
 )
 
-# No start can meet a 1 ms limit, so this shows a slow app really fails.
-add_test(NAME omakade_startup_benchmark_fails_a_slow_app
-  COMMAND ${startup_benchmark} 1 10
-    $<TARGET_FILE:omakade-uitest> --couch --stress-test --benchmark
+add_test(NAME omakade_startup_benchmark_tests
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/StartupBenchmarkTests.py
+    $<TARGET_FILE:omakade-uitest>
 )
-set_tests_properties(omakade_startup_benchmark_fails_a_slow_app PROPERTIES
+set_tests_properties(omakade_startup_benchmark_tests PROPERTIES
   ENVIRONMENT "${startup_benchmark_environment}"
-  PASS_REGULAR_EXPRESSION "median first frame is over the 1 ms limit"
   TIMEOUT 60
-)
-# The one-start limit stays for timing a start by hand.
-add_test(NAME omakade_benchmark_limit_fails_a_slow_start
-  COMMAND omakade-uitest --couch --stress-test --benchmark --benchmark-max-ms=1
-)
-set_tests_properties(omakade_benchmark_limit_fails_a_slow_start PROPERTIES
-  ENVIRONMENT "${startup_benchmark_environment}"
-  PASS_REGULAR_EXPRESSION "First frame exceeded benchmark limit of 1 ms"
-  TIMEOUT 10
 )
 
 foreach(benchmark_case IN ITEMS text empty missing nonpositive)
