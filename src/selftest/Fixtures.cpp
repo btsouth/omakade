@@ -43,6 +43,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <memory>
@@ -105,6 +106,13 @@ void makeConsoleFixture(Harness& harness, AppContext& app) {
 } // namespace
 
 namespace {
+// The day a stats fixture entry is dated. Stats opens on the current year, so in the first days
+// of January the older entries move up to January 1 instead of dropping out of the view.
+QDate statsFixtureDate(int daysAgo) {
+  const QDate today = QDate::currentDate();
+  return std::max(today.addDays(-daysAgo), QDate(today.year(), 1, 1));
+}
+
 bool writeFixtureFile(const QString& path, const QByteArray& contents) {
   QFile file(path);
   return QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::WriteOnly) &&
@@ -301,7 +309,7 @@ std::optional<int> prepareSourcesBuilt(Harness& harness, AppContext& app) {
     }
     // Achievements carry their own unlock times, so the period figures have something to select.
     const qint64 unlockedAt =
-        QDateTime(QDate::currentDate().addDays(-2), QTime(20, 0)).toSecsSinceEpoch();
+        QDateTime(statsFixtureDate(2), QTime(20, 0)).toSecsSinceEpoch();
     for (const auto& achievement :
          {std::make_tuple("demo-1", "ACH_FIRST", "First Steps", 1, 4.7),
           std::make_tuple("demo-2", "ACH_LONG", "Long Haul", 1, 11.2),
@@ -606,7 +614,7 @@ std::optional<int> prepareSessions(Harness& harness, AppContext& app) {
     for (const StatsFixture& fixture : fixtures) {
       if (renderOverlay.endsWith(QStringLiteral("empty"))) break;
       const qint64 start =
-          QDateTime(QDate::currentDate().addDays(-fixture.daysAgo), QTime(fixture.hour, 0))
+          QDateTime(statsFixtureDate(fixture.daysAgo), QTime(fixture.hour, 0))
               .toSecsSinceEpoch();
       const qint64 id = SessionDatabase::beginSession(
           database, QString::fromLatin1(fixture.path), QString::fromLatin1(fixture.source), start,
