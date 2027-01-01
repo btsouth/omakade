@@ -565,6 +565,12 @@ void InGameGuideTests::nonXboxMirrors() {
   // Other virtual controllers are not globally discarded.
   pads.append({"event17", "remote", "Remote gamepad", true}); input.rescan();
   report("event17", BTN_SOUTH, 1); QTest::qWait(20); QCOMPARE(actions.size(), 3);
+  // The Steam Controller's button comes from hidraw, which is no pad to grab and has not gone away.
+  GuideInput steam; steam.setAccess({.scan = [] { return QList<GuideListener::Controller>{}; }});
+  QString steamFamily, steamError;
+  QVERIFY(steam.grab("hidraw3", &steamFamily, &steamError));
+  QCOMPARE(steamFamily, QString("deck")); QVERIFY2(steamError.isEmpty(), qPrintable(steamError));
+  steam.grab("event99", nullptr, &steamError); QVERIFY(!steamError.isEmpty());
   // Once hardware disappears, the known Steam mirror is usable by itself.
   pads.removeFirst(); ::close(writers.take("event15")); QTest::qWait(20); input.rescan();
   report("event16", BTN_SOUTH, 1); QTest::qWait(20);

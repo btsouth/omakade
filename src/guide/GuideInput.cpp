@@ -247,6 +247,12 @@ bool GuideInput::grab(const QString& preferredNode, QString* family, QString* er
   m_holding.clear();
   if (error) error->clear();
   bool preferredFound = preferredNode.isEmpty();
+  // The Steam Controller's button is read from hidraw while Steam uses it, and the pad it steers
+  // the guide with is the one Steam makes from it.
+  if (preferredNode.startsWith("hidraw")) {
+    preferredFound = true;
+    if (family) *family = GuidePayload::padFamily("Steam Controller");
+  }
   QStringList warnings;
   for (const auto& pad : scan()) {
     if (pad.node == preferredNode) {

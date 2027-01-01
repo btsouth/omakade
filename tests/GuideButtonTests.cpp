@@ -1,9 +1,11 @@
 #include "gamemode/GameModeGuideButton.h"
 #include "guidebutton/GuideListener.h"
 #include "guidebutton/GuidePress.h"
+#include "guidebutton/SteamController.h"
 
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -110,6 +112,85 @@ private:
     file.write(text.toUtf8() + '\n');
   }
   QTemporaryDir m_root;
+};
+
+// Steam Controller buttons as the controller's reports number them.
+constexpr quint32 kSteam = 1U << 16;
+constexpr quint32 kSteamA = 1U << 0;
+constexpr quint32 kSteamRightTrigger = 1U << 23;
+constexpr quint32 kSteamRightPadTouch = 1U << 21;
+constexpr quint32 kSteamLeftPadTouch = 1U << 25;
+constexpr quint32 kSteamGripTouches = 3U << 28;
+
+QByteArray steamReport(quint32 buttons, char id = 0x42, qsizetype size = 54) {
+  QByteArray report(size, '\0');
+  report[0] = id;
+  for (int byte = 0; byte < 4; ++byte) {
+    report[2 + byte] = char(buttons >> (8 * byte) & 0xff);
+  }
+  return report;
+}
+
+// hidraw nodes backed by FIFOs. Padding every report to the listener's read size keeps each one a
+// read of its own, as hidraw does.
+class FakeHid {
+public:
+  FakeHid() {
+    QDir(m_root.path()).mkpath(QStringLiteral("dev"));
+    QDir(m_root.path()).mkpath(QStringLiteral("sys"));
+  }
+  ~FakeHid() {
+    for (const int fd : std::as_const(m_writers)) ::close(fd);
+  }
+  [[nodiscard]] QString devDir() const { return m_root.filePath(QStringLiteral("dev")); }
+  [[nodiscard]] QString sysDir() const { return m_root.filePath(QStringLiteral("sys")); }
+
+  void add(const QString& node, const QString& id) {
+    const QString device = sysDir() + QLatin1Char('/') + node + QStringLiteral("/device");
+    QDir().mkpath(device);
+    QFile uevent(device + QStringLiteral("/uevent"));
+    QVERIFY(uevent.open(QIODevice::WriteOnly));
+    uevent.write("DRIVER=hid-steam\nHID_ID=" + id.toUtf8() + "\nHID_NAME=Valve Steam Controller\n");
+    uevent.close();
+    const QByteArray path = QFile::encodeName(devDir() + QLatin1Char('/') + node);
+    QCOMPARE(::mkfifo(path.constData(), 0600), 0);
+    const int writer = ::open(path.constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    QVERIFY(writer >= 0);
+    m_writers.insert(node, writer);
+  }
+  void send(const QString& node, const QByteArray& report) const {
+    const QByteArray padded = report.leftJustified(SteamController::kReadSize, '\0');
+    QCOMPARE(::write(m_writers.value(node), padded.constData(), size_t(padded.size())),
+             ssize_t(padded.size()));
+  }
+  void press(const QString& node, quint32 buttons) const {
+    send(node, steamReport(buttons));
+    send(node, steamReport(0));
+  }
+  // Another process opens the node, as Steam does.
+  void startSteam(QProcess& steam, const QString& node) const {
+    steam.start(QStringLiteral("sh"),
+                {QStringLiteral("-c"), QStringLiteral("exec 3<>\"$0\"; echo open; exec sleep 60"),
+                 devDir() + QLatin1Char('/') + node});
+    QVERIFY(steam.waitForReadyRead());
+  }
+  // A second omakade-guide-button, which goes by the name this process has.
+  void startCopy(QProcess& copy, const QString& node) const {
+    copy.start(QStringLiteral("sh"),
+               {QStringLiteral("-c"),
+                QStringLiteral("read -r name </proc/$PPID/comm; printf %s \"$name\" >/proc/$$/comm; exec 3<>\"$0\"; echo open; "
+                               "read -r line"),
+                devDir() + QLatin1Char('/') + node});
+    QVERIFY(copy.waitForReadyRead());
+  }
+  static void stopSteam(QProcess& steam) {
+    steam.kill();
+    QVERIFY(steam.waitForFinished());
+  }
+
+private:
+  QTemporaryDir m_root;
+  QHash<QString, int> m_writers;
 };
 
 class FakeSystemctl {
@@ -517,6 +598,155 @@ private slots:
     QVERIFY(listener.openNodes().isEmpty());
     ::chmod(QFile::encodeName(pad.path).constData(), 0600);
     QTRY_COMPARE(listener.openNodes(), QStringList{QStringLiteral("event8")});
+  }
+
+  void readsSteamControllerReports() {
+    using SteamController::parse;
+    using Kind = SteamController::Report::Kind;
+    // USB, Bluetooth and the newer layout with a trackpad timestamp.
+    for (const auto& [id, size] : {std::pair<char, qsizetype>{0x42, 54}, {0x45, 46}, {0x47, 46}}) {
+      const auto report = parse(steamReport(kSteam | kSteamA, id, size));
+      QCOMPARE(report.kind, Kind::Buttons);
+      QCOMPARE(report.buttons, kSteam | kSteamA);
+      QCOMPARE(report.padTouches, 0U);
+    }
+    // The Steam button is bit 0 of byte 4.
+    QByteArray steam(54, '\0');
+    steam[0] = 0x42;
+    steam[4] = 1;
+    QCOMPARE(parse(steam).buttons, SteamController::kSteamButton);
+    // Hands resting on the grips and a trackpad press nothing.
+    const auto resting = parse(steamReport(kSteamGripTouches | kSteamRightPadTouch));
+    QCOMPARE(resting.buttons, 0U);
+    QCOMPARE(resting.padTouches, kSteamRightPadTouch);
+    // Battery, mouse and keyboard reports, and ones too short to hold buttons.
+    QCOMPARE(parse(steamReport(kSteam, 0x43, 15)).kind, Kind::Other);
+    QCOMPARE(parse(steamReport(kSteam, 0x40, 8)).kind, Kind::Other);
+    QCOMPARE(parse(QByteArray("\x42\0\0", 3)).kind, Kind::Other);
+    QCOMPARE(parse({}).kind, Kind::Other);
+    QCOMPARE(parse(QByteArray("\x79\x02", 2)).kind, Kind::Connection);
+  }
+
+  void findsSteamControllersFromSysfs() {
+    FakeHid hid;
+    hid.add(QStringLiteral("hidraw1"), QStringLiteral("0003:00001532:000000A4"));
+    hid.add(QStringLiteral("hidraw2"), QStringLiteral("0003:000028DE:00001304"));
+    hid.add(QStringLiteral("hidraw3"), QStringLiteral("0005:000028DE:00001303"));
+    // The Steam Deck's own controls keep their evdev Home button's path.
+    hid.add(QStringLiteral("hidraw4"), QStringLiteral("0003:000028DE:00001205"));
+    const auto found = SteamController::scan(hid.devDir(), hid.sysDir());
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(found.at(0).node, QStringLiteral("hidraw2"));
+    QCOMPARE(found.at(0).name, QStringLiteral("Valve Steam Controller"));
+    QCOMPARE(found.at(1).node, QStringLiteral("hidraw3"));
+  }
+
+  void steamControllerIsReadOnlyWhileSteamUsesIt() {
+    FakeInput input;
+    FakeHid hid;
+    const QString node = QStringLiteral("hidraw2");
+    hid.add(node, QStringLiteral("0003:000028DE:00001304"));
+    hid.add(QStringLiteral("hidraw3"), QStringLiteral("0003:000028DE:00001304"));
+    GuideListener listener(input.devDir(), input.sysDir());
+    listener.watchSteamControllers(hid.devDir(), hid.sysDir());
+    listener.start();
+    // Opening it now would take the kernel's gamepad away. This process having the other end
+    // open, as it does here, is not Steam.
+    QTest::qWait(400);
+    QVERIFY(listener.openNodes().isEmpty());
+
+    QProcess steam;
+    hid.startSteam(steam, node);
+    QTRY_COMPARE(listener.openNodes(), QStringList{node});
+    // Two listeners must not take each other for Steam, or neither would ever let go.
+    QProcess copy;
+    hid.startCopy(copy, node);
+    FakeHid::stopSteam(steam);
+    QTRY_VERIFY(listener.openNodes().isEmpty());
+    FakeHid::stopSteam(copy);
+
+    // And again when Steam comes back, or was already running before this.
+    QProcess again;
+    hid.startSteam(again, node);
+    QTRY_COMPARE(listener.openNodes(), QStringList{node});
+    GuideListener late(input.devDir(), input.sysDir());
+    late.watchSteamControllers(hid.devDir(), hid.sysDir());
+    late.start();
+    QCOMPARE(late.openNodes(), QStringList{node});
+    FakeHid::stopSteam(again);
+  }
+
+  void steamButtonOpensTheGuide() {
+    FakeInput input;
+    FakeHid hid;
+    const QString node = QStringLiteral("hidraw2");
+    hid.add(node, QStringLiteral("0003:000028DE:00001304"));
+    QProcess steam;
+    hid.startSteam(steam, node);
+    GuideListener listener(input.devDir(), input.sysDir());
+    listener.watchSteamControllers(hid.devDir(), hid.sysDir());
+    QSignalSpy preparing(&listener, &GuideListener::preparing);
+    QSignalSpy pressed(&listener, &GuideListener::pressed);
+    QSignalSpy held(&listener, &GuideListener::held);
+    listener.start();
+    QCOMPARE(listener.openNodes(), QStringList{node});
+    QTest::qWait(int(kArmed) + 100);
+
+    // Hands on the grips and a thumb already on the pad do not get in the way.
+    const quint32 hands = kSteamGripTouches | kSteamRightPadTouch;
+    hid.send(node, steamReport(hands));
+    hid.send(node, steamReport(hands | kSteam));
+    QTRY_COMPARE(preparing.size(), 1);
+    hid.send(node, steamReport(hands));
+    QTRY_COMPARE(pressed.size(), 1);
+    QCOMPARE(pressed.at(0).at(0).toString(), node);
+
+    // Steam's own chords: a button first or second or together, a trigger, or the trackpad.
+    for (const quint32 other : {kSteamA, kSteamRightTrigger}) {
+      hid.send(node, steamReport(other));
+      hid.press(node, other | kSteam);
+      hid.press(node, other | kSteam);
+      hid.send(node, steamReport(kSteam));
+      hid.press(node, kSteam | other);
+    }
+    hid.send(node, steamReport(kSteam));
+    hid.press(node, kSteam | kSteamRightPadTouch);
+    hid.press(node, kSteam | kSteamRightPadTouch);
+    hid.send(node, steamReport(kSteam));
+    hid.send(node, steamReport(kSteamRightPadTouch));
+    hid.send(node, steamReport(0));
+    // One thumb resting does not hide the other.
+    hid.send(node, steamReport(kSteamLeftPadTouch));
+    hid.send(node, steamReport(kSteamLeftPadTouch | kSteam));
+    hid.press(node, kSteamLeftPadTouch | kSteamRightPadTouch | kSteam);
+    QTest::qWait(150);
+    QCOMPARE(pressed.size(), 1);
+
+    // Held alone it is a hold, and then not a press.
+    hid.send(node, steamReport(kSteam));
+    QTRY_COMPARE(held.size(), 1);
+    hid.send(node, steamReport(0));
+    QTest::qWait(100);
+    QCOMPARE(pressed.size(), 1);
+
+    // Let go before the hold, but read only once the hold is due: still a press.
+    preparing.clear();
+    hid.send(node, steamReport(kSteam));
+    QTRY_COMPARE(preparing.size(), 1);
+    hid.send(node, steamReport(0));
+    QTest::qSleep(int(GuidePress::kHoldMs) + 50);
+    QTRY_COMPARE(pressed.size(), 2);
+    QCOMPARE(held.size(), 1);
+
+    // The press that switches the controller on, just after it connects to the puck.
+    hid.send(node, QByteArray("\x79\x02", 2));
+    hid.press(node, kSteam);
+    QTest::qWait(100);
+    QCOMPARE(pressed.size(), 2);
+    QTest::qWait(int(kArmed));
+    hid.press(node, kSteam);
+    QTRY_COMPARE(pressed.size(), 3);
+    FakeHid::stopSteam(steam);
   }
 
   void settingFollowsSystemd() {

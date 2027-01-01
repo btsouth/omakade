@@ -34,7 +34,7 @@ downloaded art in `~/.cache/omakade/`. Credentials go to Secret Service.
 | `highlights/` | The replay buffer, clips and Steam achievement clips |
 | `gamemode/` | Entering and leaving Game Mode, display and audio changes, launch hold and watch, the Game Mode shortcut |
 | `guide/` | The in-game guide: payloads, input, pausing and the plugin connection |
-| `guidebutton/` | Controller Home button detection for `omakade-guide-button` |
+| `guidebutton/` | Controller Home button detection for `omakade-guide-button`, through evdev, or hidraw for a Steam Controller (2026) that Steam has open |
 | `input/` | SDL controller input, focus and the couch cursor |
 | `saves/` | Emulator save protection and backups |
 | `backup/` | Library backup archives, restore and recovery |

@@ -158,7 +158,8 @@ open, Omakade separately grabs controller evdev nodes and can pause the game
 process tree. Closing releases the grabs and resumes processes it paused.
 Outside the guide, games and Steam Input receive ordinary input as before. It reads only
 devices that report a Home button, asks the kernel for button events alone, and needs
-no root access or extra permissions.
+no root access or extra permissions. The Steam Controller (2026) is the one exception: see
+[below](#steam-controller-2026).
 
 A press counts when it is short, alone and new:
 
@@ -191,6 +192,20 @@ brings up Steam, and Guide button chords stop working. Omakade does not change S
 settings for you. A game or emulator that uses the Home button for its own menu still
 gets the press as well. RetroArch started by Omakade is the exception: its menu moves
 off Home for that run, and the guide opens it instead.
+
+### Steam Controller (2026)
+
+While Steam is open, it takes over this controller and the pad it makes for games has no
+Steam button. Omakade reads the button from the controller's own reports instead. It does
+this only while Steam has the controller open, never writes to it, and lets go when Steam
+does. The Steam button then works as the Home button
+described above, and Steam's own shortcuts that use it, such as Steam button and trackpad,
+are left alone.
+
+Steam still sees the press, so the two settings above matter here too.
+
+Without Steam, the controller starts out as a mouse and keyboard, and the Steam button does
+nothing. Hold the Menu button for half a second to switch it to a gamepad.
 
 ### If a controller does nothing
 

@@ -19,6 +19,9 @@ class QSocketNotifier;
 // other readers see exactly what they did before. Only devices sysfs describes as controllers
 // are opened, and each reader asks the kernel for button and d-pad events alone, so stick and
 // trigger motion never wakes this process.
+//
+// The Steam Controller (2026) has no such device while Steam is using it, so its Steam button is
+// read from the controller's own reports instead: see watchSteamControllers().
 class GuideListener final : public QObject {
   Q_OBJECT
 
@@ -44,6 +47,10 @@ public:
                          QObject* parent = nullptr);
   ~GuideListener() override;
 
+  // Also reads the Steam Controller's hidraw nodes, each only for as long as another program,
+  // which is to say Steam, has it open. Call before start().
+  void watchSteamControllers(const QString& devDir = QStringLiteral("/dev"),
+                             const QString& sysDir = QStringLiteral("/sys/class/hidraw"));
   void start();
   // The controllers sysfs lists now, opened or not.
   [[nodiscard]] static QList<Controller> scan(const QString& devDir, const QString& sysDir);
@@ -72,12 +79,29 @@ private:
     bool watchingTriggers = false;
   };
 
+  struct SteamDevice {
+    int fd = -1;
+    QString name;
+    QSocketNotifier* notifier = nullptr;
+    quint32 buttons = 0;
+    quint32 padTouches = 0;
+  };
+
   void rescan();
   // Zero once the controller is open, otherwise the errno that refused it.
   int open(const Controller& controller);
   void close(const QString& node);
   void read(const QString& node);
   void watchTriggers(const QString& node, Device& device, qint64 now);
+  // The Guide button went down: say so, and report a hold if it stays down alone.
+  void guideDown(const QString& node, const QString& name);
+  void readSteamWatch();
+  void rescanSteam();
+  bool openSteam(const QString& node, const QString& name);
+  void closeSteam(const QString& node);
+  void readSteam(const QString& node);
+  // Takes one report; true when it completes a press.
+  bool steamReport(const QString& node, SteamDevice& device, const QByteArray& report, qint64 now);
   [[nodiscard]] bool current(const QString& node, const Device& device) const;
 
   QString m_devDir;
@@ -89,5 +113,13 @@ private:
   QSet<QString> m_reported;
   QFileSystemWatcher m_watcher;
   QTimer m_retry;
+  QString m_hidDevDir;
+  QString m_hidSysDir;
+  QHash<QString, SteamDevice> m_steam;
+  // inotify tells when nodes come and go and when a program opens or closes one, so nothing here
+  // polls. Watches on the nodes, by node name.
+  int m_steamWatch = -1;
+  QHash<QString, int> m_steamWatches;
+  QTimer m_steamRescan;
   GuidePress m_press;
 };

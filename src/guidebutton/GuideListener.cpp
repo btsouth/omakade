@@ -1,5 +1,7 @@
 #include "guidebutton/GuideListener.h"
 
+#include "guidebutton/SteamController.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,6 +10,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -19,6 +22,13 @@
 namespace {
 constexpr int kRetryIntervalMs = 250;
 constexpr int kRetryAttempts = 20;
+// Starting Steam opens and closes the nodes in a burst; look once it has settled.
+constexpr int kSteamSettleMs = 250;
+// A Steam Controller sends a report about every 4 ms and hidraw cannot filter them, so they are
+// read in batches. The kernel queues 64 for a reader, about 250 ms of them.
+constexpr int kSteamReadIntervalMs = 30;
+// Key codes for the Steam Controller's other buttons. Only that they differ matters.
+constexpr int kSteamButtonCodes = BTN_TRIGGER_HAPPY;
 // Analog triggers, which hold no events on the reader except while Guide is down.
 constexpr std::array<int, 4> kTriggerAxes{ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE};
 
@@ -73,6 +83,9 @@ GuideListener::GuideListener(QString devDir, QString sysDir, QObject* parent)
   m_retry.setInterval(kRetryIntervalMs);
   connect(&m_retry, &QTimer::timeout, this, &GuideListener::rescan);
   connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &GuideListener::rescan);
+  m_steamRescan.setSingleShot(true);
+  m_steamRescan.setInterval(kSteamSettleMs);
+  connect(&m_steamRescan, &QTimer::timeout, this, &GuideListener::rescanSteam);
 }
 
 GuideListener::~GuideListener() {
@@ -80,14 +93,40 @@ GuideListener::~GuideListener() {
   for (const QString& node : nodes) {
     close(node);
   }
+  const QStringList steamNodes = m_steam.keys();
+  for (const QString& node : steamNodes) {
+    closeSteam(node);
+  }
+  if (m_steamWatch >= 0) {
+    ::close(m_steamWatch);
+  }
+}
+
+void GuideListener::watchSteamControllers(const QString& devDir, const QString& sysDir) {
+  m_hidDevDir = devDir;
+  m_hidSysDir = sysDir;
 }
 
 void GuideListener::start() {
   m_watcher.addPath(m_devDir);
   rescan();
+  if (m_hidDevDir.isEmpty()) {
+    return;
+  }
+  m_steamWatch = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+  // udev grants access a moment after a node appears, which is a change of its attributes.
+  if (m_steamWatch < 0 ||
+      ::inotify_add_watch(m_steamWatch, QFile::encodeName(m_hidDevDir).constData(),
+                          IN_CREATE | IN_DELETE | IN_ATTRIB | IN_ONLYDIR) < 0) {
+    qWarning("Cannot watch for Steam Controllers: %s", strerror(errno));
+    return;
+  }
+  auto* notifier = new QSocketNotifier(m_steamWatch, QSocketNotifier::Read, this);
+  connect(notifier, &QSocketNotifier::activated, this, &GuideListener::readSteamWatch);
+  rescanSteam();
 }
 
-QStringList GuideListener::openNodes() const { return m_devices.keys(); }
+QStringList GuideListener::openNodes() const { return m_devices.keys() + m_steam.keys(); }
 
 QList<GuideListener::Controller> GuideListener::scan(const QString& devDir,
                                                      const QString& sysDir) {
@@ -333,11 +372,7 @@ void GuideListener::read(const QString& node) {
       const bool wasHolding = m_press.holding(node);
       fired = m_press.event(node, event.type, event.code, event.value, at) || fired;
       if (!wasHolding && m_press.holding(node)) {
-        emit preparing(node, name);
-        // Holds are decided while the button is still down, so they need a clock.
-        QTimer::singleShot(GuidePress::kHoldMs + 10, this, [this, node, name] {
-          if (m_devices.contains(node) && m_press.hold(node, monotonicMs())) emit held(node, name);
-        });
+        guideDown(node, name);
       }
     }
     watchTriggers(node, *device, readAt);
@@ -348,4 +383,200 @@ void GuideListener::read(const QString& node) {
   if (captured) {
     emit capture(node, name);
   }
+}
+
+void GuideListener::guideDown(const QString& node, const QString& name) {
+  emit preparing(node, name);
+  // Holds are decided while the button is still down, so they need a clock. A device that has
+  // closed since has no hold to report.
+  QTimer::singleShot(GuidePress::kHoldMs + 10, this, [this, node, name] {
+    // A Steam Controller is read in batches, so a release may be waiting already.
+    readSteam(node);
+    if (m_press.hold(node, monotonicMs())) emit held(node, name);
+  });
+}
+
+void GuideListener::readSteamWatch() {
+  alignas(inotify_event) std::array<char, 4096> buffer{};
+  for (;;) {
+    const ssize_t bytes = ::read(m_steamWatch, buffer.data(), buffer.size());
+    if (bytes < 0 && errno == EINTR) {
+      continue;
+    }
+    if (bytes <= 0) {
+      return;
+    }
+    for (ssize_t at = 0; at < bytes;) {
+      const auto* event = reinterpret_cast<const inotify_event*>(buffer.data() + at);
+      at += ssize_t(sizeof(inotify_event) + event->len);
+      // Events on a watched node carry no name; those in /dev are mostly other devices.
+      const bool node = event->len == 0 || QByteArray(event->name).startsWith("hidraw");
+      if (node && (event->mask & IN_IGNORED) == 0 && !m_steamRescan.isActive()) {
+        m_steamRescan.start();
+      }
+    }
+  }
+}
+
+void GuideListener::rescanSteam() {
+  QHash<QString, QString> names;
+  for (const SteamController::Node& controller : SteamController::scan(m_hidDevDir, m_hidSysDir)) {
+    names.insert(controller.node, controller.name);
+  }
+  // A watch belongs to the device, and goes with it. Adding one again is how a new controller
+  // that reuses a node name gets its own.
+  m_steamWatches.removeIf([&names](const auto& watch) { return !names.contains(watch.key()); });
+  // Without a watch there would be no telling when Steam lets go, so that node is left alone.
+  QSet<QString> watched;
+  for (auto controller = names.cbegin(); controller != names.cend(); ++controller) {
+    const QString path = m_hidDevDir + QLatin1Char('/') + controller.key();
+    const int watch = ::inotify_add_watch(m_steamWatch, QFile::encodeName(path).constData(),
+                                          IN_OPEN | IN_CLOSE | IN_ATTRIB);
+    if (watch >= 0) {
+      watched.insert(controller.key());
+    } else if (m_steamWatches.value(controller.key()) >= 0) {
+      qWarning().noquote() << QStringLiteral("Cannot watch %1 (%2): %3")
+                                  .arg(controller.key(), controller.value(),
+                                       QString::fromLocal8Bit(strerror(errno)));
+    }
+    const auto known = m_steamWatches.constFind(controller.key());
+    if (known != m_steamWatches.cend() && *known != watch) {
+      closeSteam(controller.key());
+    }
+    m_steamWatches.insert(controller.key(), watch);
+  }
+  // Only after the watches are in place, so a program opening one from here on is seen.
+  const QSet<QString> used = SteamController::openElsewhere(m_hidDevDir, watched);
+  bool changed = false;
+  const QStringList open = m_steam.keys();
+  for (const QString& node : open) {
+    // Steam has let go. Keeping the node open would keep the kernel from giving the controller
+    // its gamepad back.
+    if (!used.contains(node)) {
+      closeSteam(node);
+      changed = true;
+    }
+  }
+  for (const QString& node : used) {
+    changed = (!m_steam.contains(node) && openSteam(node, names.value(node))) || changed;
+  }
+  if (changed) {
+    emit devicesChanged();
+  }
+}
+
+bool GuideListener::openSteam(const QString& node, const QString& name) {
+  const QByteArray path = QFile::encodeName(m_hidDevDir + QLatin1Char('/') + node);
+  const int fd = ::open(path.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) {
+    qWarning().noquote() << QStringLiteral("Cannot read %1 (%2): %3")
+                                .arg(node, name, QString::fromLocal8Bit(strerror(errno)));
+    return false;
+  }
+  SteamDevice device{.fd = fd, .name = name};
+  device.notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
+  connect(device.notifier, &QSocketNotifier::activated, this, [this, node] { readSteam(node); });
+  m_press.opened(node, monotonicMs());
+  m_steam.insert(node, device);
+  qInfo().noquote() << QStringLiteral("Watching %1 (%2, in use by Steam)").arg(node, name);
+  return true;
+}
+
+void GuideListener::closeSteam(const QString& node) {
+  const SteamDevice device = m_steam.take(node);
+  if (device.fd < 0) {
+    return;
+  }
+  device.notifier->setEnabled(false);
+  device.notifier->deleteLater();
+  ::close(device.fd);
+  m_press.closed(node);
+  qInfo().noquote() << QStringLiteral("Stopped watching %1 (%2)").arg(node, device.name);
+}
+
+void GuideListener::readSteam(const QString& node) {
+  auto device = m_steam.find(node);
+  if (device == m_steam.end()) {
+    return;
+  }
+  bool fired = false;
+  const QString name = device->name;
+  const qint64 now = monotonicMs();
+  QByteArray report(SteamController::kReadSize, Qt::Uninitialized);
+  for (;;) {
+    const ssize_t bytes = ::read(device->fd, report.data(), size_t(report.size()));
+    if (bytes < 0 && errno == EINTR) {
+      continue;
+    }
+    if (bytes < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      break;
+    }
+    if (bytes <= 0) {
+      closeSteam(node);
+      emit devicesChanged();
+      break;
+    }
+    const bool wasHolding = m_press.holding(node);
+    fired = steamReport(node, *device, QByteArray::fromRawData(report.constData(), bytes), now) ||
+            fired;
+    if (!wasHolding && m_press.holding(node)) {
+      guideDown(node, name);
+    }
+  }
+  // The hold check reads too, in between batches: the next batch is then already on its way.
+  if (device = m_steam.find(node); device != m_steam.end() && device->notifier->isEnabled()) {
+    QSocketNotifier* notifier = device->notifier;
+    notifier->setEnabled(false);
+    QTimer::singleShot(kSteamReadIntervalMs, notifier, [notifier] { notifier->setEnabled(true); });
+  }
+  if (fired) {
+    emit pressed(node, name);
+  }
+}
+
+bool GuideListener::steamReport(const QString& node, SteamDevice& device, const QByteArray& bytes,
+                                qint64 now) {
+  const SteamController::Report report = SteamController::parse(bytes);
+  if (report.kind == SteamController::Report::Kind::Connection) {
+    // The Steam button also switches the controller on, and that press is not for Omakade.
+    device.buttons = 0;
+    device.padTouches = 0;
+    m_press.opened(node, now);
+    return false;
+  }
+  if (report.kind != SteamController::Report::Kind::Buttons) {
+    return false;
+  }
+  // Each report holds the whole state, so one that was missed corrects itself with the next. The
+  // Steam button goes after the others, so a button that went down with it makes a chord.
+  const quint32 changed = report.buttons ^ device.buttons;
+  for (int bit = 0; bit < 32; ++bit) {
+    const quint32 mask = 1U << bit;
+    if ((changed & mask) != 0 && mask != SteamController::kSteamButton) {
+      static_cast<void>(m_press.event(node, EV_KEY, kSteamButtonCodes + bit,
+                                      (report.buttons & mask) != 0 ? 1 : 0, now));
+    }
+  }
+  // Steam moves the mouse with the Steam button and a trackpad, which is a chord too, even when
+  // the touch comes in the same report as the button going down or up. A thumb already resting
+  // there when the button goes down is not.
+  const auto touch = [&] {
+    if ((report.padTouches & ~device.padTouches) != 0) {
+      static_cast<void>(m_press.event(node, EV_ABS, ABS_HAT0X, 1, now));
+    }
+  };
+  const bool down = (report.buttons & SteamController::kSteamButton) != 0;
+  bool fired = false;
+  if (!down) {
+    touch();
+  }
+  if ((changed & SteamController::kSteamButton) != 0) {
+    fired = m_press.event(node, EV_KEY, BTN_MODE, down ? 1 : 0, now);
+  }
+  if (down) {
+    touch();
+  }
+  device.buttons = report.buttons;
+  device.padTouches = report.padTouches;
+  return fired;
 }
