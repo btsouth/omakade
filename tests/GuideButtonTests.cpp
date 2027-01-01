@@ -712,6 +712,9 @@ private slots:
     hid.send(node, steamReport(kSteam));
     hid.press(node, kSteam | kSteamRightPadTouch);
     hid.press(node, kSteam | kSteamRightPadTouch);
+    hid.send(node, steamReport(kSteam));
+    hid.send(node, steamReport(kSteamRightPadTouch));
+    hid.send(node, steamReport(0));
     // One thumb resting does not hide the other.
     hid.send(node, steamReport(kSteamLeftPadTouch));
     hid.send(node, steamReport(kSteamLeftPadTouch | kSteam));
@@ -726,14 +729,23 @@ private slots:
     QTest::qWait(100);
     QCOMPARE(pressed.size(), 1);
 
+    // Let go before the hold, but read only once the hold is due: still a press.
+    preparing.clear();
+    hid.send(node, steamReport(kSteam));
+    QTRY_COMPARE(preparing.size(), 1);
+    hid.send(node, steamReport(0));
+    QTest::qSleep(int(GuidePress::kHoldMs) + 50);
+    QTRY_COMPARE(pressed.size(), 2);
+    QCOMPARE(held.size(), 1);
+
     // The press that switches the controller on, just after it connects to the puck.
     hid.send(node, QByteArray("\x79\x02", 2));
     hid.press(node, kSteam);
     QTest::qWait(100);
-    QCOMPARE(pressed.size(), 1);
+    QCOMPARE(pressed.size(), 2);
     QTest::qWait(int(kArmed));
     hid.press(node, kSteam);
-    QTRY_COMPARE(pressed.size(), 2);
+    QTRY_COMPARE(pressed.size(), 3);
     FakeHid::stopSteam(steam);
   }
 

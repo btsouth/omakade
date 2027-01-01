@@ -390,6 +390,8 @@ void GuideListener::guideDown(const QString& node, const QString& name) {
   // Holds are decided while the button is still down, so they need a clock. A device that has
   // closed since has no hold to report.
   QTimer::singleShot(GuidePress::kHoldMs + 10, this, [this, node, name] {
+    // A Steam Controller is read in batches, so a release may be waiting already.
+    readSteam(node);
     if (m_press.hold(node, monotonicMs())) emit held(node, name);
   });
 }
@@ -554,14 +556,24 @@ bool GuideListener::steamReport(const QString& node, SteamDevice& device, const 
                                       (report.buttons & mask) != 0 ? 1 : 0, now));
     }
   }
-  const bool fired = (changed & SteamController::kSteamButton) != 0 &&
-                     m_press.event(node, EV_KEY, BTN_MODE,
-                                   (report.buttons & SteamController::kSteamButton) != 0 ? 1 : 0,
-                                   now);
   // Steam moves the mouse with the Steam button and a trackpad, which is a chord too, even when
-  // both go down at once. A thumb already resting there when the button goes down is not.
-  if ((report.padTouches & ~device.padTouches) != 0) {
-    static_cast<void>(m_press.event(node, EV_ABS, ABS_HAT0X, 1, now));
+  // the touch comes in the same report as the button going down or up. A thumb already resting
+  // there when the button goes down is not.
+  const auto touch = [&] {
+    if ((report.padTouches & ~device.padTouches) != 0) {
+      static_cast<void>(m_press.event(node, EV_ABS, ABS_HAT0X, 1, now));
+    }
+  };
+  const bool down = (report.buttons & SteamController::kSteamButton) != 0;
+  bool fired = false;
+  if (!down) {
+    touch();
+  }
+  if ((changed & SteamController::kSteamButton) != 0) {
+    fired = m_press.event(node, EV_KEY, BTN_MODE, down ? 1 : 0, now);
+  }
+  if (down) {
+    touch();
   }
   device.buttons = report.buttons;
   device.padTouches = report.padTouches;
